@@ -90,7 +90,7 @@ The Tiptap schema lives only in `packages/editor` and is imported by both `apps/
 ## Commands
 
 ```bash
-corepack enable pnpm               # once per machine (Windows without admin: add --install-directory "$APPDATA/npm")
+corepack enable pnpm               # once per machine; Node 25+ no longer bundles Corepack: run `npm install -g corepack` first (the one allowed npm use). Windows without admin: add --install-directory "$APPDATA/npm" (must be on PATH)
 pnpm install                       # install (never use npm or yarn)
 pnpm dev                           # run all apps via Turborepo
 pnpm --filter <package> dev        # run one app/package
