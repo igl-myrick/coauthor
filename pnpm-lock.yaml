@@ -213,6 +213,8 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(vite@8.4.0)
 
+  packages/shared: {}
+
 packages:
 
   '@cacheable/memory@2.2.0':
