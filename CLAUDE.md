@@ -1,0 +1,254 @@
+# CLAUDE.md
+
+Guidance for AI coding agents working in this repository. Read this file fully before starting any task. When this file conflicts with a task description, stop and ask.
+
+## Project overview
+
+A collaborative, offline-capable document editor delivered as a web app (installable PWA) and an Electron desktop app, backed by a Hocuspocus collaboration server and Supabase.
+
+- **V1 (current scope):** document-centric. Rich-text editor, real-time collaboration, per-document sharing, offline create/rename/organize/edit, desktop app.
+- **V2 (out of scope, but do not block it):** projects, user groups, team spaces (e.g. a notes area).
+
+Build V1 only. Do not make choices that would block V2 (see "Scope: V1 vs V2").
+
+## Reference docs
+
+Read the relevant section before working in its area. This file holds the rules; these hold the details.
+
+- **Architecture spec (domain model, database, sync, Yjs storage):** [`docs/superpowers/specs/2026-12-01-domain-model-and-database-design.md`](docs/superpowers/specs/2026-12-01-domain-model-and-database-design.md). Referred to below as "the spec".
+- **Styling:** `PLY.md` at the repo root.
+
+---
+
+## Workflow rules (non-negotiable)
+
+1. **One component per task.** Build only the single component the task asks for. Do not build adjacent components, scaffolding for future tasks, or "while I'm here" improvements.
+2. **Stay in scope.** Do not modify files outside the current task's scope. A task may touch the files its component needs (its own source, tests, types, and a migration if approved). If the task requires changes elsewhere, stop and ask.
+3. **Isolated worktree per task.** Each task runs in its own git worktree on its own branch, created from `main`:
+   ```bash
+   git worktree add ../<repo>-<task-slug> -b <type>/<task-slug> main
+   ```
+   Branch types: `feat/`, `fix/`, `chore/`, `test/`, `docs/`, `spike/`.
+4. **Never commit to `main`.** All work happens on branches and is merged by pull request.
+5. **Never touch `production`.** `production` is a separate release branch managed only by the maintainer. Do not commit to it, merge into it, rebase it, or open PRs against it.
+6. **Exact tech stack.** Use only the libraries listed in "Tech stack." Never substitute a library, never install a library that has not been approved for the current task, and never upgrade or downgrade a dependency without asking first.
+
+## Ask or notify before acting
+
+| Change | Required action |
+|---|---|
+| Adding, removing, substituting, or upgrading any dependency | **Ask first** and wait for approval |
+| Database migration (tables, columns, RLS policies, RPC functions) | **Notify before writing it.** Never run `supabase db push` or apply migrations to a remote project. When the task is done, tell the maintainer the migration needs to be pushed. |
+| Tiptap/ProseMirror schema change (nodes, marks, attributes) | **Notify before making it**, and explain backward compatibility (see "Collaboration rules") |
+| Electron security settings (see "Electron rules") | **Ask first.** Never weaken them to make something work. |
+| Anything requiring work outside the task's scope | **Stop and ask** |
+
+If a task can't be completed without one of these, say so and stop rather than working around it.
+
+---
+
+## Tech stack
+
+Versions are pinned in each `package.json` and `pnpm-lock.yaml`; those files are the source of truth. Do not change them without approval.
+
+| Area | Choice |
+|---|---|
+| Language | TypeScript (`strict`, `noUncheckedIndexedAccess`) |
+| UI | React, Vite |
+| Styling | ply (`ply-css`); see "Styling" |
+| Editor | Tiptap (ProseMirror) |
+| CRDT / collaboration | Yjs, Hocuspocus (server + `@hocuspocus/provider`) |
+| Local content persistence | `y-indexeddb` (behind an interface; see "Open items") |
+| Local metadata database | Dexie + `dexie-react-hooks` |
+| Online-only server data | TanStack Query |
+| UI state | Zustand |
+| Routing | TanStack Router (file-based, Vite plugin) |
+| Backend | Supabase (Postgres, Auth with Google/GitHub OAuth, Storage); Postgres extensions `citext` and `pg_cron` |
+| Desktop | Electron, built with electron-vite, packaged with electron-builder |
+| PWA | vite-plugin-pwa |
+| Monorepo | pnpm workspaces + Turborepo |
+| Lint / format | ESLint (flat config) + Prettier, with `@tanstack/eslint-plugin-query`, `@tanstack/eslint-plugin-router`, `eslint-plugin-react-hooks` |
+| Testing | Vitest, React Testing Library, `fake-indexeddb`, Playwright, local Supabase (Supabase CLI) |
+
+## Repository layout
+
+```
+apps/
+  web/        React + Vite app; the PWA and the renderer for desktop
+  desktop/    Electron main process + preload (thin shell around apps/web)
+  server/     Hocuspocus server
+packages/
+  editor/     Tiptap extensions, the shared document schema, content persistence interface
+  sync/       Dexie database, outbox, sync worker (metadata sync)
+  shared/     Shared types and entity definitions used by client and server
+supabase/
+  migrations/ SQL migrations (generated with the Supabase CLI)
+```
+
+The Tiptap schema lives only in `packages/editor` and is imported by both `apps/web` and `apps/server`. Never define schema nodes or marks in an app.
+
+## Commands
+
+<!-- Update these to match package.json scripts as they're created. -->
+
+```bash
+pnpm install                       # install (never use npm or yarn)
+pnpm dev                           # run all apps via Turborepo
+pnpm --filter <package> dev        # run one app/package
+pnpm typecheck                     # tsc across the monorepo
+pnpm lint                          # ESLint
+pnpm format                        # Prettier
+pnpm test                          # Vitest
+pnpm test:e2e                      # Playwright (web + Electron)
+
+supabase start                     # local Supabase stack (Docker)
+supabase db reset                  # rebuild local DB from migrations
+supabase migration new <name>      # create a migration file (notify first)
+```
+
+Never run `supabase db push`, `supabase link` against production, or any command that writes to a remote Supabase project.
+
+---
+
+## Architecture: data ownership
+
+Every piece of data has exactly one owner on the client. Never copy data from one owner into another (e.g. never put Dexie data into a TanStack Query cache or a Zustand store).
+
+| Data | Owner | How components read it |
+|---|---|---|
+| Document content | Yjs `Y.Doc` (persisted by `y-indexeddb`, synced by Hocuspocus) | Tiptap editor bound to the `Y.Doc` |
+| Metadata (documents, titles, access grants, sync state) | Dexie | `useLiveQuery` |
+| Online-only data (user search for sharing, invites, share-link lookup) | TanStack Query | `useQuery` / `useMutation` |
+| Ephemeral UI state (panels, modals, selection) | Zustand | store hooks |
+| Presence / cursors | Yjs awareness via Hocuspocus | provider awareness API |
+
+The document title lives in the Dexie/Postgres metadata row, not in the `Y.Doc`. The editor's title field writes to metadata.
+
+Supabase Realtime is not used for document content. Hocuspocus is the only channel for content sync.
+
+## Offline and sync rules (metadata)
+
+How push, pull, conflicts, tombstones, and access loss work is defined in the spec, §6. Follow it exactly. These rules always apply:
+
+- **IDs are generated on the client** as UUIDv7. Never rely on the database to generate IDs for synced entities (profiles, keyed by the Auth user ID, are the one exception).
+- **The UI never waits on the network** to create, rename, organize, or delete. Writes go to Dexie immediately.
+- **All metadata writes go through repository functions in `packages/sync`.** Each write updates the Dexie row and appends an outbox entry in the same Dexie transaction. UI code never calls Supabase directly for metadata writes.
+- **Mutations are idempotent and replayable** (`mutationId`), and rejected mutations are never dropped silently.
+- **Deletes are soft deletes.** Tombstones must sync to other devices.
+- **Pull uses `change_seq`** from the `sync_clock` counter (spec §4.1), never `updated_at` or a plain Postgres sequence.
+- **Route loaders read from Dexie**, never block on network requests, so navigation works offline.
+- **Local editing never depends on a valid session.** An expired token pauses syncing; it does not block editing.
+
+### Schema changes touch three places
+
+Any change to a synced entity requires all of:
+1. A new Postgres migration in `supabase/migrations/` (notify first).
+2. Updated shared types in `packages/shared`.
+3. A **new** Dexie `db.version(n)` block. Never edit an existing version block.
+
+## Collaboration rules (Yjs, Tiptap, Hocuspocus)
+
+Each document has two Yjs docs (content and comments), and the document lifecycle (trash, restore, purge) decides when local content is kept or cleared. Both are defined in the spec, §2 and §7. These rules always apply:
+
+- **Schema changes must be backward compatible.** Clients run different app versions against the same documents (offline devices, staggered updates). Adding node types or optional attributes is fine. Renaming or removing nodes, marks, or attributes requires an explicit migration plan approved by the maintainer.
+- **Never write document content outside the Yjs update path.** No direct database writes of document state; no replacing a document's content wholesale on the client.
+- **Content persistence goes through the `packages/editor` interface** (`attachPersistence(doc, docId)`, `clearPersistence(docId)`). Do not import `y-indexeddb` elsewhere.
+- **Purge, revocation, and leaving clear local content** for both Yjs docs via `clearPersistence`. Trashing does not; see spec §2.
+- Creating a document writes the Dexie row first; content initializes lazily. There is no transaction spanning Dexie and `y-indexeddb`.
+- The PWA calls `navigator.storage.persist()` so local data is less likely to be evicted.
+
+## Auth and permissions
+
+- Authentication is Supabase Auth with Google and GitHub OAuth.
+- The client passes the Supabase access token to `HocuspocusProvider` **as a function**, so reconnects use a refreshed token.
+- The Hocuspocus server verifies tokens in `onAuthenticate` against Supabase's JWKS (using `jose`), then checks document access itself.
+- **RLS does not protect the Hocuspocus server path.** The server connects with privileged credentials, so permission checks in server hooks are mandatory.
+- **Permissions come from one generic table**, `access_grants` (spec §4.4). Roles and what each may do are in spec §2.
+- **No code computes a role except the SQL function `effective_role`** (spec §4.10). RLS policies, RPCs, and Hocuspocus hooks all call it. Never re-implement role logic in TypeScript.
+- Never assume a document has exactly one owner, and never hard-code "owner" as the only access path.
+- The Hocuspocus server reads and writes Postgres directly (not via the Supabase JS client), since Yjs state is binary.
+
+## Electron rules (security)
+
+Changing anything in this section requires asking first. Never weaken these settings to make a feature work; ask instead.
+
+- Every `BrowserWindow` uses `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`.
+- The renderer talks to main only through a typed preload API exposed with `contextBridge` (e.g. `window.desktop.*`), one named function per capability. Never expose `ipcRenderer` or a generic message-passing function.
+- The main process validates every IPC argument and checks the sender frame.
+- Block navigation away from the app origin (`will-navigate`) and deny `window.open` by default (`setWindowOpenHandler`).
+- Links from document content open with `shell.openExternal`, and only for `https:`, `http:`, and `mailto:`. Never open `file:` or other protocols.
+- The renderer has a strict Content Security Policy: no `eval`, scripts only from the app, connections only to the configured Supabase and Hocuspocus hosts.
+- Production loads the renderer via a custom `app://` protocol (`protocol.handle`), serving only files inside the app bundle and rejecting path traversal. This keeps browser-history routing identical to the web app; never switch desktop to hash routing.
+- Deny permission requests (camera, microphone, geolocation, notifications) by default with `setPermissionRequestHandler`.
+- Electron Fuses: `RunAsNode` and Node CLI inspect arguments disabled; ASAR integrity and "only load app from ASAR" enabled.
+- OAuth runs in the **system browser** with PKCE and returns via a custom-protocol deep link. Never sign in through an embedded `BrowserWindow` or webview. Validate the deep-link callback before accepting tokens.
+- Store the Supabase session with `safeStorage`, never in plain files or `localStorage`.
+- If Electron is approaching end of support, flag it; do not upgrade it without approval.
+
+## PWA rules
+
+- vite-plugin-pwa in `generateSW` mode, with `registerType: 'prompt'`. Never auto-reload the app; show an "update available" prompt so users aren't interrupted mid-edit.
+- Precache only the app shell and static assets. Never cache Supabase API responses or the Hocuspocus WebSocket.
+- The service worker is disabled in the Electron build.
+
+## Styling (ply)
+
+- Use **ply** (`ply-css`) only. No other CSS frameworks, CSS-in-JS libraries, or utility frameworks.
+- Before writing markup, consult `PLY.md` (ply's agent reference, kept at the repo root) for classes and rules. Do not invent class names; if a class isn't in `PLY.md`, it doesn't exist.
+- **Prefer semantic HTML** (`<button>`, `<nav>`, `<dialog>`, `<table>`, headings, labels). ply styles semantic elements automatically; add classes only when semantic HTML isn't enough.
+- Custom CSS uses ply's CSS custom properties, never hard-coded colors, so dark mode and contrast guarantees still hold.
+- Do not disable focus outlines, override `prefers-reduced-motion`, or remove `sr-only` labels.
+- Theme follows `prefers-color-scheme`; manual override uses `data-theme`.
+
+## Routing
+
+- TanStack Router with file-based routes in `apps/web/src/routes`.
+- Never hand-edit `routeTree.gen.ts`; it is generated.
+- Use typed search params for editor state that belongs in the URL (e.g. `?comment=`).
+
+## Code style
+
+- TypeScript `strict` with `noUncheckedIndexedAccess`. No `any` without a comment explaining why; prefer `unknown` and narrowing.
+- Prettier formats; ESLint must pass with no new warnings. Do not disable rules inline without a comment explaining why.
+- Named exports; one component per file.
+- Shared types come from `packages/shared`; do not redeclare entity types in apps.
+
+---
+
+## Testing and definition of done
+
+A task is done only when all of the following pass in its worktree:
+
+```bash
+pnpm typecheck && pnpm lint && pnpm test
+```
+
+and the task includes tests at the right layer:
+
+| Change | Required tests |
+|---|---|
+| UI component | Vitest + React Testing Library |
+| Outbox, pull, or sync logic | Vitest with `fake-indexeddb` |
+| Yjs / Tiptap behavior | Vitest: apply updates to two `Y.Doc`s in different orders and assert convergence |
+| Hocuspocus hooks (auth, permissions, persistence) | Vitest against an in-process Hocuspocus server |
+| Migrations, RLS policies, RPC functions | Integration tests against local Supabase (`supabase start`) |
+| User-visible offline or multi-user flows | Playwright (offline via `context.setOffline`, collaboration via two browser contexts, desktop via Playwright's Electron support) |
+
+Run `pnpm test:e2e` when the task changes a flow covered by Playwright.
+
+When finishing, report: what was built, which files changed, which tests were added, and any migration the maintainer needs to push.
+
+## Scope: V1 vs V2
+
+V1 builds only: the editor, real-time collaboration, per-document sharing with users, offline mode, and the desktop app.
+
+Do not build projects, groups, team spaces, or folder trees. But keep these V2-safe:
+- Use the generic `access_grants` table; never a document-specific permissions shape.
+- Don't assume single ownership or that documents only belong to users.
+- Keep the sync layer behind its `packages/sync` interface.
+
+How V2 fits the V1 schema is described in spec §9.
+
+## Open items
+
+- **y-dexie spike (before V1 ships):** evaluate replacing `y-indexeddb` with `y-dexie` behind the `packages/editor` persistence interface, verifying compatibility with `HocuspocusProvider` and Tiptap document lifecycles. Work happens on a `spike/` branch only.
