@@ -89,21 +89,20 @@ The Tiptap schema lives only in `packages/editor` and is imported by both `apps/
 
 ## Commands
 
-<!-- Update these to match package.json scripts as they're created. -->
-
 ```bash
+corepack enable pnpm               # once per machine (Windows without admin: add --install-directory "$APPDATA/npm")
 pnpm install                       # install (never use npm or yarn)
 pnpm dev                           # run all apps via Turborepo
 pnpm --filter <package> dev        # run one app/package
 pnpm typecheck                     # tsc across the monorepo
 pnpm lint                          # ESLint
-pnpm format                        # Prettier
+pnpm format                        # Prettier (write); pnpm format:check to verify
 pnpm test                          # Vitest
 pnpm test:e2e                      # Playwright (web + Electron)
 
-supabase start                     # local Supabase stack (Docker)
-supabase db reset                  # rebuild local DB from migrations
-supabase migration new <name>      # create a migration file (notify first)
+pnpm supabase start                # local Supabase stack (Docker must be running)
+pnpm supabase db reset             # rebuild local DB from migrations
+pnpm supabase migration new <name> # create a migration file (notify first)
 ```
 
 Never run `supabase db push`, `supabase link` against production, or any command that writes to a remote Supabase project.
