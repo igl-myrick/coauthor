@@ -115,3 +115,16 @@ export async function seedGrant(
     values (${id}, 'document', ${docId}, 'user', ${userId}, ${role})`;
   return id;
 }
+
+/** Inserts a live share link directly (its token is never needed). Returns the link ID. */
+export async function seedShareLink(
+  docId: string,
+  createdBy: string,
+  role: Exclude<Role, 'owner'> = 'viewer',
+): Promise<string> {
+  const [r] = await sql<{ id: string }[]>`
+    insert into public.share_links (resource_type, resource_id, token_hash, role, created_by)
+    values ('document', ${docId}, extensions.gen_random_bytes(32), ${role}, ${createdBy})
+    returning id`;
+  return r!.id;
+}

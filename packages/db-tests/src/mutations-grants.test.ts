@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { asUser, createUser, newId, seedDocument, seedGrant, sql } from './harness';
+import { asUser, createUser, newId, seedDocument, seedGrant, seedShareLink, sql } from './harness';
 import { applyAs, mutation } from './mutations';
 
 async function grantOf(docId: string, userId: string) {
@@ -105,7 +105,7 @@ describe('grant.set', () => {
     const [owner, friend] = [await createUser(), await createUser()];
     const { docId } = await seedDocument(owner);
     const grantId = await seedGrant(docId, friend, 'viewer');
-    const linkId = crypto.randomUUID();
+    const linkId = await seedShareLink(docId, owner);
     await sql`update public.access_grants set source_link_id = ${linkId} where id = ${grantId}`;
     const [res] = await applyAs(owner, [
       await mutation('grant.set', {
@@ -186,7 +186,8 @@ describe('grant.transferOwnership', () => {
     const [owner, viewer] = [await createUser(), await createUser()];
     const { docId } = await seedDocument(owner);
     const grantId = await seedGrant(docId, viewer, 'viewer');
-    await sql`update public.access_grants set source_link_id = gen_random_uuid() where id = ${grantId}`;
+    const linkId = await seedShareLink(docId, owner);
+    await sql`update public.access_grants set source_link_id = ${linkId} where id = ${grantId}`;
     const [res] = await applyAs(owner, [
       await mutation('grant.transferOwnership', { resourceId: docId, toPrincipalId: viewer }),
     ]);
