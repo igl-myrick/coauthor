@@ -1,4 +1,4 @@
-import { asUser, newId } from './harness';
+import { asUser, newId, sql } from './harness';
 
 export type MutationInput = {
   mutationId: string;
@@ -52,4 +52,82 @@ export async function mutation(
   baseVersion: number | null = null,
 ): Promise<MutationInput> {
   return { mutationId: await newId(), op, payload, baseVersion };
+}
+
+type Row = Record<string, unknown>;
+
+export type PullPage = {
+  documents: Row[];
+  grants: Row[];
+  user_state: Row[];
+  profiles: Row[];
+  removed: string[];
+  cursor: number;
+  has_more: boolean;
+};
+
+export type PullResult = PullPage | { reset_required: true };
+
+/** The sync clock's current value: a cursor that has seen every committed change. */
+export async function currentCursor(): Promise<number> {
+  const [r] = await sql<{ seq: string }[]>`select seq::text from public.sync_clock`;
+  return Number(r!.seq);
+}
+
+/** Calls pull_changes as `userId`. */
+export async function pullAs(
+  userId: string,
+  cursor: number | bigint,
+  limit?: number,
+): Promise<PullResult> {
+  const [r] = await asUser(userId, (tx) =>
+    limit === undefined
+      ? tx<{ page: PullResult }[]>`select public.pull_changes(${cursor.toString()}::bigint) as page`
+      : tx<{ page: PullResult }[]>`
+          select public.pull_changes(${cursor.toString()}::bigint, ${limit}) as page`,
+  );
+  return r!.page;
+}
+
+function keyOf(kind: 'documents' | 'grants' | 'user_state' | 'profiles', row: Row): string {
+  return kind === 'user_state' ? String(row.document_id) : String(row.id);
+}
+
+/** Pulls page after page until has_more is false; later rows replace earlier ones. */
+export async function pullAllAs(
+  userId: string,
+  cursor: number | bigint,
+  limit?: number,
+): Promise<PullPage> {
+  const merged: PullPage = {
+    documents: [],
+    grants: [],
+    user_state: [],
+    profiles: [],
+    removed: [],
+    cursor: Number(cursor),
+    has_more: false,
+  };
+  const maps = {
+    documents: new Map<string, Row>(),
+    grants: new Map<string, Row>(),
+    user_state: new Map<string, Row>(),
+    profiles: new Map<string, Row>(),
+  };
+  const removed = new Set<string>();
+  for (;;) {
+    const page = await pullAs(userId, merged.cursor, limit);
+    if ('reset_required' in page) throw new Error('unexpected reset_required');
+    for (const kind of ['documents', 'grants', 'user_state', 'profiles'] as const) {
+      for (const row of page[kind]) maps[kind].set(keyOf(kind, row), row);
+    }
+    page.removed.forEach((id) => removed.add(id));
+    merged.cursor = page.cursor;
+    if (!page.has_more) break;
+  }
+  for (const kind of ['documents', 'grants', 'user_state', 'profiles'] as const) {
+    merged[kind] = [...maps[kind].values()];
+  }
+  merged.removed = [...removed];
+  return merged;
 }
