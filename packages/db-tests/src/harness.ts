@@ -82,3 +82,36 @@ export async function newId(): Promise<string> {
   const [row] = await sql<{ id: string }[]>`select public._uuidv7() as id`;
   return row!.id;
 }
+
+export type Role = 'viewer' | 'commenter' | 'editor' | 'owner';
+
+/** Inserts a live document and its owner grant directly, in one transaction. */
+export async function seedDocument(
+  ownerId: string,
+  opts: { title?: string } = {},
+): Promise<{ docId: string; ownerGrantId: string }> {
+  const docId = await newId();
+  const ownerGrantId = await newId();
+  await sql.begin(async (tx) => {
+    await tx`insert into public.documents (id, title) values (${docId}, ${opts.title ?? ''})`;
+    await tx`
+      insert into public.access_grants
+        (id, resource_type, resource_id, principal_type, principal_id, role, granted_by)
+      values (${ownerGrantId}, 'document', ${docId}, 'user', ${ownerId}, 'owner', ${ownerId})`;
+  });
+  return { docId, ownerGrantId };
+}
+
+/** Inserts a live non-owner grant directly. Returns the grant ID. */
+export async function seedGrant(
+  docId: string,
+  userId: string,
+  role: Exclude<Role, 'owner'>,
+): Promise<string> {
+  const id = await newId();
+  await sql`
+    insert into public.access_grants
+      (id, resource_type, resource_id, principal_type, principal_id, role)
+    values (${id}, 'document', ${docId}, 'user', ${userId}, ${role})`;
+  return id;
+}
