@@ -8,7 +8,7 @@
 
 **Tech Stack:** pnpm (via Corepack), Turborepo, TypeScript, ESLint flat config + typescript-eslint, Prettier, Vitest, Supabase CLI. Node 24.
 
-**Spec:** `CLAUDE.md` (Tech stack, Repository layout, Commands, Workflow rules). The architecture spec `docs/superpowers/specs/2026-12-01-domain-model-and-database-design.md` is *not* implemented here; later plans implement it on this skeleton.
+**Spec:** `CLAUDE.md` (Tech stack, Repository layout, Commands, Workflow rules). The architecture spec `docs/superpowers/specs/2026-12-01-domain-model-and-database-design.md` is _not_ implemented here; later plans implement it on this skeleton.
 
 ## Global Constraints
 
@@ -34,10 +34,12 @@
 ### Task 1: Bootstrap the git repository (maintainer-approved commit to `main`)
 
 **Files:**
+
 - Create: `.gitignore`, `.gitattributes`, `PLY.md` (copied from `node_modules/ply-css/PLY.md`)
 - Delete: `package.json`, `package-lock.json`, `node_modules/` (the npm install of `ply-css`; `apps/web`'s plan re-adds `ply-css` with pnpm)
 
 **Interfaces:**
+
 - Produces: a `main` branch with one commit containing `CLAUDE.md`, `PLY.md`, `docs/`, `.gitignore`, `.gitattributes`.
 
 - [ ] **Step 1: Copy `PLY.md` to the repo root before deleting `node_modules`**
@@ -73,9 +75,11 @@ Expected: `git worktree list` shows both paths. **All remaining tasks run inside
 ### Task 2: Root workspace and tooling config
 
 **Files (all in the worktree root):**
+
 - Create: `package.json`, `pnpm-workspace.yaml`, `.npmrc`, `.nvmrc`, `turbo.json`, `tsconfig.base.json`, `eslint.config.js`, `.prettierrc.json`, `.prettierignore`
 
 **Interfaces:**
+
 - Produces, for every later plan:
   - **Root scripts:**
     - `dev`: `turbo run dev`
@@ -104,6 +108,7 @@ Expected: a version prints, for example `10.x.y`. Use that exact version in `pac
 - [ ] **Step 2: Write `package.json`**
 
 Fields:
+
 - `"name": "coauthor"`, `"private": true`, `"type": "module"`
 - `"packageManager": "pnpm@<version from Step 1>"`
 - `"engines": { "node": ">=24" }`
@@ -125,6 +130,7 @@ Expected: `package.json` `devDependencies` holds exact versions with no `^`, and
 - [ ] **Step 6: Write `eslint.config.js`**
 
 Flat config using `typescript-eslint`'s `config()` helper, in this order:
+
 1. `{ ignores: ["**/node_modules/**", "**/dist/**", "**/.turbo/**", "**/routeTree.gen.ts", "supabase/**"] }`
 2. `@eslint/js` `recommended`
 3. `typescript-eslint` `recommendedTypeChecked`, scoped to `files: ["**/*.{ts,tsx}"]`, with `languageOptions.parserOptions.projectService: true`
@@ -155,9 +161,11 @@ git commit -m "chore: add pnpm workspace, turborepo, typescript, eslint, prettie
 ### Task 3: `packages/shared` shell and toolchain proof
 
 **Files:**
+
 - Create: `packages/shared/package.json`, `packages/shared/tsconfig.json`, `packages/shared/src/index.ts`, `packages/shared/src/toolchain.test.ts`
 
 **Interfaces:**
+
 - Consumes: the root scripts, Turborepo tasks and `tsconfig.base.json` from Task 2.
 - Produces:
   - Package `@coauthor/shared` with `"exports": { ".": "./src/index.ts" }`. Consumers add `"@coauthor/shared": "workspace:*"`.
@@ -206,11 +214,13 @@ git commit -m "chore: add @coauthor/shared package with toolchain test"
 ### Task 4: Local Supabase project and Commands docs
 
 **Files:**
+
 - Create (generated): `supabase/config.toml`, `supabase/.gitignore`
 - Modify: `package.json` (add the `supabase` dev dependency)
 - Modify: `CLAUDE.md`, "Commands" section only
 
 **Interfaces:**
+
 - Produces: `pnpm supabase <cmd>` runs the pinned CLI, and `supabase/migrations/` is ready for the database plan. Local ports are the CLI defaults: API 54321, DB 54322, Studio 54323, Inbucket 54324.
 
 - [ ] **Step 1: Install the CLI and initialise the project**
@@ -262,6 +272,7 @@ git commit -m "chore: initialise local supabase project and document commands"
 ```
 
 When finishing, report:
+
 - the exact versions installed, so the maintainer can see what was pinned
 - that no migration was written
 - that the branch is ready for a pull request into `main`

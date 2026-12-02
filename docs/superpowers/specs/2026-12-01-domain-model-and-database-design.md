@@ -14,12 +14,14 @@ Decisions marked **(call)** were made by the spec author rather than the maintai
 - **Also:** hold up under growth (more users, larger documents) and let V2 (projects, groups, team spaces) arrive without a painful migration.
 
 ### Goals
+
 - Exact tables, columns, constraints, and Dexie stores for every V1 entity.
 - One permission model (`access_grants` + one SQL helper) used by RLS, RPCs, and Hocuspocus.
 - A correct, resumable metadata sync protocol (outbox push, `change_seq` pull, tombstones, access loss).
 - Server-side Yjs storage and per-role authorization for content and comments.
 
 ### Non-goals (V1)
+
 - Version history (but must not be blocked; see §9).
 - Projects, groups, team spaces, folders, tags.
 - Anonymous (signed-out) access via share links.
@@ -28,6 +30,7 @@ Decisions marked **(call)** were made by the spec author rather than the maintai
 - Notifications, mentions.
 
 ### Anti-goals (a failure even if it works)
+
 - Permission rules written in more than one place that can drift.
 - Any path where a commenter or viewer can change document content.
 - A pull that can silently skip a change.
@@ -38,33 +41,33 @@ Decisions marked **(call)** were made by the spec author rather than the maintai
 
 ## 2. Domain model
 
-| Entity | What it is | Owner on client | Synced how |
-|---|---|---|---|
-| **Profile** | A user's display identity (name, avatar, email), created from OAuth sign-up | Dexie (read-only) | Pulled |
-| **Document** | A metadata row: title, flags, trash state. Content lives in Yjs. | Dexie | Outbox + pull |
-| **Document content** | The rich-text body, a Yjs doc named `doc:{id}` | `Y.Doc` | Hocuspocus |
-| **Document comments** | Comment threads, a second Yjs doc named `doc:{id}:comments` | `Y.Doc` | Hocuspocus |
-| **Access grant** | A user's role on a resource | Dexie | Outbox + pull |
-| **Personal document state** | One user's starred / archived / last-opened for one document | Dexie | Outbox + pull |
-| **Invite** | A pending grant for an email address with no matching user yet | TanStack Query | Online RPC |
-| **Share link** | A revocable token granting a role to any signed-in user who opens it | TanStack Query | Online RPC |
+| Entity                      | What it is                                                                  | Owner on client   | Synced how    |
+| --------------------------- | --------------------------------------------------------------------------- | ----------------- | ------------- |
+| **Profile**                 | A user's display identity (name, avatar, email), created from OAuth sign-up | Dexie (read-only) | Pulled        |
+| **Document**                | A metadata row: title, flags, trash state. Content lives in Yjs.            | Dexie             | Outbox + pull |
+| **Document content**        | The rich-text body, a Yjs doc named `doc:{id}`                              | `Y.Doc`           | Hocuspocus    |
+| **Document comments**       | Comment threads, a second Yjs doc named `doc:{id}:comments`                 | `Y.Doc`           | Hocuspocus    |
+| **Access grant**            | A user's role on a resource                                                 | Dexie             | Outbox + pull |
+| **Personal document state** | One user's starred / archived / last-opened for one document                | Dexie             | Outbox + pull |
+| **Invite**                  | A pending grant for an email address with no matching user yet              | TanStack Query    | Online RPC    |
+| **Share link**              | A revocable token granting a role to any signed-in user who opens it        | TanStack Query    | Online RPC    |
 
 ### Roles and capabilities
 
 Roles are ranked `viewer < commenter < editor < owner`. A document may have any number of owners; it must always have at least one.
 
-| Capability | viewer | commenter | editor | owner |
-|---|---|---|---|---|
-| Open document, read content and comments | ✓ | ✓ | ✓ | ✓ |
-| Write comments (`doc:{id}:comments`) | | ✓ | ✓ | ✓ |
-| Write content (`doc:{id}`), rename | | | ✓ | ✓ |
-| Leave (remove own access) | ✓ | ✓ | ✓ | ✓ unless last owner |
-| Make a copy (when `allow_copies`) | ✓ | ✓ | ✓ | ✓ |
-| Make a copy (when not `allow_copies`) | | | | ✓ |
-| Share: grants, invites, share links, change roles | | | | ✓ |
-| Toggle `allow_copies` | | | | ✓ |
-| Trash, restore, delete forever | | | | ✓ |
-| See document in Trash | | | | ✓ |
+| Capability                                        | viewer | commenter | editor | owner               |
+| ------------------------------------------------- | ------ | --------- | ------ | ------------------- |
+| Open document, read content and comments          | ✓      | ✓         | ✓      | ✓                   |
+| Write comments (`doc:{id}:comments`)              |        | ✓         | ✓      | ✓                   |
+| Write content (`doc:{id}`), rename                |        |           | ✓      | ✓                   |
+| Leave (remove own access)                         | ✓      | ✓         | ✓      | ✓ unless last owner |
+| Make a copy (when `allow_copies`)                 | ✓      | ✓         | ✓      | ✓                   |
+| Make a copy (when not `allow_copies`)             |        |           |        | ✓                   |
+| Share: grants, invites, share links, change roles |        |           |        | ✓                   |
+| Toggle `allow_copies`                             |        |           |        | ✓                   |
+| Trash, restore, delete forever                    |        |           |        | ✓                   |
+| See document in Trash                             |        |           |        | ✓                   |
 
 Editors cannot share **(call)**.
 
@@ -91,7 +94,7 @@ Editors cannot share **(call)**.
 - Any user may copy a document they can open, if `allow_copies` is true or they are an owner. Copying requires being online.
 - `allow_copies` defaults to `true` **(call)**. Turning it off stops new copies only; existing copies are unaffected.
 - A copy is a new, independent document owned by the copier: new UUIDv7, title `"Copy of {title}"`, no link back to the source, unaffected by anything that happens to the source.
-- The copy's content is the source's *current* content rebuilt into a fresh `Y.Doc` (ProseMirror JSON → new `Y.Doc` through the Tiptap schema), so the source's Yjs history (which can contain deleted text) is not carried over. Comments are not copied **(call)**.
+- The copy's content is the source's _current_ content rebuilt into a fresh `Y.Doc` (ProseMirror JSON → new `Y.Doc` through the Tiptap schema), so the source's Yjs history (which can contain deleted text) is not carried over. Comments are not copied **(call)**.
 - The UI and docs must not present `allow_copies` as protection: anyone who can read can select-and-copy or screenshot.
 
 ---
@@ -100,17 +103,17 @@ Editors cannot share **(call)**.
 
 ### 3.1 Where outbox mutations are applied
 
-| | Approach | Trade-off |
-|---|---|---|
+|            | Approach                                                                         | Trade-off                                                                                                                                                                                              |
+| ---------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **Chosen** | **Supabase RPC functions** (`apply_mutations`, `pull_changes`, plus online RPCs) | One transaction per batch; permission logic in SQL beside RLS that already reads `access_grants`; no extra hop; tested against local Supabase. Cost: logic in PL/pgSQL, which is harder to type-check. |
-| Rejected | Endpoint on `apps/server` (TypeScript) | Shared TS types, but the server bypasses RLS, so permission rules would exist twice (SQL + TS) and could drift; metadata sync would depend on the collaboration server's uptime. |
+| Rejected   | Endpoint on `apps/server` (TypeScript)                                           | Shared TS types, but the server bypasses RLS, so permission rules would exist twice (SQL + TS) and could drift; metadata sync would depend on the collaboration server's uptime.                       |
 
 ### 3.2 How the server stores Yjs content
 
-| | Approach | Trade-off |
-|---|---|---|
+|            | Approach                                                               | Trade-off                                                                                                                                                     |
+| ---------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Chosen** | **One merged state per Yjs doc**, saved by Hocuspocus after a debounce | Simple and well understood; each save rewrites the full state, fine up to several MB. Version history can be added later as a separate table of saved states. |
-| Rejected | Append-only update log + compaction job | Cheaper writes for very large documents and a natural history base, but needs a compaction job and more edge cases for a scale problem V1 doesn't have. |
+| Rejected   | Append-only update log + compaction job                                | Cheaper writes for very large documents and a natural history base, but needs a compaction job and more edge cases for a scale problem V1 doesn't have.       |
 
 ---
 
@@ -315,14 +318,14 @@ create function has_role(p_user uuid, p_resource_type text, p_resource_id uuid, 
 
 ### 4.11 RLS summary
 
-| Table | select (authenticated) | insert / update / delete |
-|---|---|---|
-| `profiles` | own row, or users sharing a live grant on any common document | none |
-| `documents` | live grant on it | none (RPC only) |
-| `access_grants` | own grants, or any grant on a document where caller has a live grant | none (RPC only) |
-| `document_user_state` | own rows | none (RPC only) |
-| `invites`, `share_links` | owner of the resource | none (RPC only) |
-| `document_content`, `applied_mutations`, `sync_clock` | none | none |
+| Table                                                 | select (authenticated)                                               | insert / update / delete |
+| ----------------------------------------------------- | -------------------------------------------------------------------- | ------------------------ |
+| `profiles`                                            | own row, or users sharing a live grant on any common document        | none                     |
+| `documents`                                           | live grant on it                                                     | none (RPC only)          |
+| `access_grants`                                       | own grants, or any grant on a document where caller has a live grant | none (RPC only)          |
+| `document_user_state`                                 | own rows                                                             | none (RPC only)          |
+| `invites`, `share_links`                              | owner of the resource                                                | none (RPC only)          |
+| `document_content`, `applied_mutations`, `sync_clock` | none                                                                 | none                     |
 
 Writing RPCs are `security definer` and check permissions explicitly with `has_role`, with `search_path` pinned.
 
@@ -332,12 +335,13 @@ Writing RPCs are `security definer` and check permissions explicitly with `has_r
 
 ```ts
 db.version(1).stores({
-  documents:         'id, changeSeq, deletedAt, purgedAt, syncState',
-  accessGrants:      '[resourceType+resourceId+principalType+principalId], id, [resourceType+resourceId], principalId, syncState',
+  documents: 'id, changeSeq, deletedAt, purgedAt, syncState',
+  accessGrants:
+    '[resourceType+resourceId+principalType+principalId], id, [resourceType+resourceId], principalId, syncState',
   documentUserState: '[userId+documentId], userId, lastOpenedAt, starred, archived, syncState',
-  profiles:          'id',
-  outbox:            'mutationId, createdAt, [entity+entityId+op]',
-  syncMeta:          'key',          // { key: 'cursor', value }, { key: 'userId', value }
+  profiles: 'id',
+  outbox: 'mutationId, createdAt, [entity+entityId+op]',
+  syncMeta: 'key', // { key: 'cursor', value }, { key: 'userId', value }
 });
 ```
 
@@ -355,11 +359,11 @@ db.version(1).stores({
 
 ```ts
 type OutboxEntry = {
-  mutationId: string;     // UUIDv7
-  op: MutationOp;         // see 6.2
+  mutationId: string; // UUIDv7
+  op: MutationOp; // see 6.2
   entity: 'document' | 'grant' | 'userState';
   entityId: string;
-  payload: unknown;       // typed per op in packages/shared
+  payload: unknown; // typed per op in packages/shared
   baseVersion: number | null;
   createdAt: string;
   attempts: number;
@@ -373,18 +377,18 @@ Repository functions write the Dexie row and the outbox entry in one Dexie trans
 
 ### 6.2 Mutation ops
 
-| Op | Payload | Who | Server effect |
-|---|---|---|---|
-| `document.create` | `{ id, title, allowCopies, ownerGrantId }` | any user | Insert document and an owner grant for the caller (using `ownerGrantId`) |
-| `document.update` | `{ id, patch: { title?, allowCopies? } }` | title: editor+; allowCopies: owner | Per-field last-write-wins |
-| `document.trash` | `{ id }` | owner | Set `deleted_at = now()`, `deleted_by` |
-| `document.restore` | `{ id }` | owner | Clear `deleted_at`, `deleted_by` |
-| `document.purge` | `{ id }` | owner, document must be trashed | Purge (§6.6) |
-| `grant.set` | `{ id, resourceId, principalId, role }` | owner | Upsert by (resource, principal); revives a revoked row |
-| `grant.revoke` | `{ resourceId, principalId }` | owner | Set `revoked_at`; delete that user's personal state for the document |
-| `grant.leave` | `{ resourceId }` | self, any live role; last-owner rule applies | Set `revoked_at` on the caller's own grant; delete their personal state. Redeeming a share link later grants access again |
-| `userState.set` | `{ documentId, starred?, starredChangedAt?, archived?, archivedChangedAt? }` | self, live grant | Merge per §4.5 |
-| `userState.touch` | `{ documentId, openedAt }` | self, live grant | `last_opened_at = greatest(...)` |
+| Op                 | Payload                                                                      | Who                                          | Server effect                                                                                                             |
+| ------------------ | ---------------------------------------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `document.create`  | `{ id, title, allowCopies, ownerGrantId }`                                   | any user                                     | Insert document and an owner grant for the caller (using `ownerGrantId`)                                                  |
+| `document.update`  | `{ id, patch: { title?, allowCopies? } }`                                    | title: editor+; allowCopies: owner           | Per-field last-write-wins                                                                                                 |
+| `document.trash`   | `{ id }`                                                                     | owner                                        | Set `deleted_at = now()`, `deleted_by`                                                                                    |
+| `document.restore` | `{ id }`                                                                     | owner                                        | Clear `deleted_at`, `deleted_by`                                                                                          |
+| `document.purge`   | `{ id }`                                                                     | owner, document must be trashed              | Purge (§6.6)                                                                                                              |
+| `grant.set`        | `{ id, resourceId, principalId, role }`                                      | owner                                        | Upsert by (resource, principal); revives a revoked row                                                                    |
+| `grant.revoke`     | `{ resourceId, principalId }`                                                | owner                                        | Set `revoked_at`; delete that user's personal state for the document                                                      |
+| `grant.leave`      | `{ resourceId }`                                                             | self, any live role; last-owner rule applies | Set `revoked_at` on the caller's own grant; delete their personal state. Redeeming a share link later grants access again |
+| `userState.set`    | `{ documentId, starred?, starredChangedAt?, archived?, archivedChangedAt? }` | self, live grant                             | Merge per §4.5                                                                                                            |
+| `userState.touch`  | `{ documentId, openedAt }`                                                   | self, live grant                             | `last_opened_at = greatest(...)`                                                                                          |
 
 Copying is a `document.create` preceded by the online RPC `authorize_copy(source_id)` (§7.3).
 
@@ -408,6 +412,7 @@ Copying is a `document.create` preceded by the online RPC `authorize_copy(source
 Returns `{ documents, grants, userState, profiles, removed, cursor, hasMore }` or `{ resetRequired: true }`.
 
 The rows a user receives:
+
 1. Their own grants with `change_seq > cursor`, **including revoked ones**. A revoked grant puts the document ID in `removed`.
 2. For each of their live grants that is new or changed since the cursor: the full document row and **all** grants on it, regardless of `change_seq`. A newly shared document has older sequence numbers than the cursor, so they must be sent in full.
 3. Document rows and grants with `change_seq > cursor` on documents where they hold a live grant, including trashed rows and purge tombstones. A purged document goes in `removed`.
@@ -426,6 +431,7 @@ The client applies each page in one Dexie transaction. For every ID in `removed`
 Two paths run the same SQL function, `purge_document(id)`: the owner's "Delete forever", and a `pg_cron` job (daily) for documents with `deleted_at < now() - interval '30 days'`.
 
 In one transaction it:
+
 - deletes `document_content` rows,
 - revokes all grants,
 - deletes `document_user_state`,
@@ -482,21 +488,21 @@ Y.Map 'threads': threadId → Y.Map {
 
 - IDs are UUIDv7. `body` is plain text in V1 **(call)**.
 - Anchors are Yjs relative positions, not a Tiptap mark, so the content schema is unchanged. The editor renders highlights as decorations.
-- **Known limitation:** the server enforces *who may write* the comments doc, but not *which threads* a writer changes. A modified client with commenter rights could edit or delete other people's comments. The UI only allows editing or deleting your own comments, and resolving is allowed for editor+ and the thread author. Server-side validation of comment updates is a possible later hardening.
+- **Known limitation:** the server enforces _who may write_ the comments doc, but not _which threads_ a writer changes. A modified client with commenter rights could edit or delete other people's comments. The UI only allows editing or deleting your own comments, and resolving is allowed for editor+ and the thread author. Server-side validation of comment updates is a possible later hardening.
 
 ---
 
 ## 8. Online-only RPCs (TanStack Query)
 
-| RPC | Who | Purpose |
-|---|---|---|
-| `search_profiles(query)` | signed in | Sharing search by email or name; returns at most 10 results, and an exact email match is required for users with no shared documents **(call)** |
-| `create_invite(resource_id, email, role)` / `revoke_invite(id)` / `list_invites(resource_id)` | owner | Email invites |
-| `accept_pending_invites()` | self | Called after sign-in |
-| `create_share_link(resource_id, role, expires_at?)` → raw token | owner | The token is shown once |
-| `revoke_share_link(id)` / `list_share_links(resource_id)` | owner | |
-| `redeem_share_link(token)` → `document_id` | signed in | Creates or upgrades the grant; the client then pulls |
-| `authorize_copy(source_id)` | live grant | §7.3 |
+| RPC                                                                                           | Who        | Purpose                                                                                                                                         |
+| --------------------------------------------------------------------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `search_profiles(query)`                                                                      | signed in  | Sharing search by email or name; returns at most 10 results, and an exact email match is required for users with no shared documents **(call)** |
+| `create_invite(resource_id, email, role)` / `revoke_invite(id)` / `list_invites(resource_id)` | owner      | Email invites                                                                                                                                   |
+| `accept_pending_invites()`                                                                    | self       | Called after sign-in                                                                                                                            |
+| `create_share_link(resource_id, role, expires_at?)` → raw token                               | owner      | The token is shown once                                                                                                                         |
+| `revoke_share_link(id)` / `list_share_links(resource_id)`                                     | owner      |                                                                                                                                                 |
+| `redeem_share_link(token)` → `document_id`                                                    | signed in  | Creates or upgrades the grant; the client then pulls                                                                                            |
+| `authorize_copy(source_id)`                                                                   | live grant | §7.3                                                                                                                                            |
 
 Any RPC that creates or changes grants stamps `change_seq` so the changes reach clients through pull.
 

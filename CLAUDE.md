@@ -35,13 +35,13 @@ Read the relevant section before working in its area. This file holds the rules;
 
 ## Ask or notify before acting
 
-| Change | Required action |
-|---|---|
-| Adding, removing, substituting, or upgrading any dependency | **Ask first** and wait for approval |
+| Change                                                            | Required action                                                                                                                                                                  |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Adding, removing, substituting, or upgrading any dependency       | **Ask first** and wait for approval                                                                                                                                              |
 | Database migration (tables, columns, RLS policies, RPC functions) | **Notify before writing it.** Never run `supabase db push` or apply migrations to a remote project. When the task is done, tell the maintainer the migration needs to be pushed. |
-| Tiptap/ProseMirror schema change (nodes, marks, attributes) | **Notify before making it**, and explain backward compatibility (see "Collaboration rules") |
-| Electron security settings (see "Electron rules") | **Ask first.** Never weaken them to make something work. |
-| Anything requiring work outside the task's scope | **Stop and ask** |
+| Tiptap/ProseMirror schema change (nodes, marks, attributes)       | **Notify before making it**, and explain backward compatibility (see "Collaboration rules")                                                                                      |
+| Electron security settings (see "Electron rules")                 | **Ask first.** Never weaken them to make something work.                                                                                                                         |
+| Anything requiring work outside the task's scope                  | **Stop and ask**                                                                                                                                                                 |
 
 If a task can't be completed without one of these, say so and stop rather than working around it.
 
@@ -51,24 +51,24 @@ If a task can't be completed without one of these, say so and stop rather than w
 
 Versions are pinned in each `package.json` and `pnpm-lock.yaml`; those files are the source of truth. Do not change them without approval.
 
-| Area | Choice |
-|---|---|
-| Language | TypeScript (`strict`, `noUncheckedIndexedAccess`) |
-| UI | React, Vite |
-| Styling | ply (`ply-css`); see "Styling" |
-| Editor | Tiptap (ProseMirror) |
-| CRDT / collaboration | Yjs, Hocuspocus (server + `@hocuspocus/provider`) |
-| Local content persistence | `y-indexeddb` (behind an interface; see "Open items") |
-| Local metadata database | Dexie + `dexie-react-hooks` |
-| Online-only server data | TanStack Query |
-| UI state | Zustand |
-| Routing | TanStack Router (file-based, Vite plugin) |
-| Backend | Supabase (Postgres, Auth with Google/GitHub OAuth, Storage); Postgres extensions `citext` and `pg_cron` |
-| Desktop | Electron, built with electron-vite, packaged with electron-builder |
-| PWA | vite-plugin-pwa |
-| Monorepo | pnpm workspaces + Turborepo |
-| Lint / format | ESLint (flat config) + Prettier, with `@tanstack/eslint-plugin-query`, `@tanstack/eslint-plugin-router`, `eslint-plugin-react-hooks` |
-| Testing | Vitest, React Testing Library, `fake-indexeddb`, Playwright, local Supabase (Supabase CLI) |
+| Area                      | Choice                                                                                                                               |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Language                  | TypeScript (`strict`, `noUncheckedIndexedAccess`)                                                                                    |
+| UI                        | React, Vite                                                                                                                          |
+| Styling                   | ply (`ply-css`); see "Styling"                                                                                                       |
+| Editor                    | Tiptap (ProseMirror)                                                                                                                 |
+| CRDT / collaboration      | Yjs, Hocuspocus (server + `@hocuspocus/provider`)                                                                                    |
+| Local content persistence | `y-indexeddb` (behind an interface; see "Open items")                                                                                |
+| Local metadata database   | Dexie + `dexie-react-hooks`                                                                                                          |
+| Online-only server data   | TanStack Query                                                                                                                       |
+| UI state                  | Zustand                                                                                                                              |
+| Routing                   | TanStack Router (file-based, Vite plugin)                                                                                            |
+| Backend                   | Supabase (Postgres, Auth with Google/GitHub OAuth, Storage); Postgres extensions `citext` and `pg_cron`                              |
+| Desktop                   | Electron, built with electron-vite, packaged with electron-builder                                                                   |
+| PWA                       | vite-plugin-pwa                                                                                                                      |
+| Monorepo                  | pnpm workspaces + Turborepo                                                                                                          |
+| Lint / format             | ESLint (flat config) + Prettier, with `@tanstack/eslint-plugin-query`, `@tanstack/eslint-plugin-router`, `eslint-plugin-react-hooks` |
+| Testing                   | Vitest, React Testing Library, `fake-indexeddb`, Playwright, local Supabase (Supabase CLI)                                           |
 
 ## Repository layout
 
@@ -89,21 +89,20 @@ The Tiptap schema lives only in `packages/editor` and is imported by both `apps/
 
 ## Commands
 
-<!-- Update these to match package.json scripts as they're created. -->
-
 ```bash
+corepack enable pnpm               # once per machine; Node 25+ no longer bundles Corepack: run `npm install -g corepack` first (the one allowed npm use). Windows without admin: add --install-directory "$APPDATA/npm" (must be on PATH)
 pnpm install                       # install (never use npm or yarn)
 pnpm dev                           # run all apps via Turborepo
 pnpm --filter <package> dev        # run one app/package
 pnpm typecheck                     # tsc across the monorepo
 pnpm lint                          # ESLint
-pnpm format                        # Prettier
+pnpm format                        # Prettier (write); pnpm format:check to verify
 pnpm test                          # Vitest
 pnpm test:e2e                      # Playwright (web + Electron)
 
-supabase start                     # local Supabase stack (Docker)
-supabase db reset                  # rebuild local DB from migrations
-supabase migration new <name>      # create a migration file (notify first)
+pnpm supabase start                # local Supabase stack (Docker must be running)
+pnpm supabase db reset             # rebuild local DB from migrations
+pnpm supabase migration new <name> # create a migration file (notify first)
 ```
 
 Never run `supabase db push`, `supabase link` against production, or any command that writes to a remote Supabase project.
@@ -114,13 +113,13 @@ Never run `supabase db push`, `supabase link` against production, or any command
 
 Every piece of data has exactly one owner on the client. Never copy data from one owner into another (e.g. never put Dexie data into a TanStack Query cache or a Zustand store).
 
-| Data | Owner | How components read it |
-|---|---|---|
-| Document content | Yjs `Y.Doc` (persisted by `y-indexeddb`, synced by Hocuspocus) | Tiptap editor bound to the `Y.Doc` |
-| Metadata (documents, titles, access grants, sync state) | Dexie | `useLiveQuery` |
-| Online-only data (user search for sharing, invites, share-link lookup) | TanStack Query | `useQuery` / `useMutation` |
-| Ephemeral UI state (panels, modals, selection) | Zustand | store hooks |
-| Presence / cursors | Yjs awareness via Hocuspocus | provider awareness API |
+| Data                                                                   | Owner                                                          | How components read it             |
+| ---------------------------------------------------------------------- | -------------------------------------------------------------- | ---------------------------------- |
+| Document content                                                       | Yjs `Y.Doc` (persisted by `y-indexeddb`, synced by Hocuspocus) | Tiptap editor bound to the `Y.Doc` |
+| Metadata (documents, titles, access grants, sync state)                | Dexie                                                          | `useLiveQuery`                     |
+| Online-only data (user search for sharing, invites, share-link lookup) | TanStack Query                                                 | `useQuery` / `useMutation`         |
+| Ephemeral UI state (panels, modals, selection)                         | Zustand                                                        | store hooks                        |
+| Presence / cursors                                                     | Yjs awareness via Hocuspocus                                   | provider awareness API             |
 
 The document title lives in the Dexie/Postgres metadata row, not in the `Y.Doc`. The editor's title field writes to metadata.
 
@@ -142,6 +141,7 @@ How push, pull, conflicts, tombstones, and access loss work is defined in the sp
 ### Schema changes touch three places
 
 Any change to a synced entity requires all of:
+
 1. A new Postgres migration in `supabase/migrations/` (notify first).
 2. Updated shared types in `packages/shared`.
 3. A **new** Dexie `db.version(n)` block. Never edit an existing version block.
@@ -225,14 +225,14 @@ pnpm typecheck && pnpm lint && pnpm test
 
 and the task includes tests at the right layer:
 
-| Change | Required tests |
-|---|---|
-| UI component | Vitest + React Testing Library |
-| Outbox, pull, or sync logic | Vitest with `fake-indexeddb` |
-| Yjs / Tiptap behavior | Vitest: apply updates to two `Y.Doc`s in different orders and assert convergence |
-| Hocuspocus hooks (auth, permissions, persistence) | Vitest against an in-process Hocuspocus server |
-| Migrations, RLS policies, RPC functions | Integration tests against local Supabase (`supabase start`) |
-| User-visible offline or multi-user flows | Playwright (offline via `context.setOffline`, collaboration via two browser contexts, desktop via Playwright's Electron support) |
+| Change                                            | Required tests                                                                                                                   |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| UI component                                      | Vitest + React Testing Library                                                                                                   |
+| Outbox, pull, or sync logic                       | Vitest with `fake-indexeddb`                                                                                                     |
+| Yjs / Tiptap behavior                             | Vitest: apply updates to two `Y.Doc`s in different orders and assert convergence                                                 |
+| Hocuspocus hooks (auth, permissions, persistence) | Vitest against an in-process Hocuspocus server                                                                                   |
+| Migrations, RLS policies, RPC functions           | Integration tests against local Supabase (`supabase start`)                                                                      |
+| User-visible offline or multi-user flows          | Playwright (offline via `context.setOffline`, collaboration via two browser contexts, desktop via Playwright's Electron support) |
 
 Run `pnpm test:e2e` when the task changes a flow covered by Playwright.
 
@@ -243,6 +243,7 @@ When finishing, report: what was built, which files changed, which tests were ad
 V1 builds only: the editor, real-time collaboration, per-document sharing with users, offline mode, and the desktop app.
 
 Do not build projects, groups, team spaces, or folder trees. But keep these V2-safe:
+
 - Use the generic `access_grants` table; never a document-specific permissions shape.
 - Don't assume single ownership or that documents only belong to users.
 - Keep the sync layer behind its `packages/sync` interface.
