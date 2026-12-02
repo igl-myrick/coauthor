@@ -165,7 +165,7 @@ Each document has two Yjs docs (content and comments), and the document lifecycl
 - **RLS does not protect the Hocuspocus server path.** The server connects with privileged credentials, so permission checks in server hooks are mandatory.
 - **Permissions come from one generic table**, `access_grants` (spec §4.4). Roles and what each may do are in spec §2.
 - **No code computes a role except the SQL function `effective_role`** (spec §4.10). RLS policies, RPCs, and Hocuspocus hooks all call it. Never re-implement role logic in TypeScript.
-- Never assume a document has exactly one owner, and never hard-code "owner" as the only access path.
+- Every document has **exactly one owner**, held as its one live owner access grant, never as a column (`docs/adr/0001-single-owner-as-access-grant.md`). Ownership changes only through transfer. Never hard-code "owner" as the only access path, and never assume the owner is a user: in V2 it may be a group or project.
 - The Hocuspocus server reads and writes Postgres directly (not via the Supabase JS client), since Yjs state is binary.
 
 ## Electron rules (security)
@@ -245,7 +245,7 @@ V1 builds only: the editor, real-time collaboration, per-document sharing with u
 Do not build projects, groups, team spaces, or folder trees. But keep these V2-safe:
 
 - Use the generic `access_grants` table; never a document-specific permissions shape.
-- Don't assume single ownership or that documents only belong to users.
+- Don't assume documents only belong to users: the single owner grant's principal may be a group or project in V2.
 - Keep the sync layer behind its `packages/sync` interface.
 
 How V2 fits the V1 schema is described in spec §9.
