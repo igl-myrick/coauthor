@@ -16,6 +16,8 @@ Build V1 only. Do not make choices that would block V2 (see "Scope: V1 vs V2").
 Read the relevant section before working in its area. This file holds the rules; these hold the details.
 
 - **Architecture spec (domain model, database, sync, Yjs storage):** [`docs/superpowers/specs/2026-12-01-domain-model-and-database-design.md`](docs/superpowers/specs/2026-12-01-domain-model-and-database-design.md). Referred to below as "the spec".
+- **Glossary:** `GLOSSARY.md` at the repo root. Use its terms in code, UI copy, and docs, and none of the words it lists under _Avoid_.
+- **Decisions (ADRs):** `docs/adr/`. Read before changing anything an ADR covers; reversing one needs the maintainer's approval.
 - **Styling:** `PLY.md` at the repo root.
 
 ---
@@ -152,7 +154,7 @@ Each document has two Yjs docs (content and comments), and the document lifecycl
 
 - **Schema changes must be backward compatible.** Clients run different app versions against the same documents (offline devices, staggered updates). Adding node types or optional attributes is fine. Renaming or removing nodes, marks, or attributes requires an explicit migration plan approved by the maintainer.
 - **Never write document content outside the Yjs update path.** No direct database writes of document state; no replacing a document's content wholesale on the client.
-- **Content persistence goes through the `packages/editor` interface** (`attachPersistence(doc, docId)`, `clearPersistence(docId)`). Do not import `y-indexeddb` elsewhere.
+- **Content persistence goes through the `packages/editor` interface** (`attachPersistence(doc, docId)`, `clearPersistence(docId)`, and `clearAllPersistence()` for sign-out; spec §5). Do not import `y-indexeddb` elsewhere.
 - **Purge, revocation, and leaving clear local content** for both Yjs docs via `clearPersistence`. Trashing does not; see spec §2.
 - Creating a document writes the Dexie row first; content initializes lazily. There is no transaction spanning Dexie and `y-indexeddb`.
 - The PWA calls `navigator.storage.persist()` so local data is less likely to be evicted.
