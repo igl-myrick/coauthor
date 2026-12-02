@@ -16,6 +16,8 @@ Build V1 only. Do not make choices that would block V2 (see "Scope: V1 vs V2").
 Read the relevant section before working in its area. This file holds the rules; these hold the details.
 
 - **Architecture spec (domain model, database, sync, Yjs storage):** [`docs/superpowers/specs/2026-12-01-domain-model-and-database-design.md`](docs/superpowers/specs/2026-12-01-domain-model-and-database-design.md). Referred to below as "the spec".
+- **Glossary:** `GLOSSARY.md` at the repo root. Use its terms in code, UI copy, and docs, and none of the words it lists under _Avoid_.
+- **Decisions (ADRs):** `docs/adr/`. Read before changing anything an ADR covers; reversing one needs the maintainer's approval.
 - **Styling:** `PLY.md` at the repo root.
 
 ---
@@ -152,7 +154,7 @@ Each document has two Yjs docs (content and comments), and the document lifecycl
 
 - **Schema changes must be backward compatible.** Clients run different app versions against the same documents (offline devices, staggered updates). Adding node types or optional attributes is fine. Renaming or removing nodes, marks, or attributes requires an explicit migration plan approved by the maintainer.
 - **Never write document content outside the Yjs update path.** No direct database writes of document state; no replacing a document's content wholesale on the client.
-- **Content persistence goes through the `packages/editor` interface** (`attachPersistence(doc, docId)`, `clearPersistence(docId)`). Do not import `y-indexeddb` elsewhere.
+- **Content persistence goes through the `packages/editor` interface** (`attachPersistence(doc, docId)`, `clearPersistence(docId)`, and `clearAllPersistence()` for sign-out; spec §5). Do not import `y-indexeddb` elsewhere.
 - **Purge, revocation, and leaving clear local content** for both Yjs docs via `clearPersistence`. Trashing does not; see spec §2.
 - Creating a document writes the Dexie row first; content initializes lazily. There is no transaction spanning Dexie and `y-indexeddb`.
 - The PWA calls `navigator.storage.persist()` so local data is less likely to be evicted.
@@ -165,7 +167,7 @@ Each document has two Yjs docs (content and comments), and the document lifecycl
 - **RLS does not protect the Hocuspocus server path.** The server connects with privileged credentials, so permission checks in server hooks are mandatory.
 - **Permissions come from one generic table**, `access_grants` (spec §4.4). Roles and what each may do are in spec §2.
 - **No code computes a role except the SQL function `effective_role`** (spec §4.10). RLS policies, RPCs, and Hocuspocus hooks all call it. Never re-implement role logic in TypeScript.
-- Never assume a document has exactly one owner, and never hard-code "owner" as the only access path.
+- Every document has **exactly one owner**, held as its one live owner access grant, never as a column (`docs/adr/0001-single-owner-as-access-grant.md`). Ownership changes only through transfer. Never hard-code "owner" as the only access path, and never assume the owner is a user: in V2 it may be a group or project.
 - The Hocuspocus server reads and writes Postgres directly (not via the Supabase JS client), since Yjs state is binary.
 
 ## Electron rules (security)
@@ -245,7 +247,7 @@ V1 builds only: the editor, real-time collaboration, per-document sharing with u
 Do not build projects, groups, team spaces, or folder trees. But keep these V2-safe:
 
 - Use the generic `access_grants` table; never a document-specific permissions shape.
-- Don't assume single ownership or that documents only belong to users.
+- Don't assume documents only belong to users: the single owner grant's principal may be a group or project in V2.
 - Keep the sync layer behind its `packages/sync` interface.
 
 How V2 fits the V1 schema is described in spec §9.

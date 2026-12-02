@@ -1,8 +1,8 @@
 # Architecture spec: domain model and database (V1)
 
-Status: draft for maintainer approval · 2026-12-01
+Status: draft for maintainer approval · 2026-12-01 · revised after plan review 2026-12-02
 
-This spec defines coauthor's V1 domain model, the Postgres schema, the Dexie schema, the metadata sync protocol, and how Yjs content is stored and authorized. It is the reference agents build from, one component per task. It builds on `CLAUDE.md` and does not repeat its rules; where this spec is silent, `CLAUDE.md` governs.
+This spec defines coauthor's V1 domain model, the Postgres schema, the Dexie schema, the metadata sync protocol, and how Yjs content is stored and authorized. It is the reference agents build from, one component per task. It builds on `CLAUDE.md` and does not repeat its rules; where this spec is silent, `CLAUDE.md` governs. Terms are used as defined in `GLOSSARY.md`; single ownership is recorded in `docs/adr/0001-single-owner-as-access-grant.md`.
 
 Decisions marked **(call)** were made by the spec author rather than the maintainer; flag any you want changed.
 
@@ -28,6 +28,8 @@ Decisions marked **(call)** were made by the spec author rather than the maintai
 - Email delivery for invites (invites are matched by email at sign-in; how the invitee is told is out of scope).
 - Account deletion and data export.
 - Notifications, mentions.
+- "Edited by {name}" attribution. Lists show when a document was last edited (§4.3), not who edited it.
+- Accepting an ownership transfer. Transfer takes effect immediately (§6.2).
 
 ### Anti-goals (a failure even if it works)
 
@@ -54,22 +56,23 @@ Decisions marked **(call)** were made by the spec author rather than the maintai
 
 ### Roles and capabilities
 
-Roles are ranked `viewer < commenter < editor < owner`. A document may have any number of owners; it must always have at least one.
+Roles are ranked `viewer < commenter < editor < owner`. Every non-purged document has **exactly one owner**, held as its single live owner access grant (never a column; see ADR 0001). Everyone else with a live grant is a collaborator with one of the other three roles. ("Collaborator" in this spec means any user with a live grant, the owner included.)
 
-| Capability                                        | viewer | commenter | editor | owner               |
-| ------------------------------------------------- | ------ | --------- | ------ | ------------------- |
-| Open document, read content and comments          | ✓      | ✓         | ✓      | ✓                   |
-| Write comments (`doc:{id}:comments`)              |        | ✓         | ✓      | ✓                   |
-| Write content (`doc:{id}`), rename                |        |           | ✓      | ✓                   |
-| Leave (remove own access)                         | ✓      | ✓         | ✓      | ✓ unless last owner |
-| Make a copy (when `allow_copies`)                 | ✓      | ✓         | ✓      | ✓                   |
-| Make a copy (when not `allow_copies`)             |        |           |        | ✓                   |
-| Share: grants, invites, share links, change roles |        |           |        | ✓                   |
-| Toggle `allow_copies`                             |        |           |        | ✓                   |
-| Trash, restore, delete forever                    |        |           |        | ✓                   |
-| See document in Trash                             |        |           |        | ✓                   |
+| Capability                                        | viewer | commenter | editor | owner                    |
+| ------------------------------------------------- | ------ | --------- | ------ | ------------------------ |
+| Open document, read content and comments          | ✓      | ✓         | ✓      | ✓                        |
+| Write comments (`doc:{id}:comments`)              |        | ✓         | ✓      | ✓                        |
+| Write content (`doc:{id}`), rename                |        |           | ✓      | ✓                        |
+| Leave (remove own access)                         | ✓      | ✓         | ✓      | only by transferring     |
+| Make a copy (when `allow_copies`)                 | ✓      | ✓         | ✓      | ✓                        |
+| Make a copy (when not `allow_copies`)             |        |           |        | ✓                        |
+| Share: grants, invites, share links, change roles |        |           |        | ✓ (never the owner role) |
+| Transfer ownership to an existing collaborator    |        |           |        | ✓                        |
+| Toggle `allow_copies`                             |        |           |        | ✓                        |
+| Trash, restore, delete forever                    |        |           |        | ✓                        |
+| See document in Trash; read it there (read-only)  |        |           |        | ✓                        |
 
-Editors cannot share **(call)**.
+Editors cannot share (maintainer decision, 2026-12-02). With one owner this makes the owner a bottleneck for sharing, trash, and `allow_copies`; revisit if that hurts in practice.
 
 ### Document lifecycle
 
@@ -81,17 +84,28 @@ Editors cannot share **(call)**.
 ```
 
 - **live:** normal.
-- **trashed:** `deleted_at` set. Hidden from every list except owners' Trash. Nobody can open it; Hocuspocus refuses and drops connections. Grants and personal state are kept. Collaborators' devices keep local content (so unsynced edits made before they learned of the trash survive a restore). In the UI a user who had it open sees "Moved to trash by {name}".
+- **trashed:** `deleted_at` set. Hidden from every list except the owner's Trash. Only the owner can open it, and only read-only (content and comments), so they can find or copy a snippet without restoring it; Hocuspocus refuses everyone else and drops their connections. In Trash, text can be selected and copied to the clipboard, but "Make a copy" is unavailable, and opening the document does not update Recent (`last_opened_at`). Grants and personal state are kept. Collaborators' devices keep local content (so unsynced edits made before they learned of the trash survive a restore). In the UI a user who had it open sees "Moved to trash by {name}".
 - **restored:** `deleted_at` cleared; everything resumes, and any unsynced local edits sync.
 - **purged:** irreversible. Content rows deleted, grants revoked, personal state deleted, metadata reduced to a tombstone (`purged_at`). Every device that sees the tombstone calls `clearPersistence` for both Yjs docs and removes metadata. Unsynced edits are discarded.
 
 **Revoking a user's access** is the deliberate way to cut someone off: the server rejects their connections (so offline edits never land) and their device clears metadata and local content on its next pull.
 
-**Leaving** is a user revoking their own grant. It behaves exactly like revocation for that user: the document disappears from their lists, local metadata and content are cleared immediately (not waiting for sync), and any unsynced edits are discarded. The UI confirms first, and warns if there are unsynced edits. The last owner cannot leave; they must make someone else an owner first, or trash the document.
+**Leaving** is a user revoking their own grant. It behaves exactly like revocation for that user: the document disappears from their lists, local metadata and content are cleared immediately (not waiting for sync), and any unsynced edits are discarded. The UI confirms first, and warns if there are unsynced edits. The owner cannot leave or be revoked; they must transfer ownership first (after which they are an editor and may leave), or trash the document.
+
+**Transferring ownership** makes an existing collaborator the owner and the previous owner an editor, in one step. It takes effect immediately; the new owner does not have to accept.
+
+**Archiving** is personal: it hides a document from one user's All list and affects nobody else. It is independent of trash: an archived document that is trashed and restored is still archived. Only revocation, leaving, or purge clears it (with the rest of that user's personal state). Archive exists because the owner cannot leave, so without it an owner's only way to declutter would be trash, which purges after 30 days.
+
+**Losing write access while offline.** If a user's role drops below what their unsynced local changes need (an editor becomes a viewer or commenter, or a commenter becomes a viewer), the server will never accept those changes. When the client connects read-only and its local state contains updates the server lacks:
+
+- if `allow_copies` is on, it offers "Save your changes as a new document" (the normal copy flow, §7.3, using the local state), then resets the local content to the server's state;
+- if `allow_copies` is off, it offers no copy: it warns that the unsynced changes cannot be saved, then resets the local content to the server's state.
+
+Either way the local `Y.Doc` never keeps edits the server has refused, so they cannot land later if the user's role is raised again.
 
 ### Copies
 
-- Any user may copy a document they can open, if `allow_copies` is true or they are an owner. Copying requires being online.
+- Any user may copy a document they can open, if `allow_copies` is true or they are the owner. Copying requires being online.
 - `allow_copies` defaults to `true` **(call)**. Turning it off stops new copies only; existing copies are unaffected.
 - A copy is a new, independent document owned by the copier: new UUIDv7, title `"Copy of {title}"`, no link back to the source, unaffected by anything that happens to the source.
 - The copy's content is the source's _current_ content rebuilt into a fresh `Y.Doc` (ProseMirror JSON → new `Y.Doc` through the Tiptap schema), so the source's Yjs history (which can contain deleted text) is not carried over. Comments are not copied **(call)**.
@@ -156,7 +170,7 @@ create index on profiles (email);
 ```
 
 - Created by a trigger on `auth.users` insert, from OAuth metadata. The ID comes from Supabase Auth (the one synced entity whose ID is not client-generated).
-- Identity **(call)**: rely on Supabase's automatic identity linking (on by default), so signing in with Google and GitHub using the same verified email yields one user. `email` gets a unique index. Invites match only a confirmed email (`auth.users.email_confirmed_at is not null`).
+- Identity **(call)**: rely on Supabase's automatic identity linking (on by default), so signing in with Google and GitHub using the same verified email yields one user. `email` is **not** unique: Supabase links identities only on a verified email, so an unverified OAuth email matching an existing user produces a second `auth.users` row, and a unique index would make the profile trigger fail and block that sign-in. Invites match only a confirmed email (`auth.users.email_confirmed_at is not null`), and `search_profiles` (§8) must handle more than one exact email match.
 - Read-only to clients in V1; refreshed from OAuth metadata on sign-in **(call)**.
 
 ### 4.3 `documents`
@@ -166,9 +180,9 @@ create table documents (
   id            uuid primary key,                 -- client UUIDv7
   title         text not null default '' check (char_length(title) <= 500),
   allow_copies  boolean not null default true,
-  created_by    uuid not null references profiles(id),
   created_at    timestamptz not null default now(),
   updated_at    timestamptz not null default now(),
+  content_edited_at timestamptz,                  -- last edited (throttled, see below)
   deleted_at    timestamptz,                      -- trashed
   deleted_by    uuid references profiles(id),
   purged_at     timestamptz,                      -- tombstone
@@ -179,7 +193,8 @@ create index on documents (deleted_at) where deleted_at is not null and purged_a
 ```
 
 - On purge: `title` set to `''`, `purged_at` set, everything else kept as a tombstone.
-- No `owner_id` column: ownership is a grant.
+- No `owner_id` or `created_by` column: ownership is a grant (ADR 0001), and who created a document carries no rights. The initial owner grant's `granted_by` records the creator if it is ever needed.
+- **Last edited (`content_edited_at`):** when the server last received a content change, accurate to about 15 minutes. Content changes never otherwise touch this row, so the Hocuspocus `store` hook (§7.2) calls an internal SQL function, `touch_content_edited(id)`, after a successful content store. It updates the row only if the document is live **and** `content_edited_at` is null or more than 15 minutes old, then stamps `change_seq` through `_stamp`. The throttle caps this at about 4 metadata writes per hour per actively edited document, which keeps it clear of the §4.1 clock bottleneck. It does **not** increment `version` (that column is for metadata conflicts) and does **not** fire `access_changed`. Edits made offline count from when they reach the server. The client may show its own unsynced local edit time for a document until that is superseded.
 
 ### 4.4 `access_grants`
 
@@ -202,12 +217,15 @@ create table access_grants (
 );
 create index on access_grants (principal_type, principal_id, resource_type) where revoked_at is null;
 create index on access_grants (resource_type, resource_id);
+create unique index access_grants_one_owner
+  on access_grants (resource_type, resource_id)
+  where role = 'owner' and revoked_at is null;
 ```
 
 - One row per (resource, principal). Revoking sets `revoked_at`; granting again clears it and sets the new role (the row is revived, not duplicated).
 - `resource_id` is polymorphic and has no FK. A trigger checks that the referenced row exists for `resource_type = 'document'`.
-- **Last-owner rule:** any change that would leave a non-purged document with zero live owner grants is rejected.
-- Share-link grants: revoking a share link revokes every grant with that `source_link_id` whose role has not since been changed by an owner **(call)**. An owner changing a link-sourced grant's role clears `source_link_id`, making it a direct grant.
+- **Owner rule:** every non-purged document has exactly one live owner grant. At most one is enforced by the partial unique index `access_grants_one_owner`. At least one is enforced by a `deferrable initially deferred` constraint trigger checked at commit (so `document.create`, which inserts the document before its owner grant, passes). The trigger skips documents with `purged_at` set, and `purge_document` sets `purged_at` before revoking grants (§6.6). The owner grant can change only through `document.create` and `grant.transferOwnership`; any other mutation that would add, remove, revoke, or change an owner grant is rejected with `owner_rule`. Because the unique index cannot be deferred, a transfer demotes the old owner before promoting the new one.
+- Share-link grants: revoking a share link revokes every grant with that `source_link_id` whose role has not since been changed by the owner **(call)**. The owner changing a link-sourced grant's role clears `source_link_id`, making it a direct grant.
 
 ### 4.5 `document_user_state`
 
@@ -254,7 +272,7 @@ create table invites (
   resource_type  text not null check (resource_type in ('document')),
   resource_id    uuid not null,
   email          citext not null,
-  role           text not null check (role in ('viewer','commenter','editor','owner')),
+  role           text not null check (role in ('viewer','commenter','editor')),  -- never owner
   invited_by     uuid not null references profiles(id),
   created_at     timestamptz not null default now(),
   expires_at     timestamptz not null default now() + interval '30 days',
@@ -300,7 +318,7 @@ create table applied_mutations (
 ```
 
 - A replayed `mutation_id` returns the stored result without re-applying.
-- Rows older than the sync horizon (§6.5) are pruned by `pg_cron`.
+- Rows older than the sync horizon (§6.5) are pruned by `pg_cron`. A mutation replayed after its row is pruned must still be safe: in particular, a `document.create` whose `id` already exists with the caller's owner grant (`ownerGrantId`) returns `applied` with the current row instead of failing on the duplicate key.
 
 ### 4.10 Permission helper (single source of truth)
 
@@ -314,7 +332,7 @@ create function has_role(p_user uuid, p_resource_type text, p_resource_id uuid, 
 
 - `effective_role` reads live grants only. In V2 this is the one place that learns about group principals and project inheritance.
 - RLS policies, every RPC, and the Hocuspocus server (by calling these functions over its Postgres connection) use these functions. **No other code computes a role.**
-- Document state (trashed or purged) is checked separately by callers, because owners can still see trashed documents in Trash.
+- Document state (trashed or purged) is checked separately by callers, because the owner can still see and read a trashed document in Trash.
 
 ### 4.11 RLS summary
 
@@ -335,7 +353,7 @@ Writing RPCs are `security definer` and check permissions explicitly with `has_r
 
 ```ts
 db.version(1).stores({
-  documents: 'id, changeSeq, deletedAt, purgedAt, syncState',
+  documents: 'id, changeSeq, contentEditedAt, deletedAt, purgedAt, syncState',
   accessGrants:
     '[resourceType+resourceId+principalType+principalId], id, [resourceType+resourceId], principalId, syncState',
   documentUserState: '[userId+documentId], userId, lastOpenedAt, starred, archived, syncState',
@@ -347,9 +365,9 @@ db.version(1).stores({
 
 - Field names mirror Postgres in camelCase. Row types come from `packages/shared`.
 - Every synced row also has client-only `syncState: 'synced' | 'pending' | 'conflict'`.
-- Grants are keyed locally by (resource, principal), matching the server's unique key, because the server may keep a different `id` than the client generated (revived row, or two owners granting offline). The client always adopts the `id` the server returns **(call)**.
-- The local DB is per signed-in user. Signing out or switching users **(call)**: first push the outbox if online; if entries remain (offline or rejected), show how many changes would be lost and require explicit confirmation before clearing the previous user's Dexie data and all `y-indexeddb` stores.
-- Views are local queries: **All** (live, not archived), **Recent** (by `lastOpenedAt`), **Starred**, **Archived**, and **Trash** (trashed and caller is owner).
+- Grants are keyed locally by (resource, principal), matching the server's unique key, because the server may keep a different `id` than the client generated (for example a revived row). The client always adopts the `id` the server returns **(call)**.
+- The local DB is per signed-in user. Signing out or switching users **(call)**: first push the outbox if online; if entries remain (offline or rejected), show how many changes would be lost and require explicit confirmation before clearing the previous user's Dexie data and all `y-indexeddb` stores. "All" means every store the persistence layer has created, not just those for document IDs currently in Dexie (earlier clears may have failed, or a rejected create may have been discarded from Dexie), so the `packages/editor` persistence interface also provides `clearAllPersistence()`.
+- Views are local queries: **All** (live, not archived), **Recent** (by `lastOpenedAt`), **Starred**, **Archived**, and **Trash** (trashed and caller is owner). Lists can show and sort by last edited (`contentEditedAt`).
 
 ---
 
@@ -375,20 +393,23 @@ Repository functions write the Dexie row and the outbox entry in one Dexie trans
 
 **Coalescing:** a new `userState.touch` replaces any not-yet-sent `userState.touch` for the same document. A new `document.update` merges into a not-yet-sent `document.update` for the same document. Entries already in flight are never modified.
 
+**One sync worker per origin.** Several tabs or windows can share one Dexie database. Only one of them runs the sync worker (push, pull, coalescing of in-flight state), chosen with the Web Locks API (`navigator.locks.request` on a fixed lock name, held for the worker's lifetime). The other tabs read Dexie through `useLiveQuery` and write through the repository functions as usual; when the lock holder closes, another tab acquires the lock and takes over. Web Locks is a built-in browser API and works in Electron's renderer, so this needs no dependency.
+
 ### 6.2 Mutation ops
 
-| Op                 | Payload                                                                      | Who                                          | Server effect                                                                                                             |
-| ------------------ | ---------------------------------------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `document.create`  | `{ id, title, allowCopies, ownerGrantId }`                                   | any user                                     | Insert document and an owner grant for the caller (using `ownerGrantId`)                                                  |
-| `document.update`  | `{ id, patch: { title?, allowCopies? } }`                                    | title: editor+; allowCopies: owner           | Per-field last-write-wins                                                                                                 |
-| `document.trash`   | `{ id }`                                                                     | owner                                        | Set `deleted_at = now()`, `deleted_by`                                                                                    |
-| `document.restore` | `{ id }`                                                                     | owner                                        | Clear `deleted_at`, `deleted_by`                                                                                          |
-| `document.purge`   | `{ id }`                                                                     | owner, document must be trashed              | Purge (§6.6)                                                                                                              |
-| `grant.set`        | `{ id, resourceId, principalId, role }`                                      | owner                                        | Upsert by (resource, principal); revives a revoked row                                                                    |
-| `grant.revoke`     | `{ resourceId, principalId }`                                                | owner                                        | Set `revoked_at`; delete that user's personal state for the document                                                      |
-| `grant.leave`      | `{ resourceId }`                                                             | self, any live role; last-owner rule applies | Set `revoked_at` on the caller's own grant; delete their personal state. Redeeming a share link later grants access again |
-| `userState.set`    | `{ documentId, starred?, starredChangedAt?, archived?, archivedChangedAt? }` | self, live grant                             | Merge per §4.5                                                                                                            |
-| `userState.touch`  | `{ documentId, openedAt }`                                                   | self, live grant                             | `last_opened_at = greatest(...)`                                                                                          |
+| Op                        | Payload                                                                      | Who                                                             | Server effect                                                                                                                                                   |
+| ------------------------- | ---------------------------------------------------------------------------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `document.create`         | `{ id, title, allowCopies, ownerGrantId }`                                   | any user                                                        | Insert document and an owner grant for the caller (using `ownerGrantId`)                                                                                        |
+| `document.update`         | `{ id, patch: { title?, allowCopies? } }`                                    | title: editor+; allowCopies: owner                              | Per-field last-write-wins                                                                                                                                       |
+| `document.trash`          | `{ id }`                                                                     | owner                                                           | Set `deleted_at = now()`, `deleted_by`                                                                                                                          |
+| `document.restore`        | `{ id }`                                                                     | owner                                                           | Clear `deleted_at`, `deleted_by`                                                                                                                                |
+| `document.purge`          | `{ id }`                                                                     | owner, document must be trashed                                 | Purge (§6.6)                                                                                                                                                    |
+| `grant.set`               | `{ id, resourceId, principalId, role }`                                      | owner; `role` is never `owner`, and the target is not the owner | Upsert by (resource, principal); revives a revoked row                                                                                                          |
+| `grant.revoke`            | `{ resourceId, principalId }`                                                | owner; the target is not the owner                              | Set `revoked_at`; delete that user's personal state for the document                                                                                            |
+| `grant.leave`             | `{ resourceId }`                                                             | self, any live role except owner                                | Set `revoked_at` on the caller's own grant; delete their personal state. Redeeming a share link later grants access again                                       |
+| `grant.transferOwnership` | `{ resourceId, toPrincipalId }`                                              | owner; target has a live non-owner grant; document live         | In one transaction: demote the caller's grant to `editor`, then promote the target's grant to `owner` (clearing its `source_link_id`). Takes effect immediately |
+| `userState.set`           | `{ documentId, starred?, starredChangedAt?, archived?, archivedChangedAt? }` | self, live grant                                                | Merge per §4.5                                                                                                                                                  |
+| `userState.touch`         | `{ documentId, openedAt }`                                                   | self, live grant                                                | `last_opened_at = greatest(...)`                                                                                                                                |
 
 Copying is a `document.create` preceded by the online RPC `authorize_copy(source_id)` (§7.3).
 
@@ -396,7 +417,7 @@ Copying is a `document.create` preceded by the online RPC `authorize_copy(source
 
 - The client sends up to N pending entries in `createdAt` order (N = 50 **(call)**).
 - The server processes them in order, in one transaction. A mutation that fails validation or permission does **not** abort the batch; it gets a `rejected` result. Each mutation's result (`applied` + the resulting row, or `rejected` + reason code) is stored in `applied_mutations`.
-- **Conflicts:** `baseVersion` is compared with the row's `version`. A mismatch alone does not reject; fields are last-write-wins in server-apply order. Mutations are **rejected** only for: no permission, document trashed (except `restore`/`purge`), document purged, last-owner violation, or invalid payload.
+- **Conflicts:** `baseVersion` is compared with the row's `version`. A mismatch alone does not reject; fields are last-write-wins in server-apply order. This is intended for shared fields such as `title`: a device returning after a long time offline can overwrite a newer rename. Client clocks are not trusted for shared data, and renames are rare enough that this is accepted (maintainer decision, 2026-12-02). Personal state is different and merges by `*_changed_at` (§4.5). Mutations are **rejected** only for: no permission, document trashed (except `restore`/`purge`), document purged, owner-rule violation, or invalid payload.
 - **Every result, applied or rejected, carries the current server row** (or `null` if the caller can no longer see it). This is how the client gets server truth for that row; it does not rely on a later pull, because the pull cursor may already be past that row's `change_seq`.
 - **Client handling of results** **(call)**:
   - The outbox entry is removed on any result.
@@ -405,7 +426,7 @@ Copying is a `document.create` preceded by the online RPC `authorize_copy(source
   - A rejected mutation marks the row `syncState: 'conflict'` with the reason until the user dismisses it; the UI never drops it silently. Later pending entries for the same row are still sent and get their own results.
   - A rejected `document.create` keeps its local `y-indexeddb` content and offers "Retry" or "Discard" (discard calls `clearPersistence`).
 - `version` increments on every applied change to a row.
-- Reason codes: `forbidden`, `not_found`, `trashed`, `purged`, `last_owner`, `invalid`.
+- Reason codes: `forbidden`, `not_found`, `trashed`, `purged`, `owner_rule`, `invalid`.
 
 ### 6.4 Pull: `pull_changes(cursor bigint, limit int) returns jsonb`
 
@@ -417,7 +438,7 @@ The rows a user receives:
 2. For each of their live grants that is new or changed since the cursor: the full document row and **all** grants on it, regardless of `change_seq`. A newly shared document has older sequence numbers than the cursor, so they must be sent in full.
 3. Document rows and grants with `change_seq > cursor` on documents where they hold a live grant, including trashed rows and purge tombstones. A purged document goes in `removed`.
 4. Their own `document_user_state` with `change_seq > cursor`.
-5. Profiles of the user and of every principal on a document they can see, when new to them or changed.
+5. Profiles: the user's own profile and every visible principal's profile whose `change_seq > cursor`, **plus** the profile of every principal named by a grant returned in this page under rules 1–3, regardless of the profile's `change_seq`. (A newly added collaborator's profile usually has an older `change_seq` than the cursor; the cursor alone cannot tell what is new to this client.)
 
 The client applies each page in one Dexie transaction. For every ID in `removed` it deletes metadata, grants, and personal state, and calls `clearPersistence` for `{id}` and `{id}:comments`. Rows with pending local outbox entries are not overwritten by pulled values until those entries resolve **(call)**. This is safe because each push result carries the current server row (§6.3), which the client applies when the entry resolves.
 
@@ -430,13 +451,14 @@ The client applies each page in one Dexie transaction. For every ID in `removed`
 
 Two paths run the same SQL function, `purge_document(id)`: the owner's "Delete forever", and a `pg_cron` job (daily) for documents with `deleted_at < now() - interval '30 days'`.
 
-In one transaction it:
+In one transaction, in this order, it:
 
+- sets `purged_at` and blanks `title` (first, so the owner rule in §4.4 no longer applies to this document),
 - deletes `document_content` rows,
 - revokes all grants,
 - deletes `document_user_state`,
 - revokes share links and invites,
-- sets `purged_at`, blanks `title`, and stamps `change_seq`.
+- stamps `change_seq` on every touched row.
 
 It also issues a `NOTIFY` so Hocuspocus drops connections and unloads the documents (§7.2).
 
@@ -456,18 +478,25 @@ Client persistence keys: `attachPersistence(doc, '{uuid}')` and `attachPersisten
 - **`onAuthenticate`:**
   1. Verify the JWT against Supabase JWKS (`jose`).
   2. Parse the document name. Reject unknown formats.
-  3. Load the document. Reject if missing, trashed, or purged (reason `trashed` / `not_found`, so the client can show "Moved to trash by {name}").
+  3. Load the document. Reject if missing or purged (reason `not_found`).
   4. Call `effective_role(user, 'document', id)`. Reject if null.
-  5. Set `connection.readOnly` by role: content is read-only for viewer and commenter; comments are read-only for viewer.
-- **Persistence:** Hocuspocus's Database extension `fetch`/`store` against `document_content`, with `debounce: 2000`, `maxDebounce: 10000` **(call)**. `store` upserts `Y.encodeStateAsUpdate(doc)` **in a single statement that only writes if the document is live** (e.g. `insert … select … where exists (select 1 from documents where id = $1 and deleted_at is null and purged_at is null) on conflict … do update`). A debounced or on-unload store that fires after trash or purge therefore writes nothing, so purge can never be undone by a late save. `fetch` likewise returns nothing for non-live documents.
+  5. If the document is trashed: reject unless the role is `owner` (reason `trashed`, so the client can show "Moved to trash by {name}"). The owner is admitted read-only for both doc kinds.
+  6. Otherwise set `connection.readOnly` by role: content is read-only for viewer and commenter; comments are read-only for viewer.
+- **Persistence:** Hocuspocus's Database extension `fetch`/`store` against `document_content`, with `debounce: 2000`, `maxDebounce: 10000` **(call)**. `store` upserts `Y.encodeStateAsUpdate(doc)` **in a single statement that only writes if the document is live** (e.g. `insert … select … where exists (select 1 from documents where id = $1 and deleted_at is null and purged_at is null) on conflict … do update`). A debounced or on-unload store that fires after trash or purge therefore writes nothing, so purge can never be undone by a late save. After a content (not comments) store that wrote a row, it calls `touch_content_edited(id)` (§4.3). `fetch` returns the stored state for live and trashed documents (so the owner can read Trash) and nothing for purged or missing ones.
 - **A document created offline:** the client connects a provider only after the document's `document.create` has been applied (its row has `syncState: 'synced'`). Until then, content lives only in `y-indexeddb`. Once connected, the local state syncs up.
-- **Access changes while connected:** triggers on `access_grants` and `documents` send `pg_notify('access_changed', document_id)`. The server `LISTEN`s, re-runs the checks from `onAuthenticate` for every open connection on that document, and either updates `readOnly` or closes the connection with a reason code. Trash and purge close all connections; purge also unloads the document.
+- **Access changes while connected:** triggers on `access_grants` and `documents` send `pg_notify('access_changed', document_id)`. The server `LISTEN`s, re-runs the checks from `onAuthenticate` for every open connection on that document, and then:
+  - closes the connection with a reason code if access is now refused;
+  - sets `readOnly` if write access was lowered;
+  - **closes the connection with a reconnect reason if write access was raised** (for example on restore, or a viewer made editor). Updates a client sent while read-only were dropped by the server, and the provider will not resend them on the same connection; reconnecting runs a fresh sync so they are exchanged. (A client may still hold refused edits from before; §2 "Losing write access while offline" resets those.)
+
+  Trash closes every connection except the owner's, which becomes read-only. Purge closes all connections and unloads the document. If the server's `LISTEN` connection drops, notifications sent while it was down are lost, so after re-establishing `LISTEN` it re-runs these checks for **every** open connection.
+
 - **Token expiry:** the provider receives the token as a function, so reconnects use a fresh token. An existing connection is not dropped at token expiry **(call)**; permission changes are enforced through `access_changed` instead.
 - **Garbage collection:** the server keeps Yjs `gc` on (the default) in V1.
 
 ### 7.3 Copying
 
-1. While online, the client calls `authorize_copy(source_id)`. The RPC returns `ok` if the caller has a live grant on a live document and either `allow_copies` is true or the caller is an owner.
+1. While online, the client calls `authorize_copy(source_id)`. The RPC returns `ok` if the caller has a live grant on a live document and either `allow_copies` is true or the caller is the owner. A trashed document is not live, so it cannot be copied from Trash.
 2. The client reads the source's current ProseMirror JSON from its local `Y.Doc`, builds a fresh `Y.Doc` for the new ID through the shared Tiptap schema, and attaches persistence.
 3. The client enqueues `document.create` with title `"Copy of {title}"`. Content uploads through Hocuspocus once the create is applied (§7.2).
 
@@ -494,15 +523,15 @@ Y.Map 'threads': threadId → Y.Map {
 
 ## 8. Online-only RPCs (TanStack Query)
 
-| RPC                                                                                           | Who        | Purpose                                                                                                                                         |
-| --------------------------------------------------------------------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `search_profiles(query)`                                                                      | signed in  | Sharing search by email or name; returns at most 10 results, and an exact email match is required for users with no shared documents **(call)** |
-| `create_invite(resource_id, email, role)` / `revoke_invite(id)` / `list_invites(resource_id)` | owner      | Email invites                                                                                                                                   |
-| `accept_pending_invites()`                                                                    | self       | Called after sign-in                                                                                                                            |
-| `create_share_link(resource_id, role, expires_at?)` → raw token                               | owner      | The token is shown once                                                                                                                         |
-| `revoke_share_link(id)` / `list_share_links(resource_id)`                                     | owner      |                                                                                                                                                 |
-| `redeem_share_link(token)` → `document_id`                                                    | signed in  | Creates or upgrades the grant; the client then pulls                                                                                            |
-| `authorize_copy(source_id)`                                                                   | live grant | §7.3                                                                                                                                            |
+| RPC                                                                                           | Who        | Purpose                                                                                                                                                                                                |
+| --------------------------------------------------------------------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `search_profiles(query)`                                                                      | signed in  | Sharing search by email or name; returns at most 10 results, and an exact email match is required for users with no shared documents **(call)**. An exact email can match more than one profile (§4.2) |
+| `create_invite(resource_id, email, role)` / `revoke_invite(id)` / `list_invites(resource_id)` | owner      | Email invites                                                                                                                                                                                          |
+| `accept_pending_invites()`                                                                    | self       | Called after sign-in                                                                                                                                                                                   |
+| `create_share_link(resource_id, role, expires_at?)` → raw token                               | owner      | The token is shown once                                                                                                                                                                                |
+| `revoke_share_link(id)` / `list_share_links(resource_id)`                                     | owner      |                                                                                                                                                                                                        |
+| `redeem_share_link(token)` → `document_id`                                                    | signed in  | Creates or upgrades the grant; the client then pulls                                                                                                                                                   |
+| `authorize_copy(source_id)`                                                                   | live grant | §7.3                                                                                                                                                                                                   |
 
 Any RPC that creates or changes grants stamps `change_seq` so the changes reach clients through pull.
 
@@ -510,7 +539,7 @@ Any RPC that creates or changes grants stamps `change_seq` so the changes reach 
 
 ## 9. V2 and scale readiness
 
-- **Groups and projects:** add new `principal_type` / `resource_type` values and teach `effective_role` about them. Tables, RLS, RPCs, and Hocuspocus do not change shape.
+- **Groups and projects:** add new `principal_type` / `resource_type` values and teach `effective_role` about them. Tables, RLS, RPCs, and Hocuspocus do not change shape. The single owner grant (ADR 0001) may then name a group or project as its principal, so a team space can own documents without a person being the owner.
 - **Version history:** add a `document_versions(document_id, kind, id, state bytea, created_at, created_by, label)` table holding full saved states (with `gc` on, these are full copies rather than Yjs snapshots). Nothing in V1 has to change.
 - **Multiple Hocuspocus instances:** this would need the Redis extension, which is a new dependency and needs approval. `access_changed` notifications already reach every instance through Postgres.
 - **Large documents:** if full-state saves become costly, move §3.2 to the update-log approach behind the same `fetch`/`store` hooks.
@@ -521,30 +550,37 @@ Any RPC that creates or changes grants stamps `change_seq` so the changes reach 
 ## 10. Testing requirements (beyond `CLAUDE.md`)
 
 - **Local Supabase integration:**
-  - every op in §6.2: allowed, forbidden, trashed, purged, and the last-owner case
-  - replaying a `mutation_id` returns the same result
-  - the pull completeness cases in §6.4: new share, revoke, trash, restore, purge
+  - every op in §6.2: allowed, forbidden, trashed, purged, and the owner-rule cases
+  - the owner rule: a second owner grant is impossible, zero owner grants is impossible for a non-purged document, purge passes
+  - `grant.transferOwnership`: old owner becomes editor, new owner's `source_link_id` cleared, rejected for a target without a live grant
+  - replaying a `mutation_id` returns the same result, and a `document.create` replayed after `applied_mutations` pruning returns `applied`
+  - the pull completeness cases in §6.4: new share, revoke, trash, restore, purge, ownership transfer, and profiles of newly added collaborators
   - concurrent writers never produce a skipped `change_seq` (two connections committing interleaved)
   - share-link revoke cascade
-  - `grant.leave` for each role, and rejection for the last owner
-  - invite acceptance
+  - `grant.leave` for each non-owner role, and rejection for the owner
+  - invite acceptance, and that invites cannot carry the owner role
+  - `touch_content_edited` throttles to once per 15 minutes, skips non-live documents, and does not bump `version`
 - **Vitest + `fake-indexeddb`:**
   - outbox coalescing
   - merge rules for personal state
   - conflict marking
   - `removed` handling calls `clearPersistence` for both docs
   - `resetRequired`
+  - only one tab runs the sync worker, and another takes over when it closes
 - **In-process Hocuspocus:**
   - role → `readOnly` mapping for both doc kinds
-  - rejection for trashed or purged documents
-  - `access_changed` downgrade and disconnect
-  - a debounced store that fires after purge writes nothing
+  - rejection for purged documents, and for trashed documents except the owner (read-only)
+  - `access_changed` downgrade and disconnect; trash keeps the owner's connection read-only; raised write access forces a reconnect
+  - re-checking every connection after the `LISTEN` connection is re-established
+  - a debounced store that fires after trash or purge writes nothing
   - a document created offline connects after its create syncs
 - **Two-`Y.Doc` convergence:** comment threads with relative anchors under concurrent content edits.
 - **Playwright:**
   - an offline editor's edits survive trash → restore
   - an offline editor's edits are discarded after purge
   - a revoked user's offline edits never land
+  - a downgraded editor's offline edits never land, and are offered as a copy only when `allow_copies` is on
+  - the owner can read a trashed document, including offline, without restoring it
 
 ---
 
@@ -564,6 +600,17 @@ Any RPC that creates or changes grants stamps `change_seq` so the changes reach 
 - The Postgres extensions `citext` and `pg_cron` are approved.
 
 `CLAUDE.md` was updated to match both on 2026-12-01.
+
+### Plan review decisions (maintainer, 2026-12-02)
+
+- **Single owner:** exactly one owner per document, held as an access grant (ADR 0001); ownership transfers immediately via `grant.transferOwnership`; editors still cannot share; `documents.created_by` dropped. `CLAUDE.md` updated to match.
+- **Trash:** the owner can read a trashed document read-only, without restoring it.
+- **Last edited:** a throttled `content_edited_at` (about 15-minute accuracy), with no "edited by".
+- **Archive** stays in V1.
+- **Offline edits after losing write access** are never kept; they are offered as a copy only when `allow_copies` is on.
+- **Titles** use last-write-wins in server-apply order.
+- `profiles.email` is not unique; one sync worker per origin via Web Locks; profile delivery in pull, post-pruning replay safety, purge ordering, `LISTEN` recovery, and `clearAllPersistence` as specified above.
+- Vocabulary follows `GLOSSARY.md`.
 
 ### Migrations and schema
 

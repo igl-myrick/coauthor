@@ -1,0 +1,5 @@
+# Single owner, held as an access grant
+
+Every document has exactly one owner. We chose this over allowing several owners because it makes trash, purge and ownership changes unambiguous: one person decides, and no owner can trash or purge a document out from under another. We give up having a second owner who can share, trash or change settings when the owner is away.
+
+The owner is stored as the document's single live `access_grants` row with `role = 'owner'`, enforced by a partial unique index (at most one) and a deferred constraint trigger (at least one, for non-purged documents). It is deliberately **not** an `owner_id` column: `effective_role` stays the only place that computes a role, and in V2 the owner grant can name a group or project instead of a user without any change of shape. Ownership moves only through an atomic transfer that makes the previous owner an editor. The document's creator is not recorded separately, because creating a document confers no rights beyond the owner grant.
