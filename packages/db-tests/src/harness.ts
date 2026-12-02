@@ -1,0 +1,84 @@
+import { randomBytes } from 'node:crypto';
+import postgres from 'postgres';
+import { afterAll } from 'vitest';
+
+const DB_URL =
+  process.env.SUPABASE_DB_URL ?? 'postgresql://postgres:postgres@127.0.0.1:54322/postgres';
+const options = { onnotice: () => {} };
+
+/** Connection as `postgres` (owner of public objects, bypasses RLS). */
+export const sql: postgres.Sql = postgres(DB_URL, options);
+
+// GoTrue inserts users as supabase_auth_admin; `postgres` is not a member of that role,
+// so impersonating it needs a connection of its own. Opened on first use.
+let authAdminSql: postgres.Sql | undefined;
+function authAdmin(): postgres.Sql {
+  if (!authAdminSql) {
+    const url = new URL(DB_URL);
+    url.username = 'supabase_auth_admin';
+    url.password = 'postgres';
+    authAdminSql = postgres(url.toString(), options);
+  }
+  return authAdminSql;
+}
+
+afterAll(async () => {
+  await Promise.all([sql.end(), authAdminSql?.end()]);
+});
+
+export async function createUser(
+  opts: {
+    email?: string;
+    name?: string;
+    avatarUrl?: string;
+    confirmed?: boolean;
+    ssoUser?: boolean;
+    asAuthAdmin?: boolean;
+  } = {},
+): Promise<string> {
+  const email = opts.email ?? `user-${randomBytes(4).toString('hex')}@example.com`;
+  const meta = { full_name: opts.name ?? 'Test User', avatar_url: opts.avatarUrl ?? null };
+  const insert = (db: postgres.Sql | postgres.TransactionSql) => db<{ id: string }[]>`
+    insert into auth.users (id, aud, role, email, raw_user_meta_data, is_sso_user, email_confirmed_at)
+    values (
+      gen_random_uuid(), 'authenticated', 'authenticated', ${email},
+      ${db.json(meta)}, ${opts.ssoUser ?? false},
+      case when ${opts.confirmed === false} then null else now() end
+    )
+    returning id`;
+  const rows = opts.asAuthAdmin ? await authAdmin().begin((tx) => insert(tx)) : await insert(sql);
+  return rows[0]!.id;
+}
+
+async function asRole<T>(
+  role: 'authenticated' | 'anon',
+  userId: string | null,
+  fn: (tx: postgres.TransactionSql) => Promise<T>,
+): Promise<T> {
+  return await sql.begin(async (tx) => {
+    // The role is one of two literals, so unsafe() here takes no outside input.
+    await tx.unsafe(`set local role ${role}`);
+    await (userId === null
+      ? tx`select set_config('request.jwt.claims', json_build_object('role', ${role}::text)::text, true)`
+      : tx`select set_config('request.jwt.claims', json_build_object('sub', ${userId}::text, 'role', ${role}::text)::text, true)`);
+    return fn(tx);
+  });
+}
+
+/** Runs `fn` in one committed transaction as the signed-in user `userId`. */
+export function asUser<T>(
+  userId: string,
+  fn: (tx: postgres.TransactionSql) => Promise<T>,
+): Promise<T> {
+  return asRole('authenticated', userId, fn);
+}
+
+/** Runs `fn` in one committed transaction as a signed-out visitor. */
+export function asAnon<T>(fn: (tx: postgres.TransactionSql) => Promise<T>): Promise<T> {
+  return asRole('anon', null, fn);
+}
+
+export async function newId(): Promise<string> {
+  const [row] = await sql<{ id: string }[]>`select public._uuidv7() as id`;
+  return row!.id;
+}

@@ -225,6 +225,8 @@ A task is done only when all of the following pass in its worktree:
 pnpm typecheck && pnpm lint && pnpm test
 ```
 
+`pnpm test` includes the database tests (`packages/db-tests`), which need `pnpm supabase start`, and `pnpm supabase db reset` after any migration change.
+
 and the task includes tests at the right layer:
 
 | Change                                            | Required tests                                                                                                                   |
