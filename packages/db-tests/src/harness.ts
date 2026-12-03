@@ -50,6 +50,13 @@ export async function createUser(
   return rows[0]!.id;
 }
 
+/** Deletes the Auth user as `supabase_auth_admin` in one transaction, as GoTrue does. */
+export async function deleteAuthUser(id: string): Promise<void> {
+  await authAdmin().begin(async (tx) => {
+    await tx`delete from auth.users where id = ${id}`;
+  });
+}
+
 async function asRole<T>(
   role: 'authenticated' | 'anon',
   userId: string | null,

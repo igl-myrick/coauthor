@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type postgres from 'postgres';
 import { describe, expect, it } from 'vitest';
-import { asUser, createUser, newId, seedDocument, seedGrant, sql } from './harness';
+import { asUser, createUser, deleteAuthUser, newId, seedDocument, seedGrant, sql } from './harness';
 import { applyAs, currentCursor, mutation, pullAs } from './mutations';
 
 const run = randomBytes(4).toString('hex');
@@ -442,5 +442,76 @@ describe('delete_account_data', () => {
     await sql`update public.profiles set deleted_at = now() - interval '181 days' where id = ${user}`;
     await sql`select public.cleanup_tombstones()`;
     expect(await profileOf(user)).toMatchObject({ display_name: 'Deleted user' });
+  });
+});
+
+async function authRowCount(userId: string): Promise<number> {
+  const [r] = await sql<{ n: number }[]>`
+    select count(*)::int as n from auth.users where id = ${userId}`;
+  return r!.n;
+}
+
+describe('deleting the Auth user', () => {
+  it('runs the cleanup in the same transaction: the auth row is gone, the profile is a tombstone, unshared documents are purged', async () => {
+    const user = await createUser();
+    const { docId } = await seedDocument(user);
+    await deleteAuthUser(user);
+    expect(await authRowCount(user)).toBe(0);
+    expect(await profileOf(user)).toMatchObject({
+      display_name: 'Deleted user',
+      email: null,
+      avatar_url: null,
+    });
+    expect((await profileOf(user))!.deleted_at).not.toBeNull();
+    expect(await purgedAt(docId)).not.toBeNull();
+    expect(await liveGrantCount(user)).toBe(0);
+  });
+
+  it('fails as a whole while a shared document is owned: the auth row and the profile are untouched', async () => {
+    const user = await createUser();
+    const other = await createUser();
+    const { docId } = await seedDocument(user);
+    await seedGrant(docId, other, 'editor');
+    const before = await profileOf(user);
+    await expect(deleteAuthUser(user)).rejects.toThrow(/account_has_shared_documents/);
+    expect(await authRowCount(user)).toBe(1);
+    expect(await profileOf(user)).toEqual(before);
+    expect(before!.deleted_at).toBeNull();
+    expect(await purgedAt(docId)).toBeNull();
+  });
+
+  it('a token issued before the deletion can do nothing', async () => {
+    const user = await createUser();
+    await deleteAuthUser(user);
+    await expect(pullAs(user, 0)).rejects.toThrow(/forbidden/);
+    const m = await mutation('document.create', {
+      id: await newId(),
+      title: 'Late',
+      allowCopies: true,
+      ownerGrantId: await newId(),
+    });
+    await expect(applyAs(user, [m])).rejects.toThrow(/forbidden/);
+  });
+
+  it('signing up again with the same email gives a fresh live profile, and a pending invite still converts', async () => {
+    const owner = await createUser();
+    const email = uniqueEmail('again');
+    const old = await createUser({ email });
+    const { docId } = await seedDocument(owner);
+    await deleteAuthUser(old);
+    const tombstone = await profileOf(old);
+    // The address now has no live profile, so the invite stays pending.
+    expect((await createInvite(owner, docId, email, 'commenter')).kind).toBe('invite');
+
+    const fresh = await createUser({ email });
+    expect(fresh).not.toBe(old);
+    expect(await profileOf(fresh)).toMatchObject({ email, deleted_at: null });
+    const [r] = await asUser(
+      fresh,
+      (tx) => tx<{ n: number }[]>`select public.accept_pending_invites() as n`,
+    );
+    expect(r!.n).toBe(1);
+    expect(await grantOf(docId, fresh)).toMatchObject({ role: 'commenter', revoked_at: null });
+    expect(await profileOf(old)).toEqual(tombstone);
   });
 });
