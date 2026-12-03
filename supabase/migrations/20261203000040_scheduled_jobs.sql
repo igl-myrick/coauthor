@@ -464,3 +464,49 @@ begin
   return v_count;
 end;
 $$;
+
+-- A share link never changes a direct grant (maintainer decision, 2026-12-02). Before,
+-- redeeming raised a direct grant and made it link-sourced, so revoking the link took
+-- away the access the owner had given directly. Now a caller with a live direct grant
+-- (no source_link_id) just gets the document ID back; the owner raises roles directly.
+-- A grant from another link can still be raised, and becomes sourced from this link.
+create or replace function public.redeem_share_link(p_token text)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_user uuid := public._require_user();
+  v_link public.share_links;
+  v_doc public.documents;
+begin
+  select * into v_link from public.share_links
+  where token_hash = extensions.digest(coalesce(p_token, ''), 'sha256');
+  if not found then
+    raise exception 'not_found';
+  end if;
+  select * into v_doc from public.documents where id = v_link.resource_id for share;
+  if v_doc.purged_at is not null then
+    raise exception 'purged';
+  end if;
+  if v_doc.deleted_at is not null then
+    raise exception 'trashed';
+  end if;
+  if v_link.revoked_at is not null or v_link.expires_at <= now() then
+    raise exception 'not_found';
+  end if;
+  if exists (
+    select 1 from public.access_grants
+    where resource_type = 'document' and resource_id = v_doc.id
+      and principal_type = 'user' and principal_id = v_user
+      and revoked_at is null and source_link_id is null
+  ) then
+    return v_doc.id;
+  end if;
+  if not public.has_role(v_user, 'document', v_doc.id, v_link.role) then
+    perform public._set_user_grant(v_doc.id, v_user, v_link.role, v_link.created_by, v_link.id);
+  end if;
+  return v_doc.id;
+end;
+$$;

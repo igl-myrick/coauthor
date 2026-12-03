@@ -180,7 +180,7 @@ describe('share links', () => {
     ).rejects.toThrow(/permission denied/);
   });
 
-  it('redeem_share_link creates a link-sourced grant, upgrades a lower role, never downgrades', async () => {
+  it('redeem_share_link creates a link-sourced grant, never changes a direct grant', async () => {
     const [owner, fresh, viewer, editor] = [
       await createUser(),
       await createUser(),
@@ -197,12 +197,34 @@ describe('share links', () => {
       role: 'commenter',
       source_link_id: linkId,
     });
-    await redeem(viewer, token);
-    expect(await grantOf(docId, viewer)).toMatchObject({ role: 'commenter' });
+    expect(await redeem(viewer, token)).toBe(docId);
+    expect(await grantOf(docId, viewer)).toMatchObject({ role: 'viewer', source_link_id: null });
     await redeem(editor, token);
     expect(await grantOf(docId, editor)).toMatchObject({ role: 'editor', source_link_id: null });
     expect(await redeem(owner, token)).toBe(docId);
     expect(await grantOf(docId, owner)).toMatchObject({ role: 'owner' });
+  });
+
+  it('redeem_share_link raises a lower link-sourced grant, and revoking the link spares direct grants', async () => {
+    const [owner, linked, direct] = [await createUser(), await createUser(), await createUser()];
+    const { docId } = await seedDocument(owner);
+    await seedGrant(docId, direct, 'viewer');
+    await redeem(linked, await createLink(owner, docId, 'viewer'));
+    const editorToken = await createLink(owner, docId, 'editor');
+    const editorLink = await linkIdOf(docId);
+    await redeem(linked, editorToken);
+    await redeem(direct, editorToken);
+    expect(await grantOf(docId, linked)).toMatchObject({
+      role: 'editor',
+      source_link_id: editorLink,
+    });
+    await asUser(owner, (tx) => tx`select public.revoke_share_link(${editorLink})`);
+    expect((await grantOf(docId, linked))!.revoked_at).not.toBeNull();
+    expect(await grantOf(docId, direct)).toMatchObject({
+      role: 'viewer',
+      revoked_at: null,
+      source_link_id: null,
+    });
   });
 
   it('redeem_share_link revives a grant the user left', async () => {

@@ -327,7 +327,7 @@ create table share_links (
 );
 ```
 
-- Redeeming requires a signed-in user and creates (or upgrades, never downgrades) a grant with `source_link_id`.
+- Redeeming requires a signed-in user and creates (or upgrades, never downgrades) a grant with `source_link_id`. It never changes a **direct** grant (a live grant without `source_link_id`): a user who already has one just opens the document, and the owner changes their role if needed (maintainer decision, 2026-12-02). So revoking a link never takes away access the owner gave directly. A grant from another link can still be raised, and is then sourced from this link.
 - Links on trashed documents cannot be redeemed; purge revokes them.
 
 ### 4.9 `applied_mutations`
@@ -658,6 +658,10 @@ Any RPC that creates or changes grants stamps `change_seq` so the changes reach 
 - **Immediate**, with no grace period, after warnings about everything that will be lost and a typed confirmation.
 - **Runs on the Hocuspocus server** (`POST /account/delete`), not a Supabase Edge Function, so the stack is unchanged.
 - **The profile becomes a permanent tombstone** ("Deleted user"); comments stay and show that name.
+
+### Share links and direct grants (maintainer, 2026-12-02)
+
+- Redeeming a share link never changes a direct grant (§4.8), so revoking a link never removes access the owner gave directly.
 
 ### Migrations and schema
 
