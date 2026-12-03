@@ -372,3 +372,15 @@ describe('RLS on sharing tables', () => {
     expect(await counts(editor)).toEqual([0, 0]);
   });
 });
+
+describe('create_invite email handling', () => {
+  it('trims the email before matching', async () => {
+    const owner = await createUser();
+    const email = uniqueEmail('padded');
+    const friend = await createUser({ email });
+    const { docId } = await seedDocument(owner);
+    const r = await createInvite(owner, docId, `  ${email}  `, 'viewer');
+    expect(r.kind).toBe('grant');
+    expect(await grantOf(docId, friend)).toMatchObject({ role: 'viewer' });
+  });
+});

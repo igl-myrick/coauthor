@@ -245,3 +245,21 @@ describe('pull_changes', () => {
     );
   });
 });
+
+describe('pull_changes and the horizon', () => {
+  it('a full pull returns a cursor at or above the sync horizon, so the next pull needs no reset', async () => {
+    const user = await createUser();
+    await seedDocument(user);
+    await seedDocument(await createUser()); // newer activity the user cannot see
+    const [before] = await sql<{ seq: string }[]>`select seq::text from public.sync_horizon`;
+    const horizon = await currentCursor();
+    await sql`update public.sync_horizon set seq = ${horizon}`;
+    try {
+      const full = await pullAllAs(user, 0);
+      expect(full.cursor).toBeGreaterThanOrEqual(horizon);
+      expect('reset_required' in (await pullAs(user, full.cursor))).toBe(false);
+    } finally {
+      await sql`update public.sync_horizon set seq = ${before!.seq}`;
+    }
+  });
+});

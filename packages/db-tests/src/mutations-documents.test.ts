@@ -346,3 +346,43 @@ describe('batches', () => {
     );
   });
 });
+
+describe('review fixes', () => {
+  it('a retry that arrives while the original is still running returns its result without re-applying', async () => {
+    const owner = await createUser();
+    const { docId } = await seedDocument(owner);
+    const m = await mutation('document.update', { id: docId, patch: { title: 'Once' } }, 1);
+    const wire = [{ mutation_id: m.mutationId, op: m.op, payload: m.payload, base_version: 1 }];
+    const first = await sql.reserve();
+    try {
+      await first`begin`;
+      await first`set local role authenticated`;
+      await first`select set_config('request.jwt.claims', ${JSON.stringify({ sub: owner, role: 'authenticated' })}, true)`;
+      await first`select public.apply_mutations(${first.json(wire)})`;
+      const retry = applyAs(owner, [m]); // waits for the first request's claim
+      await new Promise((r) => setTimeout(r, 200));
+      await first`commit`;
+      const [r] = await retry;
+      expect(r).toMatchObject({ status: 'applied', row: { title: 'Once', version: 2 } });
+    } finally {
+      await first`rollback`.catch(() => undefined);
+      first.release();
+    }
+    expect((await doc(docId)).version).toBe(2);
+  });
+
+  it('rejects non-finite timestamps as invalid', async () => {
+    const owner = await createUser();
+    const { docId } = await seedDocument(owner);
+    const [res] = await applyAs(owner, [
+      await mutation('userState.touch', { documentId: docId, openedAt: 'infinity' }),
+    ]);
+    expect(res).toMatchObject({ status: 'rejected', reason: 'invalid' });
+  });
+
+  it('rejects a batch of more than 100 mutations', async () => {
+    const owner = await createUser();
+    const batch = await Promise.all(Array.from({ length: 101 }, () => mutation('nope', {})));
+    await expect(applyAs(owner, batch)).rejects.toThrow(/invalid/);
+  });
+});
