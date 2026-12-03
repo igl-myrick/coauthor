@@ -50,15 +50,25 @@ export async function createUser(
   return rows[0]!.id;
 }
 
+/** Deletes the Auth user as `supabase_auth_admin` in one transaction, as GoTrue does. */
+export async function deleteAuthUser(id: string): Promise<void> {
+  await authAdmin().begin(async (tx) => {
+    await tx`delete from auth.users where id = ${id}`;
+  });
+}
+
 async function asRole<T>(
   role: 'authenticated' | 'anon',
   userId: string | null,
   fn: (tx: postgres.TransactionSql) => Promise<T>,
+  opts: { readOnly?: boolean } = {},
 ): Promise<T> {
   // Carried out of begin() rather than returned from it: begin's return type unwraps
   // arrays of promises, which doesn't match T for a generic callback.
   let result!: T;
   await sql.begin(async (tx) => {
+    // As PostgREST runs RPCs on stable functions.
+    if (opts.readOnly) await tx`set transaction read only`;
     // The role is one of two literals, so unsafe() here takes no outside input.
     await tx.unsafe(`set local role ${role}`);
     await (userId === null
@@ -69,12 +79,16 @@ async function asRole<T>(
   return result;
 }
 
-/** Runs `fn` in one committed transaction as the signed-in user `userId`. */
+/**
+ * Runs `fn` in one committed transaction as the signed-in user `userId`. With
+ * `readOnly`, the transaction is read-only.
+ */
 export function asUser<T>(
   userId: string,
   fn: (tx: postgres.TransactionSql) => Promise<T>,
+  opts: { readOnly?: boolean } = {},
 ): Promise<T> {
-  return asRole('authenticated', userId, fn);
+  return asRole('authenticated', userId, fn, opts);
 }
 
 /** Runs `fn` in one committed transaction as a signed-out visitor. */

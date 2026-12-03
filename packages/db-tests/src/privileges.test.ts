@@ -16,6 +16,7 @@ const RPCS = [
   'list_share_links',
   'redeem_share_link',
   'authorize_copy',
+  'account_deletion_preview',
 ];
 const RLS_HELPERS = ['can_view_document', 'shares_document_with', 'is_resource_owner'];
 // Whole-table select. share_links is selectable column by column, without token_hash (R9).
