@@ -303,7 +303,7 @@ begin
   if v_query = '' then
     return;
   end if;
-  v_pattern := '%' || replace(replace(replace(v_query, '\', '\'), '%', '\%'), '_', '\_') || '%';
+  v_pattern := '%' || replace(replace(replace(v_query, '\', '\\'), '%', '\%'), '_', '\_') || '%';
   return query
     select jsonb_build_object('id', p.id, 'display_name', p.display_name,
                               'email', p.email, 'avatar_url', p.avatar_url)

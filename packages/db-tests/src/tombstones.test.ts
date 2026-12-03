@@ -60,6 +60,16 @@ describe('profile tombstones', () => {
     expect(r).toMatchObject({ status: 'rejected', reason: 'invalid' });
   });
 
+  it('search_profiles treats a backslash in the query literally', async () => {
+    const [me, other] = [await createUser(), await createUser({ name: 'Back\\slash Person' })];
+    const { docId } = await seedDocument(me);
+    await seedGrant(docId, other, 'viewer'); // shared, so a name match is allowed
+    const found = await asUser(me, (tx) => tx`select public.search_profiles(${'k\\s'}) as p`);
+    expect(found).toHaveLength(1);
+    const trailing = await asUser(me, (tx) => tx`select public.search_profiles(${'a\\'}) as p`);
+    expect(trailing).toHaveLength(0);
+  });
+
   it('search_profiles never returns a tombstone, even one still holding a live grant', async () => {
     const [me, gone] = [await createUser(), await createUser({ name: 'Zelda Tomb' })];
     const { docId } = await seedDocument(me);
