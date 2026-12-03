@@ -310,6 +310,38 @@ describe('delete_account_data', () => {
     );
   });
 
+  it('the tombstone of a user who left earlier still reaches the document’s collaborators', async () => {
+    // A former collaborator's comments stay in the document, so its collaborators need the
+    // tombstone even though no live grant connects them to the user any more.
+    const [user, b] = [await createUser(), await createUser()];
+    const { docId } = await seedDocument(b);
+    const grantId = await seedGrant(docId, user, 'commenter');
+    await sql`update public.access_grants set revoked_at = now() where id = ${grantId}`;
+    const cursorBefore = await currentCursor();
+
+    await deleteAccountData(user);
+
+    const page = await pullAs(b, cursorBefore);
+    if ('reset_required' in page) throw new Error('unexpected reset');
+    expect(page.profiles).toContainEqual(
+      expect.objectContaining({ id: user, display_name: 'Deleted user', email: null }),
+    );
+  });
+
+  it('a live user’s profile changes do not reach collaborators they no longer share with', async () => {
+    const [user, b] = [await createUser(), await createUser()];
+    const { docId } = await seedDocument(b);
+    const grantId = await seedGrant(docId, user, 'commenter');
+    await sql`update public.access_grants set revoked_at = now() where id = ${grantId}`;
+    const cursorBefore = await currentCursor();
+
+    await sql`update public.profiles set display_name = 'Renamed' where id = ${user}`;
+
+    const page = await pullAs(b, cursorBefore);
+    if ('reset_required' in page) throw new Error('unexpected reset');
+    expect(page.profiles.map((p) => p.id)).not.toContain(user);
+  });
+
   it('a second call is a no-op', async () => {
     const f = await ownerWithDocuments();
     await applyOne(f.owner, 'grant.revoke', { resourceId: f.shared, principalId: f.b });
