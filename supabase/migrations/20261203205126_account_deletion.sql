@@ -3,6 +3,31 @@
 -- transaction as the deletion of the Auth user (wired up by a later migration), so it
 -- either all happens or none of it does.
 
+-- Changes from the previous version: volatile, and the caller's profile is read with
+-- for key share. delete_account_data locks the profile for update first, so a write that
+-- passed this check finishes before the deletion goes on (and the deletion sees what it
+-- wrote), and one that arrives during the deletion waits, then re-reads the committed
+-- tombstone and is refused.
+create or replace function public._require_user()
+returns uuid
+language plpgsql
+volatile
+set search_path = ''
+as $$
+begin
+  if auth.uid() is null then
+    raise exception 'forbidden';
+  end if;
+  perform 1 from public.profiles
+  where id = auth.uid() and deleted_at is null
+  for key share;
+  if not found then
+    raise exception 'forbidden';
+  end if;
+  return auth.uid();
+end;
+$$;
+
 -- Shared (spec §2): the document is live and a principal other than p_owner holds a live
 -- grant on it. Pending invites, unredeemed share links and trashed documents never count.
 -- The one definition, used by both the preview and the cleanup.
@@ -86,11 +111,19 @@ $$;
 -- Deletes p_user's account data, or raises account_has_shared_documents and changes
 -- nothing. A missing or already tombstoned profile is a no-op, so a retry is harmless.
 --
--- Concurrency: the owned documents are locked in one statement and checked for sharing
--- in a later one. Every path that adds a grant locks the document first (grant.set via
--- _m_owned_live_document, redeem_share_link and accept_pending_invites with for share),
--- so a grant being added while this waits on the lock is committed before the lock is
--- granted, and the later statement's fresh read-committed snapshot sees it.
+-- Concurrency: locks are taken profile first, then the owned documents, each in its own
+-- statement, and the sharing check runs in a later one with a fresh read-committed
+-- snapshot, so it sees whatever committed while the locks were awaited.
+--   * The user's own writes: every RPC starts with _require_user, which takes a key share
+--     lock on the profile. The for update below waits for any such write in flight (a
+--     document.create on another device, say), so its documents and grants are locked,
+--     purged or revoked below; a write arriving later waits and is refused as forbidden.
+--   * Other users' grants on the user's documents: every path that adds one locks the
+--     document first (grant.set via _m_owned_live_document, redeem_share_link and
+--     accept_pending_invites with for share), so the document lock waits for it.
+-- Another user's write that already holds a document lock and then needs a key share on
+-- this profile (an FK such as granted_by) can deadlock with this. Postgres aborts one
+-- side with 40P01, which is transient: the endpoint retries the deletion.
 create function public.delete_account_data(p_user uuid)
 returns void
 language plpgsql
@@ -102,10 +135,9 @@ declare
   v_owned uuid[];
   v_doc uuid;
 begin
-  -- No key update: a grant inserted with granted_by = p_user holds a key-share lock on
-  -- the profile, which must not block this.
+  -- For update conflicts with _require_user's key share: see Concurrency above.
   select deleted_at into v_deleted_at from public.profiles where id = p_user
-  for no key update;
+  for update;
   if not found or v_deleted_at is not null then
     return;
   end if;

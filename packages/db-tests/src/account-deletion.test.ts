@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import type postgres from 'postgres';
 import { describe, expect, it } from 'vitest';
 import { asUser, createUser, newId, seedDocument, seedGrant, sql } from './harness';
 import { applyAs, currentCursor, mutation, pullAs } from './mutations';
@@ -84,6 +85,57 @@ async function userStateCount(userId: string): Promise<number> {
   const [r] = await sql<{ n: number }[]>`
     select count(*)::int as n from public.document_user_state where user_id = ${userId}`;
   return r!.n;
+}
+
+async function pidOf(conn: postgres.ReservedSql): Promise<number> {
+  const [r] = await conn<{ pid: number }[]>`select pg_backend_pid() as pid`;
+  return r!.pid;
+}
+
+/** Begins a transaction on `conn` as the signed-in user `userId`. Returns its pid. */
+async function beginAs(conn: postgres.ReservedSql, userId: string): Promise<number> {
+  await conn`begin`;
+  await conn`set local role authenticated`;
+  await conn`select set_config('request.jwt.claims', ${JSON.stringify({ sub: userId, role: 'authenticated' })}, true)`;
+  return pidOf(conn);
+}
+
+/** Settles a query into null or its error, so a rejection is never unhandled while we wait. */
+function settle(query: PromiseLike<unknown>): Promise<unknown> {
+  return Promise.resolve(query).then(
+    () => null,
+    (e: unknown) => e,
+  );
+}
+
+function errorMessage(e: unknown): string {
+  expect(e).toBeInstanceOf(Error);
+  return (e as Error).message;
+}
+
+/** Fails unless backend `waiter` is soon waiting on a lock held by backend `blocker`. */
+async function expectBlocked(waiter: number, blocker: number) {
+  let blocked = false;
+  for (let i = 0; i < 100 && !blocked; i++) {
+    const [r] = await sql<{ blocked: boolean }[]>`
+      select ${blocker}::int = any (pg_blocking_pids(${waiter}::int)) as blocked`;
+    blocked = r!.blocked;
+    if (!blocked) await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  expect(blocked, `backend ${waiter} waits on a lock held by ${blocker}`).toBe(true);
+}
+
+/** A one-mutation document.create batch, as the JSON text apply_mutations takes. */
+async function documentCreate(docId: string): Promise<string> {
+  const m = await mutation('document.create', {
+    id: docId,
+    title: 'Late',
+    allowCopies: true,
+    ownerGrantId: await newId(),
+  });
+  return JSON.stringify([
+    { mutation_id: m.mutationId, op: m.op, payload: m.payload, base_version: null },
+  ]);
 }
 
 /**
@@ -276,44 +328,81 @@ describe('delete_account_data', () => {
     const solo = (await seedDocument(owner, { title: 'Solo' })).docId;
     const token = await createLink(owner, solo, 'viewer');
     const redeemer = await sql.reserve();
+    const deleter = await sql.reserve();
     try {
-      await redeemer`begin`;
-      const [{ pid } = { pid: 0 }] = await redeemer<{ pid: number }[]>`
-        select pg_backend_pid() as pid`;
-      await redeemer`set local role authenticated`;
-      await redeemer`select set_config('request.jwt.claims', ${JSON.stringify({ sub: b, role: 'authenticated' })}, true)`;
+      const redeemerPid = await beginAs(redeemer, b);
       await redeemer`select public.redeem_share_link(${token})`; // share-locks solo, uncommitted
 
-      // Settled into a value so the rejection is never unhandled while we wait.
-      const deletion = sql`select public.delete_account_data(${owner})`.then(
-        () => null,
-        (e: unknown) => e,
-      );
-
-      // The deletion must be blocked by the redeem before the redeem commits.
-      let blocked = false;
-      for (let i = 0; i < 100 && !blocked; i++) {
-        const rows = await sql<{ n: number }[]>`
-          select count(*)::int as n from pg_stat_activity
-          where query like '%delete_account_data%'
-            and wait_event_type = 'Lock'
-            and ${pid}::int = any (pg_blocking_pids(pid))`;
-        blocked = rows[0]!.n === 1;
-        if (!blocked) await new Promise((r) => setTimeout(r, 50));
-      }
-      expect(blocked, 'delete_account_data waits on the redeem’s lock').toBe(true);
+      const deleterPid = await pidOf(deleter);
+      const deletion = settle(deleter`select public.delete_account_data(${owner})`);
+      await expectBlocked(deleterPid, redeemerPid);
 
       await redeemer`commit`;
-      const error = await deletion;
-      expect(error).toBeInstanceOf(Error);
-      expect((error as Error).message).toMatch(/account_has_shared_documents/);
+      expect(errorMessage(await deletion)).toMatch(/account_has_shared_documents/);
     } finally {
       await redeemer`rollback`.catch(() => undefined);
       redeemer.release();
+      deleter.release();
     }
     expect((await profileOf(owner))!.deleted_at).toBeNull();
     expect(await purgedAt(solo)).toBeNull();
     expect((await grantOf(solo, b))!.revoked_at).toBeNull();
+  });
+
+  it('a document the user is creating when the deletion starts is purged with the rest', async () => {
+    const user = await createUser();
+    const docId = await newId();
+    const create = await documentCreate(docId);
+    const creator = await sql.reserve();
+    const deleter = await sql.reserve();
+    try {
+      const creatorPid = await beginAs(creator, user);
+      const [r] = await creator<{ results: { status: string }[] }[]>`
+        select public.apply_mutations(${create}::text::jsonb) as results`;
+      expect(r!.results[0]).toMatchObject({ status: 'applied' }); // uncommitted
+
+      const deleterPid = await pidOf(deleter);
+      const deletion = settle(deleter`select public.delete_account_data(${user})`);
+      await expectBlocked(deleterPid, creatorPid);
+
+      await creator`commit`;
+      expect(await deletion).toBeNull();
+    } finally {
+      await creator`rollback`.catch(() => undefined);
+      creator.release();
+      deleter.release();
+    }
+    expect((await profileOf(user))!.deleted_at).not.toBeNull();
+    expect(await purgedAt(docId)).not.toBeNull();
+    expect(await liveGrantCount(user)).toBe(0);
+  });
+
+  it('a write the user sends while the deletion is running waits, then is refused', async () => {
+    const user = await createUser();
+    const docId = await newId();
+    const create = await documentCreate(docId);
+    const deleter = await sql.reserve();
+    const creator = await sql.reserve();
+    try {
+      await deleter`begin`;
+      const deleterPid = await pidOf(deleter);
+      await deleter`select public.delete_account_data(${user})`; // uncommitted
+
+      const creatorPid = await beginAs(creator, user);
+      const write = settle(creator`select public.apply_mutations(${create}::text::jsonb)`);
+      await expectBlocked(creatorPid, deleterPid);
+
+      await deleter`commit`;
+      expect(errorMessage(await write)).toMatch(/forbidden/);
+    } finally {
+      await deleter`rollback`.catch(() => undefined);
+      await creator`rollback`.catch(() => undefined);
+      deleter.release();
+      creator.release();
+    }
+    expect((await profileOf(user))!.deleted_at).not.toBeNull();
+    const docs = await sql`select id from public.documents where id = ${docId}`;
+    expect(docs).toHaveLength(0);
   });
 
   it('a tombstone survives cleanup_tombstones', async () => {
