@@ -521,11 +521,11 @@ Client persistence keys: `attachPersistence(doc, '{uuid}')` and `attachPersisten
 - **Garbage collection:** the server keeps Yjs `gc` on (the default) in V1.
 - **Account deletion endpoint** (maintainer decision, 2026-12-02). Deleting a Supabase Auth user needs the service-role key, so it runs here rather than as an RPC. The server gets a single HTTP route, `POST /account/delete`, through Hocuspocus's `onRequest` hook, with CORS limited to the web origin and the desktop `app://` origin. It:
   1. verifies the access token against Supabase JWKS (`jose`), as in `onAuthenticate`;
-  2. calls `account_deletion_preview()` for that user and answers `409` with the blocking documents if any are shared;
-  3. deletes the user through the Supabase Auth admin API (`DELETE /auth/v1/admin/users/{id}`) with plain `fetch` and the service-role key (no new dependency);
+  2. calls `_account_deletion_preview(user_id)` (the server-only form of the §8 RPC) and answers `409` with the blocking documents if any are shared;
+  3. deletes the user through the Supabase Auth admin API (`DELETE /auth/v1/admin/users/{id}`) with plain `fetch` and the service-role key (no new dependency). It is always a hard delete: the endpoint never sets `should_soft_delete`, because a soft delete updates the Auth row instead of deleting it, so the trigger below never fires. A `404` means the user is already deleted and counts as success, so a client that lost the first response can retry;
   4. closes every open connection of that user.
 
-  The cleanup itself is not in the endpoint. A `before delete` trigger on `auth.users` runs `delete_account_data(user_id)` (`security definer`, callable by no client role) **(call)**. In the Auth delete's transaction, it locks the user's owned documents, raises if any is shared, purges the unshared ones, revokes the user's other grants, deletes their personal state, and turns the profile into a tombstone. Because this lives in the trigger, the deletion is atomic (§2), the endpoint is safe to retry, and a user deleted from the Supabase dashboard gets the same checks and cleanup. If the trigger raises, the admin API returns an error, and the endpoint answers `409` after re-running the preview.
+  The cleanup itself is not in the endpoint. A `before delete` trigger on `auth.users` runs `delete_account_data(user_id)` (`security definer`, callable by no client role) **(call)**. In the Auth delete's transaction, it locks the user's owned documents, raises if any is shared, purges the unshared ones, revokes the user's other grants, deletes their personal state, and turns the profile into a tombstone. Because this lives in the trigger, the deletion is atomic (§2), the endpoint is safe to retry, and a user deleted from the Supabase dashboard gets the same checks and cleanup. If the trigger raises, the admin API returns only a generic "Database error deleting user", so the endpoint cannot tell why (maintainer decision, 2026-12-03). It re-runs the preview: if anything blocks (a document became shared after the first check), it answers `409` with the list. If nothing blocks, the failure was transient (a deadlock with another user's share, or an ownership transfer racing the deletion), so it retries the delete up to 3 times with a short backoff, then answers `503` so the client offers "Try again".
 
 ### 7.3 Copying
 
@@ -608,7 +608,7 @@ Any RPC that creates or changes grants stamps `change_seq` so the changes reach 
   - only one tab runs the sync worker, and another takes over when it closes
 - **In-process Hocuspocus:**
   - role → `readOnly` mapping for both doc kinds
-  - `POST /account/delete`: rejects a bad token; answers `409` with the blocking documents; deletes the Auth user and closes the user's connections; `onAuthenticate` refuses a tombstoned profile
+  - `POST /account/delete`: rejects a bad token; answers `409` with the blocking documents; deletes the Auth user (never a soft delete) and closes the user's connections; treats a `404` from the admin API as success; after a failed delete, answers `409` if the re-run preview blocks, otherwise retries and answers `503` once retries run out; `onAuthenticate` refuses a tombstoned profile
   - rejection for purged documents, and for trashed documents except the owner (read-only)
   - `access_changed` downgrade and disconnect; trash keeps the owner's connection read-only; raised write access forces a reconnect
   - re-checking every connection after the `LISTEN` connection is re-established
@@ -661,6 +661,7 @@ Any RPC that creates or changes grants stamps `change_seq` so the changes reach 
 - **Immediate**, with no grace period, after warnings about everything that will be lost and a typed confirmation.
 - **Runs on the Hocuspocus server** (`POST /account/delete`), not a Supabase Edge Function, so the stack is unchanged.
 - **The profile becomes a permanent tombstone** ("Deleted user"); comments stay and show that name.
+- **The endpoint retries transient failures** (2026-12-03). Because the Auth admin API hides the database error, a failed delete re-runs the preview: blocking documents mean `409`, none mean up to 3 retries, then `503` (§7.2).
 - **Tombstones reach former collaborators** (2026-12-03). Pull also sends a tombstone to everyone on a document the deleted user ever held a grant on (§6.4 rule 5), and the client deletes cached profiles that no grant it holds names (§6.4). Together they keep a deleted user's name and email from lingering on devices that were no longer collaborating with them.
 
 ### Share links and direct grants (maintainer, 2026-12-02)
