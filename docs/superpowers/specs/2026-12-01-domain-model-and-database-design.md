@@ -439,6 +439,8 @@ Copying is a `document.create` preceded by the online RPC `authorize_copy(source
 
 ### 6.3 Push: `apply_mutations(batch jsonb) returns jsonb`
 
+- **Wire format: snake_case** (maintainer decision, 2026-12-02). Everything the server sends or reads as an envelope uses snake_case, like every other Supabase response; rows are `to_jsonb` of their Postgres row, so their keys are the column names. Op payloads (§6.2) are the one exception: the client writes them, so they keep the camelCase keys in §6.2. `packages/sync` converts at this boundary, in one place, to the camelCase names used in Dexie (§5) and `packages/shared`.
+- The batch is a JSON array of `{ mutation_id, op, payload, base_version }`; the result is an array, in the same order, of `{ mutation_id, status: 'applied' | 'rejected', reason?, row }`. At most 100 entries per batch.
 - The client sends up to N pending entries in `createdAt` order (N = 50 **(call)**).
 - The server processes them in order, in one transaction. A mutation that fails validation or permission does **not** abort the batch; it gets a `rejected` result. Each mutation's result (`applied` + the resulting row, or `rejected` + reason code) is stored in `applied_mutations`.
 - **Conflicts:** `baseVersion` is compared with the row's `version`. A mismatch alone does not reject; fields are last-write-wins in server-apply order. This is intended for shared fields such as `title`: a device returning after a long time offline can overwrite a newer rename. Client clocks are not trusted for shared data, and renames are rare enough that this is accepted (maintainer decision, 2026-12-02). Personal state is different and merges by `*_changed_at` (§4.5). Mutations are **rejected** only for: no permission, document trashed (except `restore`/`purge`), document purged, owner-rule violation, or invalid payload.
@@ -454,7 +456,7 @@ Copying is a `document.create` preceded by the online RPC `authorize_copy(source
 
 ### 6.4 Pull: `pull_changes(cursor bigint, limit int) returns jsonb`
 
-Returns `{ documents, grants, userState, profiles, removed, cursor, hasMore }` or `{ resetRequired: true }`.
+Returns `{ documents, grants, user_state, profiles, removed, cursor, has_more }` or `{ reset_required: true }` (snake_case, §6.3). `limit` is capped at 1000. On the last page (`has_more` false) `cursor` is at least the current sync clock, so a user whose own rows are all older than the global sync horizon is not told to reset on every pull.
 
 The rows a user receives:
 
@@ -469,7 +471,7 @@ The client applies each page in one Dexie transaction. For every ID in `removed`
 ### 6.5 Sync horizon and resets
 
 - Tombstones (revoked grants, purge tombstones) and `applied_mutations` are kept for **180 days** **(call)**, then hard-deleted by `pg_cron`. Profile tombstones are never hard-deleted (§4.2). The horizon is the **highest `change_seq` among tombstones that have been hard-deleted** (stored in a one-row `sync_horizon` table and raised by each cleanup run). Any cursor below it may have missed a deletion.
-- A pull with a cursor below the horizon returns `resetRequired`. The client then does a full pull from cursor 0, and drops local metadata and content for any document not in the result. Unsynced outbox entries are kept and pushed first.
+- A pull with a cursor below the horizon returns `reset_required`. The client then does a full pull from cursor 0, and drops local metadata and content for any document not in the result. Unsynced outbox entries are kept and pushed first.
 
 ### 6.6 Purge
 
@@ -601,7 +603,8 @@ Any RPC that creates or changes grants stamps `change_seq` so the changes reach 
   - merge rules for personal state
   - conflict marking
   - `removed` handling calls `clearPersistence` for both docs
-  - `resetRequired`
+  - `reset_required`
+  - converting snake_case push results and pull pages to the camelCase Dexie rows
   - only one tab runs the sync worker, and another takes over when it closes
 - **In-process Hocuspocus:**
   - role → `readOnly` mapping for both doc kinds
@@ -662,6 +665,10 @@ Any RPC that creates or changes grants stamps `change_seq` so the changes reach 
 ### Share links and direct grants (maintainer, 2026-12-02)
 
 - Redeeming a share link never changes a direct grant (§4.8), so revoking a link never removes access the owner gave directly.
+
+### Wire format (maintainer, 2026-12-02)
+
+- Push and pull envelopes and rows are snake_case, as built; op payloads stay camelCase; `packages/sync` converts (§6.3).
 
 ### Migrations and schema
 
