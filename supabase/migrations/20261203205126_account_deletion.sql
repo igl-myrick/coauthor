@@ -7,7 +7,9 @@
 -- for key share. delete_account_data locks the profile for update first, so a write that
 -- passed this check finishes before the deletion goes on (and the deletion sees what it
 -- wrote), and one that arrives during the deletion waits, then re-reads the committed
--- tombstone and is refused.
+-- tombstone and is refused. In a read-only transaction (PostgREST runs RPCs on stable
+-- functions in one) row locks are not allowed, so the check is a plain read there: such a
+-- caller cannot write, so it needs no serialising with the deletion.
 create or replace function public._require_user()
 returns uuid
 language plpgsql
@@ -18,9 +20,13 @@ begin
   if auth.uid() is null then
     raise exception 'forbidden';
   end if;
-  perform 1 from public.profiles
-  where id = auth.uid() and deleted_at is null
-  for key share;
+  if current_setting('transaction_read_only') = 'on' then
+    perform 1 from public.profiles where id = auth.uid() and deleted_at is null;
+  else
+    perform 1 from public.profiles
+    where id = auth.uid() and deleted_at is null
+    for key share;
+  end if;
   if not found then
     raise exception 'forbidden';
   end if;
@@ -122,8 +128,10 @@ $$;
 --     document first (grant.set via _m_owned_live_document, redeem_share_link and
 --     accept_pending_invites with for share), so the document lock waits for it.
 -- Another user's write that already holds a document lock and then needs a key share on
--- this profile (an FK such as granted_by) can deadlock with this. Postgres aborts one
--- side with 40P01, which is transient: the endpoint retries the deletion.
+-- this profile (an FK such as granted_by) can deadlock with this. Postgres aborts either
+-- side with 40P01 (the deletion, or the other user's write, e.g. their redeem). It is
+-- transient, and both sides' callers retry it: the endpoint retries the deletion, and
+-- clients retry a failed RPC (apply_mutations already re-raises it for a retry).
 create function public.delete_account_data(p_user uuid)
 returns void
 language plpgsql

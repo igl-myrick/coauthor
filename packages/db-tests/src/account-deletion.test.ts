@@ -405,6 +405,37 @@ describe('delete_account_data', () => {
     expect(docs).toHaveLength(0);
   });
 
+  it('stable RPCs work in a read-only transaction, and still refuse a tombstoned caller', async () => {
+    const user = await createUser();
+    const readOnly = { readOnly: true };
+    const r = await asUser(
+      user,
+      async (tx) => {
+        const [pull] = await tx<{ page: { has_more: boolean } }[]>`
+          select public.pull_changes(0) as page`;
+        const search = await tx`select public.search_profiles('zz')`;
+        const [preview] = await tx<{ preview: Record<string, unknown> }[]>`
+          select public.account_deletion_preview() as preview`;
+        return { pull: pull!.page, search, preview: preview!.preview };
+      },
+      readOnly,
+    );
+    expect(r.pull.has_more).toBe(false);
+    expect(r.search).toHaveLength(0);
+    expect(r.preview).toEqual({ blocking: [], to_purge: [], invites: [], share_links: [] });
+
+    await deleteAccountData(user);
+    await expect(asUser(user, (tx) => tx`select public.pull_changes(0)`, readOnly)).rejects.toThrow(
+      /forbidden/,
+    );
+    await expect(
+      asUser(user, (tx) => tx`select public.search_profiles('zz')`, readOnly),
+    ).rejects.toThrow(/forbidden/);
+    await expect(
+      asUser(user, (tx) => tx`select public.account_deletion_preview()`, readOnly),
+    ).rejects.toThrow(/forbidden/);
+  });
+
   it('a tombstone survives cleanup_tombstones', async () => {
     const user = await createUser();
     await deleteAccountData(user);
