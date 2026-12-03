@@ -1,6 +1,6 @@
 # Architecture spec: domain model and database (V1)
 
-Status: draft for maintainer approval · 2026-12-01 · revised after plan review 2026-12-02
+Status: draft for maintainer approval · 2026-12-01 · revised after plan review 2026-12-02 · account deletion added 2026-12-02
 
 This spec defines coauthor's V1 domain model, the Postgres schema, the Dexie schema, the metadata sync protocol, and how Yjs content is stored and authorized. It is the reference agents build from, one component per task. It builds on `CLAUDE.md` and does not repeat its rules; where this spec is silent, `CLAUDE.md` governs. Terms are used as defined in `GLOSSARY.md`; single ownership is recorded in `docs/adr/0001-single-owner-as-access-grant.md`.
 
@@ -26,7 +26,7 @@ Decisions marked **(call)** were made by the spec author rather than the maintai
 - Projects, groups, team spaces, folders, tags.
 - Anonymous (signed-out) access via share links.
 - Email delivery for invites (invites are matched by email at sign-in; how the invitee is told is out of scope).
-- Account deletion and data export.
+- Data export. (Account deletion is in scope; see §2.)
 - Notifications, mentions.
 - "Edited by {name}" attribution. Lists show when a document was last edited (§4.3), not who edited it.
 - Accepting an ownership transfer. Transfer takes effect immediately (§6.2).
@@ -43,16 +43,16 @@ Decisions marked **(call)** were made by the spec author rather than the maintai
 
 ## 2. Domain model
 
-| Entity                      | What it is                                                                  | Owner on client   | Synced how    |
-| --------------------------- | --------------------------------------------------------------------------- | ----------------- | ------------- |
-| **Profile**                 | A user's display identity (name, avatar, email), created from OAuth sign-up | Dexie (read-only) | Pulled        |
-| **Document**                | A metadata row: title, flags, trash state. Content lives in Yjs.            | Dexie             | Outbox + pull |
-| **Document content**        | The rich-text body, a Yjs doc named `doc:{id}`                              | `Y.Doc`           | Hocuspocus    |
-| **Document comments**       | Comment threads, a second Yjs doc named `doc:{id}:comments`                 | `Y.Doc`           | Hocuspocus    |
-| **Access grant**            | A user's role on a resource                                                 | Dexie             | Outbox + pull |
-| **Personal document state** | One user's starred / archived / last-opened for one document                | Dexie             | Outbox + pull |
-| **Invite**                  | A pending grant for an email address with no matching user yet              | TanStack Query    | Online RPC    |
-| **Share link**              | A revocable token granting a role to any signed-in user who opens it        | TanStack Query    | Online RPC    |
+| Entity                      | What it is                                                                                                      | Owner on client   | Synced how    |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------- | ----------------- | ------------- |
+| **Profile**                 | A user's display identity (name, avatar, email), created from OAuth sign-up; a tombstone after account deletion | Dexie (read-only) | Pulled        |
+| **Document**                | A metadata row: title, flags, trash state. Content lives in Yjs.                                                | Dexie             | Outbox + pull |
+| **Document content**        | The rich-text body, a Yjs doc named `doc:{id}`                                                                  | `Y.Doc`           | Hocuspocus    |
+| **Document comments**       | Comment threads, a second Yjs doc named `doc:{id}:comments`                                                     | `Y.Doc`           | Hocuspocus    |
+| **Access grant**            | A user's role on a resource                                                                                     | Dexie             | Outbox + pull |
+| **Personal document state** | One user's starred / archived / last-opened for one document                                                    | Dexie             | Outbox + pull |
+| **Invite**                  | A pending grant for an email address with no matching user yet                                                  | TanStack Query    | Online RPC    |
+| **Share link**              | A revocable token granting a role to any signed-in user who opens it                                            | TanStack Query    | Online RPC    |
 
 ### Roles and capabilities
 
@@ -79,8 +79,9 @@ Editors cannot share (maintainer decision, 2026-12-02). With one owner this make
 ```
            create                trash (owner)            purge (owner "Delete forever",
   (none) ─────────► live ─────────────────────► trashed ──  or 30 days after trash) ──► purged
-                     ▲                            │
-                     └──────── restore (owner) ───┘
+                     │ ▲                          │                                      ▲
+                     │ └────── restore (owner) ───┘                                      │
+                     └──────────── purge (the owner's account deletion, unshared only) ──┘
 ```
 
 - **live:** normal.
@@ -95,6 +96,24 @@ Editors cannot share (maintainer decision, 2026-12-02). With one owner this make
 **Transferring ownership** makes an existing collaborator the owner and the previous owner an editor, in one step. It takes effect immediately; the new owner does not have to accept.
 
 **Archiving** is personal: it hides a document from one user's All list and affects nobody else. It is independent of trash: an archived document that is trashed and restored is still archived. Only revocation, leaving, or purge clears it (with the rest of that user's personal state). Archive exists because the owner cannot leave, so without it an owner's only way to declutter would be trash, which purges after 30 days.
+
+### Account deletion
+
+A user can delete their account. It is immediate and irreversible; there is no grace period (maintainer decision, 2026-12-02).
+
+- **Shared documents block it.** A document is **shared** when it is live and at least one principal other than the owner holds a live grant on it. While the user owns any shared document, account deletion is refused and the UI lists those documents. The way out is to transfer each one, or to revoke every collaborator (which makes it unshared). Pending invites and unredeemed share links do not make a document shared.
+- **Unshared documents are purged.** Every other document the user owns, live or trashed, is purged (§6.6) as part of the deletion. A trashed document never blocks, even if it had collaborators: only the owner can see it, and they could already "Delete forever" it. Purge revokes its invites and share links.
+- **Access to other people's documents ends.** Every grant the user holds on documents they don't own is revoked, as if they had left, and their personal state is deleted.
+- **The profile becomes a tombstone.** Their profile row is kept forever with `deleted_at` set, the display name replaced by "Deleted user", and avatar and email cleared (§4.2). Grants they gave, invites they sent, and share links they created keep pointing at it. Their comments on other people's documents stay, shown as by "Deleted user" (§7.4). Their content edits stay part of those documents.
+- **Copies** other users made of the user's documents are independent documents and are unaffected.
+- **Atomic.** The check for shared documents and all of the above happen in the same transaction as the deletion of the Supabase Auth user (§7.2), so a document shared mid-deletion makes the deletion fail rather than slip through.
+- **Online only**, like the RPCs in §8. It is not a metadata write and does not go through the outbox.
+
+**Warnings before deleting.** The client first pushes the outbox. It then calls `account_deletion_preview()` (§8) and, if nothing blocks, shows what will be lost: every unshared document that will be purged (by title, trashed ones included), the pending invites and share links that will be revoked, any outbox entries still unsynced on this device, and that unsynced changes on the user's other devices will be lost too. The user confirms by typing a confirmation phrase **(call)**.
+
+**The user's other devices** cannot tell a deleted account from an expired session, so they keep working offline as usual. When a device next tries to refresh its session or sign in and the account no longer exists (or its own profile arrives with `deleted_at` set), it shows "This account was deleted" and clears that user's local data as on sign-out (§5), without pushing or asking. Anything unsynced there is lost.
+
+**After deletion,** an access token issued before the deletion stays valid until it expires. Every server path rejects a caller whose profile is a tombstone or missing (§4.2), so such a token can do nothing. Signing up again with the same OAuth account creates a new, unrelated user; pending invites addressed to their email still match it.
 
 **Losing write access while offline.** If a user's role drops below what their unsynced local changes need (an editor becomes a viewer or commenter, or a commenter becomes a viewer), the server will never accept those changes. When the client connects read-only and its local state contains updates the server lacks:
 
@@ -158,16 +177,21 @@ All synced tables carry `change_seq bigint` (enforced non-null at commit, above)
 
 ```sql
 create table profiles (
-  id            uuid primary key references auth.users(id) on delete cascade,
+  id            uuid primary key,           -- the auth.users id; no foreign key (see below)
   display_name  text not null,
   avatar_url    text,
-  email         citext not null,
+  email         citext,                     -- null only on a tombstone
   created_at    timestamptz not null default now(),
   updated_at    timestamptz not null default now(),
-  change_seq    bigint not null
+  deleted_at    timestamptz,                -- set by account deletion (§2)
+  change_seq    bigint not null,
+  check (deleted_at is not null or email is not null)
 );
 create index on profiles (email);
 ```
+
+- **Tombstones.** Account deletion (§2) turns the profile into a tombstone: `deleted_at = now()`, `display_name = 'Deleted user'`, `avatar_url` and `email` null, `change_seq` stamped. A tombstone is never hard-deleted (§6.5 does not touch profiles), so the columns that name a user (`documents.deleted_by`, `access_grants.granted_by`, `invites.invited_by` and `accepted_by`, `share_links.created_by`) never block a deletion and need no `on delete` rule. For the same reason `profiles.id` has no foreign key to `auth.users`: the Auth row is deleted, the profile row stays.
+- **A tombstoned or missing profile is refused everywhere.** `apply_mutations`, `pull_changes`, every RPC in §8, and the Hocuspocus server's `onAuthenticate` reject a caller whose profile is missing or has `deleted_at` set (`forbidden`). This covers access tokens issued before the deletion. `search_profiles` never returns tombstones.
 
 - Created by a trigger on `auth.users` insert, from OAuth metadata. The ID comes from Supabase Auth (the one synced entity whose ID is not client-generated).
 - Identity **(call)**: rely on Supabase's automatic identity linking (on by default), so signing in with Google and GitHub using the same verified email yields one user. `email` is **not** unique: Supabase links identities only on a verified email, so an unverified OAuth email matching an existing user produces a second `auth.users` row, and a unique index would make the profile trigger fail and block that sign-in. Invites match only a confirmed email (`auth.users.email_confirmed_at is not null`), and `search_profiles` (§8) must handle more than one exact email match.
@@ -303,7 +327,7 @@ create table share_links (
 );
 ```
 
-- Redeeming requires a signed-in user and creates (or upgrades, never downgrades) a grant with `source_link_id`.
+- Redeeming requires a signed-in user and creates (or upgrades, never downgrades) a grant with `source_link_id`. It never changes a **direct** grant (a live grant without `source_link_id`): a user who already has one just opens the document, and the owner changes their role if needed (maintainer decision, 2026-12-02). So revoking a link never takes away access the owner gave directly. A grant from another link can still be raised, and is then sourced from this link.
 - Links on trashed documents cannot be redeemed; purge revokes them.
 
 ### 4.9 `applied_mutations`
@@ -415,6 +439,8 @@ Copying is a `document.create` preceded by the online RPC `authorize_copy(source
 
 ### 6.3 Push: `apply_mutations(batch jsonb) returns jsonb`
 
+- **Wire format: snake_case** (maintainer decision, 2026-12-02). Everything the server sends or reads as an envelope uses snake_case, like every other Supabase response; rows are `to_jsonb` of their Postgres row, so their keys are the column names. Op payloads (§6.2) are the one exception: the client writes them, so they keep the camelCase keys in §6.2. `packages/sync` converts at this boundary, in one place, to the camelCase names used in Dexie (§5) and `packages/shared`.
+- The batch is a JSON array of `{ mutation_id, op, payload, base_version }`; the result is an array, in the same order, of `{ mutation_id, status: 'applied' | 'rejected', reason?, row }`. At most 100 entries per batch.
 - The client sends up to N pending entries in `createdAt` order (N = 50 **(call)**).
 - The server processes them in order, in one transaction. A mutation that fails validation or permission does **not** abort the batch; it gets a `rejected` result. Each mutation's result (`applied` + the resulting row, or `rejected` + reason code) is stored in `applied_mutations`.
 - **Conflicts:** `baseVersion` is compared with the row's `version`. A mismatch alone does not reject; fields are last-write-wins in server-apply order. This is intended for shared fields such as `title`: a device returning after a long time offline can overwrite a newer rename. Client clocks are not trusted for shared data, and renames are rare enough that this is accepted (maintainer decision, 2026-12-02). Personal state is different and merges by `*_changed_at` (§4.5). Mutations are **rejected** only for: no permission, document trashed (except `restore`/`purge`), document purged, owner-rule violation, or invalid payload.
@@ -430,7 +456,7 @@ Copying is a `document.create` preceded by the online RPC `authorize_copy(source
 
 ### 6.4 Pull: `pull_changes(cursor bigint, limit int) returns jsonb`
 
-Returns `{ documents, grants, userState, profiles, removed, cursor, hasMore }` or `{ resetRequired: true }`.
+Returns `{ documents, grants, user_state, profiles, removed, cursor, has_more }` or `{ reset_required: true }` (snake_case, §6.3). `limit` is capped at 1000. On the last page (`has_more` false) `cursor` is at least the current sync clock, so a user whose own rows are all older than the global sync horizon is not told to reset on every pull.
 
 The rows a user receives:
 
@@ -438,18 +464,18 @@ The rows a user receives:
 2. For each of their live grants that is new or changed since the cursor: the full document row and **all** grants on it, regardless of `change_seq`. A newly shared document has older sequence numbers than the cursor, so they must be sent in full.
 3. Document rows and grants with `change_seq > cursor` on documents where they hold a live grant, including trashed rows and purge tombstones. A purged document goes in `removed`.
 4. Their own `document_user_state` with `change_seq > cursor`.
-5. Profiles: the user's own profile and every visible principal's profile whose `change_seq > cursor`, **plus** the profile of every principal named by a grant returned in this page under rules 1–3, regardless of the profile's `change_seq`. (A newly added collaborator's profile usually has an older `change_seq` than the cursor; the cursor alone cannot tell what is new to this client.)
+5. Profiles: the user's own profile and every visible principal's profile whose `change_seq > cursor`, **plus** the profile of every principal named by a grant returned in this page under rules 1–3, regardless of the profile's `change_seq`. (A newly added collaborator's profile usually has an older `change_seq` than the cursor; the cursor alone cannot tell what is new to this client.) A profile tombstone (§4.2) reaches collaborators this way: account deletion revokes the user's grants in the same transaction, and those revoked grants name the profile. The client replaces its cached profile with the tombstone.
 
 The client applies each page in one Dexie transaction. For every ID in `removed` it deletes metadata, grants, and personal state, and calls `clearPersistence` for `{id}` and `{id}:comments`. Rows with pending local outbox entries are not overwritten by pulled values until those entries resolve **(call)**. This is safe because each push result carries the current server row (§6.3), which the client applies when the entry resolves.
 
 ### 6.5 Sync horizon and resets
 
-- Tombstones (revoked grants, purge tombstones) and `applied_mutations` are kept for **180 days** **(call)**, then hard-deleted by `pg_cron`. The horizon is the **highest `change_seq` among tombstones that have been hard-deleted** (stored in a one-row `sync_horizon` table and raised by each cleanup run). Any cursor below it may have missed a deletion.
-- A pull with a cursor below the horizon returns `resetRequired`. The client then does a full pull from cursor 0, and drops local metadata and content for any document not in the result. Unsynced outbox entries are kept and pushed first.
+- Tombstones (revoked grants, purge tombstones) and `applied_mutations` are kept for **180 days** **(call)**, then hard-deleted by `pg_cron`. Profile tombstones are never hard-deleted (§4.2). The horizon is the **highest `change_seq` among tombstones that have been hard-deleted** (stored in a one-row `sync_horizon` table and raised by each cleanup run). Any cursor below it may have missed a deletion.
+- A pull with a cursor below the horizon returns `reset_required`. The client then does a full pull from cursor 0, and drops local metadata and content for any document not in the result. Unsynced outbox entries are kept and pushed first.
 
 ### 6.6 Purge
 
-Two paths run the same SQL function, `purge_document(id)`: the owner's "Delete forever", and a `pg_cron` job (daily) for documents with `deleted_at < now() - interval '30 days'`.
+Three paths run the same SQL function, `purge_document(id)`: the owner's "Delete forever", a `pg_cron` job (daily) for documents with `deleted_at < now() - interval '30 days'`, and account deletion (§2), which purges the user's unshared documents whether live or trashed. Only the first requires the document to be trashed.
 
 In one transaction, in this order, it:
 
@@ -493,6 +519,13 @@ Client persistence keys: `attachPersistence(doc, '{uuid}')` and `attachPersisten
 
 - **Token expiry:** the provider receives the token as a function, so reconnects use a fresh token. An existing connection is not dropped at token expiry **(call)**; permission changes are enforced through `access_changed` instead.
 - **Garbage collection:** the server keeps Yjs `gc` on (the default) in V1.
+- **Account deletion endpoint** (maintainer decision, 2026-12-02). Deleting a Supabase Auth user needs the service-role key, so it runs here rather than as an RPC. The server gets a single HTTP route, `POST /account/delete`, through Hocuspocus's `onRequest` hook, with CORS limited to the web origin and the desktop `app://` origin. It:
+  1. verifies the access token against Supabase JWKS (`jose`), as in `onAuthenticate`;
+  2. calls `account_deletion_preview()` for that user and answers `409` with the blocking documents if any are shared;
+  3. deletes the user through the Supabase Auth admin API (`DELETE /auth/v1/admin/users/{id}`) with plain `fetch` and the service-role key (no new dependency);
+  4. closes every open connection of that user.
+
+  The cleanup itself is not in the endpoint. A `before delete` trigger on `auth.users` runs `delete_account_data(user_id)` (`security definer`, callable by no client role) **(call)**. In the Auth delete's transaction, it locks the user's owned documents, raises if any is shared, purges the unshared ones, revokes the user's other grants, deletes their personal state, and turns the profile into a tombstone. Because this lives in the trigger, the deletion is atomic (§2), the endpoint is safe to retry, and a user deleted from the Supabase dashboard gets the same checks and cleanup. If the trigger raises, the admin API returns an error, and the endpoint answers `409` after re-running the preview.
 
 ### 7.3 Copying
 
@@ -516,6 +549,7 @@ Y.Map 'threads': threadId → Y.Map {
 ```
 
 - IDs are UUIDv7. `body` is plain text in V1 **(call)**.
+- A deleted account's comments, threads and `resolvedBy` stay as they are, and the UI shows their author from the profile tombstone as "Deleted user" (maintainer decision, 2026-12-02). Erasing their text would mean rewriting the comments `Y.Doc`, which `CLAUDE.md` forbids, so it is not offered.
 - Anchors are Yjs relative positions, not a Tiptap mark, so the content schema is unchanged. The editor renders highlights as decorations.
 - **Known limitation:** the server enforces _who may write_ the comments doc, but not _which threads_ a writer changes. A modified client with commenter rights could edit or delete other people's comments. The UI only allows editing or deleting your own comments, and resolving is allowed for editor+ and the thread author. Server-side validation of comment updates is a possible later hardening.
 
@@ -532,6 +566,9 @@ Y.Map 'threads': threadId → Y.Map {
 | `revoke_share_link(id)` / `list_share_links(resource_id)`                                     | owner      |                                                                                                                                                                                                        |
 | `redeem_share_link(token)` → `document_id`                                                    | signed in  | Creates or upgrades the grant; the client then pulls                                                                                                                                                   |
 | `authorize_copy(source_id)`                                                                   | live grant | §7.3                                                                                                                                                                                                   |
+| `account_deletion_preview()`                                                                  | self       | Read-only. Returns the caller's shared owned documents (which block deletion), the unshared ones that would be purged, and the invites and share links that would be revoked (§2)                      |
+
+Account deletion itself is not an RPC; it is the Hocuspocus server's `POST /account/delete` (§7.2).
 
 Any RPC that creates or changes grants stamps `change_seq` so the changes reach clients through pull.
 
@@ -560,15 +597,18 @@ Any RPC that creates or changes grants stamps `change_seq` so the changes reach 
   - `grant.leave` for each non-owner role, and rejection for the owner
   - invite acceptance, and that invites cannot carry the owner role
   - `touch_content_edited` throttles to once per 15 minutes, skips non-live documents, and does not bump `version`
+  - account deletion: refused while the user owns a shared document (and allowed once it is transferred, or every collaborator is revoked); purges unshared live and trashed documents with their invites and share links; revokes the user's other grants and deletes their personal state; leaves a profile tombstone that pull delivers to collaborators; a document shared concurrently makes it fail; a tombstoned caller is refused by `apply_mutations`, `pull_changes` and the §8 RPCs; `account_deletion_preview` matches what the deletion does
 - **Vitest + `fake-indexeddb`:**
   - outbox coalescing
   - merge rules for personal state
   - conflict marking
   - `removed` handling calls `clearPersistence` for both docs
-  - `resetRequired`
+  - `reset_required`
+  - converting snake_case push results and pull pages to the camelCase Dexie rows
   - only one tab runs the sync worker, and another takes over when it closes
 - **In-process Hocuspocus:**
   - role → `readOnly` mapping for both doc kinds
+  - `POST /account/delete`: rejects a bad token; answers `409` with the blocking documents; deletes the Auth user and closes the user's connections; `onAuthenticate` refuses a tombstoned profile
   - rejection for purged documents, and for trashed documents except the owner (read-only)
   - `access_changed` downgrade and disconnect; trash keeps the owner's connection read-only; raised write access forces a reconnect
   - re-checking every connection after the `LISTEN` connection is re-established
@@ -581,6 +621,7 @@ Any RPC that creates or changes grants stamps `change_seq` so the changes reach 
   - a revoked user's offline edits never land
   - a downgraded editor's offline edits never land, and are offered as a copy only when `allow_copies` is on
   - the owner can read a trashed document, including offline, without restoring it
+  - account deletion: the warnings list what will be lost, a shared document blocks it until transferred, and another signed-in device clears its local data once it finds the account gone
 
 ---
 
@@ -611,6 +652,23 @@ Any RPC that creates or changes grants stamps `change_seq` so the changes reach 
 - **Titles** use last-write-wins in server-apply order.
 - `profiles.email` is not unique; one sync worker per origin via Web Locks; profile delivery in pull, post-pruning replay safety, purge ordering, `LISTEN` recovery, and `clearAllPersistence` as specified above.
 - Vocabulary follows `GLOSSARY.md`.
+
+### Account deletion decisions (maintainer, 2026-12-02)
+
+- **In scope for V1.** It was listed as a non-goal; that line was not a maintainer decision. Data export stays a non-goal.
+- **Shared documents block deletion** until transferred (or every collaborator is revoked). "Shared" means another principal holds a live grant on a live document; pending invites, unredeemed share links and trashed documents do not block.
+- **Unshared documents are purged**, live or trashed.
+- **Immediate**, with no grace period, after warnings about everything that will be lost and a typed confirmation.
+- **Runs on the Hocuspocus server** (`POST /account/delete`), not a Supabase Edge Function, so the stack is unchanged.
+- **The profile becomes a permanent tombstone** ("Deleted user"); comments stay and show that name.
+
+### Share links and direct grants (maintainer, 2026-12-02)
+
+- Redeeming a share link never changes a direct grant (§4.8), so revoking a link never removes access the owner gave directly.
+
+### Wire format (maintainer, 2026-12-02)
+
+- Push and pull envelopes and rows are snake_case, as built; op payloads stay camelCase; `packages/sync` converts (§6.3).
 
 ### Migrations and schema
 
