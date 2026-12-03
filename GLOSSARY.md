@@ -78,10 +78,27 @@ _Avoid_: remove, kick, unshare
 A collaborator removing their own access grant. The owner cannot leave without transferring first.
 _Avoid_: unsubscribe, remove myself
 
+**Shared document**:
+A live document on which someone other than the owner has a live access grant. Pending invites and unused share links do not make a document shared.
+
+**Unshared document**:
+A document that is not shared: only its owner has a live access grant, or it is in Trash.
+_Avoid_: personal document, private document (personal means one user's starred, archived and last-opened state)
+
+### Accounts
+
+**Account deletion**:
+A user permanently removing their account. Refused while they own a shared document; purges their unshared documents, ends their access to everything else, and leaves their profile as "Deleted user".
+_Avoid_: close account, deactivate
+
+**Deleted user**:
+How a deleted account's profile appears wherever it is still named, such as on comments or as who shared something.
+_Avoid_: former user, unknown user
+
 ### Comments
 
 **Thread**:
 A conversation attached to a span of a document's content; it can be resolved.
 
 **Comment**:
-One message in a thread. Deleting a comment is the only sense in which "delete" is used on its own.
+One message in a thread. Deleting a comment and account deletion are the only senses in which "delete" is used; documents are trashed or purged.
