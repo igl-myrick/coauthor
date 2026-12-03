@@ -127,6 +127,11 @@ $$;
 --   * Other users' grants on the user's documents: every path that adds one locks the
 --     document first (grant.set via _m_owned_live_document, redeem_share_link and
 --     accept_pending_invites with for share), so the document lock waits for it.
+--   * Other users' grants to this user on their own documents: grant.set (_m_grant_set)
+--     and create_invite take a key share lock on this profile, so one in flight makes the
+--     for update below wait (and its grant is then revoked below), and one arriving later
+--     waits, then sees the tombstone: grant.set is refused, create_invite no longer
+--     matches the address and makes a pending invite instead of a grant.
 -- Another user's write that already holds a document lock and then needs a key share on
 -- this profile (an FK such as granted_by) can deadlock with this. Postgres aborts either
 -- side with 40P01 (the deletion, or the other user's write, e.g. their redeem). It is
@@ -190,6 +195,65 @@ begin
   set deleted_at = now(), display_name = 'Deleted user', avatar_url = null, email = null,
       updated_at = now()
   where id = p_user;
+end;
+$$;
+
+-- Changes from the previous version: the matched profile is read with for key share, so an
+-- invite for a user whose account deletion is running (delete_account_data holds the
+-- profile for update) waits, then re-reads the committed tombstone. Its email is gone, so
+-- the address matches no one and a pending invite is made instead of a grant the deletion
+-- would have missed. Lock order: the caller's profile, the document, then the invitee's
+-- profile; the deletion never locks a document the invitee does not own, so no cycle.
+create or replace function public.create_invite(p_resource_id uuid, p_email extensions.citext, p_role text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_user uuid := public._require_user();
+  v_email extensions.citext := btrim(coalesce(p_email::text, ''))::extensions.citext;
+  v_matches uuid[];
+  v_id uuid;
+begin
+  perform public._check_sharing_role(p_role);
+  if v_email::text !~ '^[^@[:space:]]+@[^@[:space:]]+$' then
+    raise exception 'invalid';
+  end if;
+  perform public._m_owned_live_document(v_user, p_resource_id);
+
+  -- An aggregate cannot take a row lock, so the matches are collected with array().
+  v_matches := array(
+    select p.id
+    from public.profiles p
+    join auth.users u on u.id = p.id
+    where p.email operator(extensions.=) v_email and u.email_confirmed_at is not null
+    for key share of p
+  );
+
+  if cardinality(v_matches) > 1 then
+    raise exception 'ambiguous_email';
+  end if;
+  if cardinality(v_matches) = 1 then
+    if public.has_role(v_matches[1], 'document', p_resource_id, 'owner') then
+      raise exception 'owner_rule';
+    end if;
+    v_id := public._set_user_grant(p_resource_id, v_matches[1], p_role, v_user, null);
+    return jsonb_build_object('kind', 'grant', 'grant_id', v_id);
+  end if;
+
+  insert into public.invites as i (resource_type, resource_id, email, role, invited_by)
+  values ('document', p_resource_id, v_email, p_role, v_user)
+  on conflict (resource_type, resource_id, email) do update
+  set role = excluded.role,
+      invited_by = excluded.invited_by,
+      created_at = now(),
+      expires_at = now() + interval '30 days',
+      accepted_at = null,
+      accepted_by = null,
+      revoked_at = null
+  returning id into v_id;
+  return jsonb_build_object('kind', 'invite', 'invite_id', v_id);
 end;
 $$;
 

@@ -125,18 +125,35 @@ async function expectBlocked(waiter: number, blocker: number) {
   expect(blocked, `backend ${waiter} waits on a lock held by ${blocker}`).toBe(true);
 }
 
-/** A one-mutation document.create batch, as the JSON text apply_mutations takes. */
+/** A one-mutation batch, as the JSON text apply_mutations takes. */
+async function batchOf(op: string, payload: Record<string, unknown>): Promise<string> {
+  const m = await mutation(op, payload);
+  return JSON.stringify([
+    { mutation_id: m.mutationId, op: m.op, payload: m.payload, base_version: null },
+  ]);
+}
+
+/** A one-mutation document.create batch. */
 async function documentCreate(docId: string): Promise<string> {
-  const m = await mutation('document.create', {
+  return batchOf('document.create', {
     id: docId,
     title: 'Late',
     allowCopies: true,
     ownerGrantId: await newId(),
   });
-  return JSON.stringify([
-    { mutation_id: m.mutationId, op: m.op, payload: m.payload, base_version: null },
-  ]);
 }
+
+/** A one-mutation grant.set batch giving `principalId` an editor grant on `docId`. */
+async function grantSet(docId: string, principalId: string): Promise<string> {
+  return batchOf('grant.set', {
+    id: await newId(),
+    resourceId: docId,
+    principalId,
+    role: 'editor',
+  });
+}
+
+type ApplyResults = { results: { status: string; reason?: string }[] }[];
 
 /**
  * An owner with five documents (titles sort in this order: Link only, Only revoked,
@@ -349,6 +366,130 @@ describe('delete_account_data', () => {
     expect((await grantOf(solo, b))!.revoked_at).toBeNull();
   });
 
+  it('a document shared concurrently through an accepted invite makes the deletion fail', async () => {
+    const owner = await createUser();
+    const solo = (await seedDocument(owner, { title: 'Solo' })).docId;
+    const email = uniqueEmail('accept');
+    expect((await createInvite(owner, solo, email, 'viewer')).kind).toBe('invite');
+    const b = await createUser({ email });
+    const acceptor = await sql.reserve();
+    const deleter = await sql.reserve();
+    try {
+      const acceptorPid = await beginAs(acceptor, b);
+      const [r] = await acceptor<{ n: number }[]>`select public.accept_pending_invites() as n`;
+      expect(r!.n).toBe(1); // share-locks solo, uncommitted
+
+      const deleterPid = await pidOf(deleter);
+      const deletion = settle(deleter`select public.delete_account_data(${owner})`);
+      await expectBlocked(deleterPid, acceptorPid);
+
+      await acceptor`commit`;
+      expect(errorMessage(await deletion)).toMatch(/account_has_shared_documents/);
+    } finally {
+      await acceptor`rollback`.catch(() => undefined);
+      acceptor.release();
+      deleter.release();
+    }
+    expect((await profileOf(owner))!.deleted_at).toBeNull();
+    expect(await purgedAt(solo)).toBeNull();
+    expect((await grantOf(solo, b))!.revoked_at).toBeNull();
+  });
+
+  it('another user’s grant.set to the user during the deletion waits, then is rejected', async () => {
+    const [user, x] = [await createUser(), await createUser()];
+    const xDoc = (await seedDocument(x, { title: 'X’s document' })).docId;
+    const batch = await grantSet(xDoc, user);
+    const deleter = await sql.reserve();
+    const granter = await sql.reserve();
+    try {
+      await deleter`begin`;
+      const deleterPid = await pidOf(deleter);
+      await deleter`select public.delete_account_data(${user})`; // uncommitted
+
+      const granterPid = await beginAs(granter, x);
+      const grant = granter<ApplyResults>`
+        select public.apply_mutations(${batch}::text::jsonb) as results`;
+      const settled = settle(grant);
+      await expectBlocked(granterPid, deleterPid);
+
+      await deleter`commit`;
+      expect(await settled).toBeNull();
+      const [r] = await grant;
+      expect(r!.results[0]).toMatchObject({ status: 'rejected', reason: 'invalid' });
+      await granter`commit`;
+    } finally {
+      await deleter`rollback`.catch(() => undefined);
+      await granter`rollback`.catch(() => undefined);
+      deleter.release();
+      granter.release();
+    }
+    expect(await grantOf(xDoc, user)).toBeUndefined();
+    expect(await liveGrantCount(user)).toBe(0);
+    const [p] = await sql<{ preview: { blocking: unknown[] } }[]>`
+      select public._account_deletion_preview(${x}) as preview`;
+    expect(p!.preview.blocking).toEqual([]);
+  });
+
+  it('another user’s create_invite for the user during the deletion waits, then makes no grant', async () => {
+    const email = uniqueEmail('invitee');
+    const [user, x] = [await createUser({ email }), await createUser()];
+    const xDoc = (await seedDocument(x, { title: 'X’s document' })).docId;
+    const deleter = await sql.reserve();
+    const inviter = await sql.reserve();
+    try {
+      await deleter`begin`;
+      const deleterPid = await pidOf(deleter);
+      await deleter`select public.delete_account_data(${user})`; // uncommitted
+
+      const inviterPid = await beginAs(inviter, x);
+      const invite = inviter<{ r: InviteResult }[]>`
+        select public.create_invite(${xDoc}, ${email}, 'editor') as r`;
+      const settled = settle(invite);
+      await expectBlocked(inviterPid, deleterPid);
+
+      await deleter`commit`;
+      expect(await settled).toBeNull();
+      const [r] = await invite;
+      expect(r!.r.kind).toBe('invite');
+      await inviter`commit`;
+    } finally {
+      await deleter`rollback`.catch(() => undefined);
+      await inviter`rollback`.catch(() => undefined);
+      deleter.release();
+      inviter.release();
+    }
+    expect(await grantOf(xDoc, user)).toBeUndefined();
+    expect(await liveGrantCount(user)).toBe(0);
+  });
+
+  it('a grant.set to the user in flight when the deletion starts is revoked by it', async () => {
+    const [user, x] = [await createUser(), await createUser()];
+    const xDoc = (await seedDocument(x, { title: 'X’s document' })).docId;
+    const batch = await grantSet(xDoc, user);
+    const granter = await sql.reserve();
+    const deleter = await sql.reserve();
+    try {
+      const granterPid = await beginAs(granter, x);
+      const [r] = await granter<ApplyResults>`
+        select public.apply_mutations(${batch}::text::jsonb) as results`;
+      expect(r!.results[0]).toMatchObject({ status: 'applied' }); // uncommitted
+
+      const deleterPid = await pidOf(deleter);
+      const deletion = settle(deleter`select public.delete_account_data(${user})`);
+      await expectBlocked(deleterPid, granterPid);
+
+      await granter`commit`;
+      expect(await deletion).toBeNull();
+    } finally {
+      await granter`rollback`.catch(() => undefined);
+      granter.release();
+      deleter.release();
+    }
+    expect((await profileOf(user))!.deleted_at).not.toBeNull();
+    expect((await grantOf(xDoc, user))!.revoked_at).not.toBeNull();
+    expect(await liveGrantCount(user)).toBe(0);
+  });
+
   it('a document the user is creating when the deletion starts is purged with the rest', async () => {
     const user = await createUser();
     const docId = await newId();
@@ -478,6 +619,13 @@ describe('deleting the Auth user', () => {
     expect(await profileOf(user)).toEqual(before);
     expect(before!.deleted_at).toBeNull();
     expect(await purgedAt(docId)).toBeNull();
+  });
+
+  it('no API or Auth role may call the trigger function directly', async () => {
+    const rows = await sql<{ role: string; ok: boolean }[]>`
+      select r.role, has_function_privilege(r.role, 'public._on_auth_user_delete()', 'execute') as ok
+      from unnest(array['anon', 'authenticated', 'service_role', 'supabase_auth_admin']) as r(role)`;
+    expect(rows.filter((r) => r.ok).map((r) => r.role)).toEqual([]);
   });
 
   it('a token issued before the deletion can do nothing', async () => {

@@ -270,7 +270,14 @@ begin
   if public.has_role(v_principal, 'document', v_doc, 'owner') then
     raise exception 'owner_rule: the owner''s grant changes only by transfer';
   end if;
-  if not exists (select 1 from public.profiles where id = v_principal and deleted_at is null) then
+  -- Key share, so a grant to a user whose account deletion is running (which holds their
+  -- profile for update) waits, re-reads the committed tombstone and is refused, rather
+  -- than leaving the tombstone a live grant after the deletion revoked the others. Lock
+  -- order: the caller's profile, the document, then the grantee's profile; the deletion
+  -- never locks a document the grantee does not own, so this cannot form a cycle with it.
+  perform 1 from public.profiles where id = v_principal and deleted_at is null
+  for key share;
+  if not found then
     raise exception 'invalid: no such user';
   end if;
   insert into public.access_grants as g
