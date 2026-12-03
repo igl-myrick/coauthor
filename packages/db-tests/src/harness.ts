@@ -55,14 +55,18 @@ async function asRole<T>(
   userId: string | null,
   fn: (tx: postgres.TransactionSql) => Promise<T>,
 ): Promise<T> {
-  return await sql.begin(async (tx) => {
+  // Carried out of begin() rather than returned from it: begin's return type unwraps
+  // arrays of promises, which doesn't match T for a generic callback.
+  let result!: T;
+  await sql.begin(async (tx) => {
     // The role is one of two literals, so unsafe() here takes no outside input.
     await tx.unsafe(`set local role ${role}`);
     await (userId === null
       ? tx`select set_config('request.jwt.claims', json_build_object('role', ${role}::text)::text, true)`
       : tx`select set_config('request.jwt.claims', json_build_object('sub', ${userId}::text, 'role', ${role}::text)::text, true)`);
-    return fn(tx);
+    result = await fn(tx);
   });
+  return result;
 }
 
 /** Runs `fn` in one committed transaction as the signed-in user `userId`. */

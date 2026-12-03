@@ -358,7 +358,7 @@ describe('review fixes', () => {
       await first`begin`;
       await first`set local role authenticated`;
       await first`select set_config('request.jwt.claims', ${JSON.stringify({ sub: owner, role: 'authenticated' })}, true)`;
-      await first`select public.apply_mutations(${first.json(wire)})`;
+      await first`select public.apply_mutations(${JSON.stringify(wire)}::text::jsonb)`;
       const retry = applyAs(owner, [m]); // waits for the first request's claim
       await new Promise((r) => setTimeout(r, 200));
       await first`commit`;

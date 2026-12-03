@@ -35,7 +35,7 @@ export async function applyAs(userId: string, batch: MutationInput[]): Promise<M
     userId,
     (tx) =>
       tx<{ results: WireResult[] }[]>`
-        select public.apply_mutations(${tx.json(wire)}) as results`,
+        select public.apply_mutations(${JSON.stringify(wire)}::text::jsonb) as results`,
   );
   return r!.results.map(({ mutation_id, status, reason, row }) => ({
     mutationId: mutation_id,
