@@ -51,6 +51,15 @@ export async function createUser(
   return rows[0]!.id;
 }
 
+/** A tag unique to this test run, for names and emails that must not collide. */
+export const runId = randomBytes(4).toString('hex');
+let emailCount = 0;
+
+/** An email address no other test run or call uses. */
+export function uniqueEmail(label: string): string {
+  return `${label}-${runId}-${emailCount++}@example.com`;
+}
+
 /** Deletes the Auth user as `supabase_auth_admin` in one transaction, as GoTrue does. */
 export async function deleteAuthUser(id: string): Promise<void> {
   await authAdmin().begin(async (tx) => {

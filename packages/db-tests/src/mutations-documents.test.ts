@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { asAnon, createUser, newId, seedDocument, seedGrant, sql } from './harness';
-import { applyAs, malformedMutation, mutation } from './mutations';
+import { applyAs, applyIn, malformedMutation, mutation } from './mutations';
+import { withSessions } from './sessions';
 
 async function doc(docId: string) {
   const [d] = await sql<
@@ -352,22 +353,15 @@ describe('review fixes', () => {
     const owner = await createUser();
     const { docId } = await seedDocument(owner);
     const m = await mutation('document.update', { id: docId, patch: { title: 'Once' } }, 1);
-    const wire = [m];
-    const first = await sql.reserve();
-    try {
-      await first`begin`;
-      await first`set local role authenticated`;
-      await first`select set_config('request.jwt.claims', ${JSON.stringify({ sub: owner, role: 'authenticated' })}, true)`;
-      await first`select public.apply_mutations(${JSON.stringify(wire)}::text::jsonb)`;
+    await withSessions(1, async ([first]) => {
+      await first!.beginAs(owner);
+      await applyIn(first!, [m]);
       const retry = applyAs(owner, [m]); // waits for the first request's claim
       await new Promise((r) => setTimeout(r, 200));
-      await first`commit`;
+      await first!.commit();
       const [r] = await retry;
       expect(r).toMatchObject({ status: 'applied', row: { title: 'Once', version: 2 } });
-    } finally {
-      await first`rollback`.catch(() => undefined);
-      first.release();
-    }
+    });
     expect((await doc(docId)).version).toBe(2);
   });
 

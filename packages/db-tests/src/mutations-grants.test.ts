@@ -1,26 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { AccessGrantRow } from '@coauthor/shared';
 import { asUser, createUser, newId, seedDocument, seedGrant, seedShareLink, sql } from './harness';
-import { applyAs, malformedMutation, mutation } from './mutations';
-
-async function grantOf(docId: string, userId: string) {
-  const [g] = await sql<
-    { id: string; role: string; revoked_at: Date | null; source_link_id: string | null }[]
-  >`select id, role, revoked_at, source_link_id from public.access_grants
-    where resource_id = ${docId} and principal_id = ${userId}`;
-  return g;
-}
+import { applyAs, malformedMutation, mutation, trash } from './mutations';
+import { grantOf } from './reads';
 
 async function stateCount(docId: string, userId?: string) {
   const [r] = await sql<{ n: number }[]>`
     select count(*)::int as n from public.document_user_state
     where document_id = ${docId} and (${userId ?? null}::uuid is null or user_id = ${userId ?? null}::uuid)`;
   return r!.n;
-}
-
-async function trash(owner: string, docId: string) {
-  const [r] = await applyAs(owner, [await mutation('document.trash', { id: docId })]);
-  expect(r!.status).toBe('applied');
 }
 
 describe('grant.set', () => {

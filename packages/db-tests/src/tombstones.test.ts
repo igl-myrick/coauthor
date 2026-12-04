@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { asUser, createUser, newId, seedDocument, seedGrant, sql } from './harness';
 import { applyAs, mutation, pullAs } from './mutations';
+import { deleteAccountData } from './rpcs';
 
-async function tombstone(id: string) {
+/**
+ * Writes only the tombstone columns, leaving the user's grants as they are: a state account
+ * deletion never produces (it revokes them). For tests of the profile row itself and of
+ * filters that must hold even then; anything else uses deleteAccountData.
+ */
+async function markTombstone(id: string) {
   await sql`update public.profiles
     set deleted_at = now(), display_name = 'Unknown user', avatar_url = null, email = null
     where id = ${id}`;
@@ -14,13 +20,13 @@ describe('profile tombstones', () => {
     await expect(sql`update public.profiles set email = null where id = ${u}`).rejects.toThrow(
       /profiles_email_unless_deleted/,
     );
-    await tombstone(u); // succeeds
+    await markTombstone(u); // succeeds
   });
 
   it('a tombstoned caller is refused by apply_mutations, pull_changes and the sharing RPCs', async () => {
     const u = await createUser();
     const { docId } = await seedDocument(u);
-    await tombstone(u);
+    await deleteAccountData(u);
     await expect(
       applyAs(u, [
         await mutation('document.create', {
@@ -48,7 +54,7 @@ describe('profile tombstones', () => {
   it('grant.set to a tombstoned principal is rejected invalid', async () => {
     const [owner, gone] = [await createUser(), await createUser()];
     const { docId } = await seedDocument(owner);
-    await tombstone(gone);
+    await deleteAccountData(gone);
     const [r] = await applyAs(owner, [
       await mutation('grant.set', {
         id: await newId(),
@@ -74,7 +80,7 @@ describe('profile tombstones', () => {
     const [me, gone] = [await createUser(), await createUser({ name: 'Zelda Tomb' })];
     const { docId } = await seedDocument(me);
     await seedGrant(docId, gone, 'viewer'); // live grant kept on purpose, to test the explicit filter
-    await tombstone(gone);
+    await markTombstone(gone);
     const rows = await asUser(me, (tx) => tx`select public.search_profiles('Deleted') as p`);
     expect(rows).toHaveLength(0);
   });

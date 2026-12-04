@@ -9,9 +9,13 @@ import type {
   PullResponse,
   PushBatch,
   PushEntry,
+  PushResult,
   PushResults,
+  Role,
 } from '@coauthor/shared';
+import { expect } from 'vitest';
 import { asUser, newId, sql } from './harness';
+import type { Session } from './sessions';
 
 /** Sends one batch to apply_mutations as `userId`, in one committed transaction. */
 export async function applyAs(userId: string, batch: PushBatch): Promise<PushResults> {
@@ -46,6 +50,62 @@ export async function malformedMutation(
 ): Promise<PushEntry> {
   const entry = { mutation_id: await newId(), op, payload, base_version: baseVersion };
   return entry as unknown as PushEntry;
+}
+
+/**
+ * Sends one batch to apply_mutations inside `session`'s open transaction (begun with
+ * beginAs), leaving it uncommitted.
+ */
+export async function applyIn(session: Session, batch: PushBatch): Promise<PushResults> {
+  const [r] = await session.sql<{ results: PushResults }[]>`
+    select public.apply_mutations(${JSON.stringify(batch)}::text::jsonb) as results`;
+  return r!.results;
+}
+
+/** Applies one mutation as `userId` and fails the test unless it was applied. */
+export async function applyOne<Op extends MutationOp>(
+  userId: string,
+  op: Op,
+  payload: MutationPayloads[Op],
+): Promise<PushResult> {
+  const [r] = await applyAs(userId, [await mutation(op, payload)]);
+  expect(r, `${op} as ${userId}`).toMatchObject({ status: 'applied' });
+  return r!;
+}
+
+/** Creates a document through document.create, as a client does. */
+export async function createDocument(
+  ownerId: string,
+  opts: { title?: string } = {},
+): Promise<{ docId: string; ownerGrantId: string }> {
+  const [docId, ownerGrantId] = [await newId(), await newId()];
+  await applyOne(ownerId, 'document.create', {
+    id: docId,
+    title: opts.title ?? '',
+    allowCopies: true,
+    ownerGrantId,
+  });
+  return { docId, ownerGrantId };
+}
+
+/** Gives `userId` a role on the owner's document through grant.set. */
+export async function share(
+  ownerId: string,
+  docId: string,
+  userId: string,
+  role: Exclude<Role, 'owner'> = 'editor',
+): Promise<void> {
+  await applyOne(ownerId, 'grant.set', {
+    id: await newId(),
+    resourceId: docId,
+    principalId: userId,
+    role,
+  });
+}
+
+/** Trashes the owner's document through document.trash. */
+export async function trash(ownerId: string, docId: string): Promise<void> {
+  await applyOne(ownerId, 'document.trash', { id: docId });
 }
 
 /** The sync clock's current value: a cursor that has seen every committed change. */
