@@ -92,6 +92,26 @@ export function asUser<T>(
   return asRole('authenticated', userId, fn, opts);
 }
 
+class Rollback extends Error {}
+
+/**
+ * Runs `fn` as `postgres` in one transaction, then rolls it back, so a test can change
+ * global state (such as sync_horizon) without other tests seeing it. Returns what `fn`
+ * returned.
+ */
+export async function rolledBack<T>(fn: (tx: postgres.TransactionSql) => Promise<T>): Promise<T> {
+  let result!: T;
+  try {
+    await sql.begin(async (tx) => {
+      result = await fn(tx);
+      throw new Rollback();
+    });
+  } catch (e) {
+    if (!(e instanceof Rollback)) throw e;
+  }
+  return result;
+}
+
 /** Runs `fn` in one committed transaction as a signed-out visitor. */
 export function asAnon<T>(fn: (tx: postgres.TransactionSql) => Promise<T>): Promise<T> {
   return asRole('anon', null, fn);
