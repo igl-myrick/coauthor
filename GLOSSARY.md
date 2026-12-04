@@ -53,6 +53,10 @@ _Avoid_: creator, author
 Anyone with a live access grant on a document, the owner included.
 _Avoid_: member, participant
 
+**User with access**:
+A user who can open a document through any access grant: their own, or one given to a group or project they belong to. Not the same as a collaborator: a grant to a group makes the group a collaborator, and each of its members a user with access.
+_Avoid_: member, participant, reader
+
 **Access grant**:
 One principal's role on one document.
 _Avoid_: permission, share, ACL entry
@@ -88,12 +92,12 @@ _Avoid_: personal document, private document (personal means one user's starred,
 ### Accounts
 
 **Account deletion**:
-A user permanently removing their account. Refused while they own a shared document; purges their unshared documents, ends their access to everything else, and leaves their profile as "Deleted user".
+A user permanently removing their account. Refused while they own a shared document; purges their unshared documents, ends their access to everything else, and leaves their profile as an "Unknown user".
 _Avoid_: close account, deactivate
 
-**Deleted user**:
-How a deleted account's profile appears wherever it is still named, such as on comments or as who shared something.
-_Avoid_: former user, unknown user
+**Unknown user**:
+How the app shows anyone it cannot name, such as on comments or as who shared something: a deleted account, or a person whose profile this device doesn't have.
+_Avoid_: deleted user, former user
 
 ### Comments
 

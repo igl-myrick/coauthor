@@ -280,7 +280,7 @@ describe('delete_account_data', () => {
     expect(await liveGrantCount(f.owner)).toBe(0);
     expect(await userStateCount(f.owner)).toBe(0);
     expect(await profileOf(f.owner)).toMatchObject({
-      display_name: 'Deleted user',
+      display_name: 'Unknown user',
       email: null,
       avatar_url: null,
       deleted_at: aDate,
@@ -303,7 +303,7 @@ describe('delete_account_data', () => {
     expect(page.profiles).toContainEqual(
       expect.objectContaining({
         id: user,
-        display_name: 'Deleted user',
+        display_name: 'Unknown user',
         email: null,
         deleted_at: aString,
       }),
@@ -324,7 +324,7 @@ describe('delete_account_data', () => {
     const page = await pullAs(b, cursorBefore);
     if ('reset_required' in page) throw new Error('unexpected reset');
     expect(page.profiles).toContainEqual(
-      expect.objectContaining({ id: user, display_name: 'Deleted user', email: null }),
+      expect.objectContaining({ id: user, display_name: 'Unknown user', email: null }),
     );
   });
 
@@ -359,7 +359,7 @@ describe('delete_account_data', () => {
     const user = await createUser();
     await deleteAccountData(user);
     expect(await profileOf(user)).toMatchObject({
-      display_name: 'Deleted user',
+      display_name: 'Unknown user',
       email: null,
       avatar_url: null,
       deleted_at: aDate,
@@ -614,7 +614,7 @@ describe('delete_account_data', () => {
     await deleteAccountData(user);
     await sql`update public.profiles set deleted_at = now() - interval '181 days' where id = ${user}`;
     await sql`select public.cleanup_tombstones()`;
-    expect(await profileOf(user)).toMatchObject({ display_name: 'Deleted user' });
+    expect(await profileOf(user)).toMatchObject({ display_name: 'Unknown user' });
   });
 });
 
@@ -631,7 +631,7 @@ describe('deleting the Auth user', () => {
     await deleteAuthUser(user);
     expect(await authRowCount(user)).toBe(0);
     expect(await profileOf(user)).toMatchObject({
-      display_name: 'Deleted user',
+      display_name: 'Unknown user',
       email: null,
       avatar_url: null,
     });

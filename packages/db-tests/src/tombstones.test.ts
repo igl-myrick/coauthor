@@ -4,7 +4,7 @@ import { applyAs, mutation, pullAs } from './mutations';
 
 async function tombstone(id: string) {
   await sql`update public.profiles
-    set deleted_at = now(), display_name = 'Deleted user', avatar_url = null, email = null
+    set deleted_at = now(), display_name = 'Unknown user', avatar_url = null, email = null
     where id = ${id}`;
 }
 
