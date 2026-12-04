@@ -214,15 +214,44 @@ describe('share links', () => {
     await applyAs(owner, [await mutation('document.trash', { id: trashedDoc.docId })]);
     await expect(redeem(user, trashed)).rejects.toThrow(/trashed/);
 
+    // Purge revokes the document's links, so its link is just not found.
     const purgedDoc = await seedDocument(owner);
     const purged = await createLink(owner, purgedDoc.docId, 'viewer');
     await sql`select public.purge_document(${purgedDoc.docId})`;
-    await expect(redeem(user, purged)).rejects.toThrow(/purged/);
+    await expect(redeem(user, purged)).rejects.toThrow(/not_found/);
 
     await expect(redeem(user, 'no-such-token')).rejects.toThrow(/not_found/);
     for (const doc of [revokedDoc, expiredDoc, trashedDoc, purgedDoc]) {
       expect(await grantOf(doc.docId, user)).toBeUndefined();
     }
+  });
+
+  it('a revoked or expired link on a trashed document is not_found, never trashed', async () => {
+    const [owner, user] = [await createUser(), await createUser()];
+    const { docId } = await seedDocument(owner);
+    const revoked = await createLink(owner, docId, 'viewer');
+    const revokedId = await linkIdOf(docId);
+    await asUser(owner, (tx) => tx`select public.revoke_share_link(${revokedId})`);
+    const expired = await createLink(owner, docId, 'editor');
+    await sql`update public.share_links set expires_at = now() - interval '1 minute'
+      where id = ${await linkIdOf(docId)}`;
+    await applyAs(owner, [await mutation('document.trash', { id: docId })]);
+
+    await expect(redeem(user, revoked)).rejects.toThrow(/not_found/);
+    await expect(redeem(user, expired)).rejects.toThrow(/not_found/);
+    expect(await grantOf(docId, user)).toBeUndefined();
+  });
+
+  it('redeem_share_link by the owner leaves their grant as it is', async () => {
+    const owner = await createUser();
+    const { docId, ownerGrantId } = await seedDocument(owner);
+    const token = await createLink(owner, docId, 'viewer');
+    expect(await redeem(owner, token)).toBe(docId);
+    expect(await grantOf(docId, owner)).toMatchObject({
+      id: ownerGrantId,
+      role: 'owner',
+      source_link_id: null,
+    });
   });
 
   it('revoke_share_link revokes link-sourced grants but not ones the owner has since changed', async () => {

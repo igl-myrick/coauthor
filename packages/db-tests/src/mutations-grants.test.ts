@@ -3,6 +3,7 @@ import type { AccessGrantRow } from '@coauthor/shared';
 import { asUser, createUser, newId, seedDocument, seedGrant, seedShareLink, sql } from './harness';
 import { applyAs, malformedMutation, mutation, trash } from './mutations';
 import { grantOf } from './reads';
+import { deleteAccountData } from './rpcs';
 
 async function stateCount(docId: string, userId?: string) {
   const [r] = await sql<{ n: number }[]>`
@@ -123,6 +124,42 @@ describe('grant.set', () => {
       }),
     ]);
     expect(res).toMatchObject({ status: 'rejected', reason: 'trashed' });
+  });
+});
+
+// Every path that grants a role (grant.set, create_invite, accept_pending_invites,
+// redeem_share_link) calls _set_user_grant, so its rules are tested here once.
+describe('_set_user_grant', () => {
+  const setGrant = (docId: string, userId: string, role: string, id: string | null = null) =>
+    sql<{ id: string }[]>`
+      select public._set_user_grant(${docId}, ${userId}, ${role}, null, null, ${id}) as id`;
+
+  it('creates a grant with the given ID, or a new one', async () => {
+    const [owner, a, b] = [await createUser(), await createUser(), await createUser()];
+    const { docId } = await seedDocument(owner);
+    const id = await newId();
+    const [given] = await setGrant(docId, a, 'viewer', id);
+    expect(given!.id).toBe(id);
+    const [made] = await setGrant(docId, b, 'editor');
+    expect((await grantOf(docId, b))!.id).toBe(made!.id);
+  });
+
+  it('refuses the owner role, an invalid role, and the owner’s own grant', async () => {
+    const [owner, friend] = [await createUser(), await createUser()];
+    const { docId } = await seedDocument(owner);
+    await expect(setGrant(docId, friend, 'owner')).rejects.toThrow(/owner_rule/);
+    await expect(setGrant(docId, friend, 'admin')).rejects.toThrow(/invalid/);
+    await expect(setGrant(docId, owner, 'editor')).rejects.toThrow(/owner_rule/);
+    expect(await grantOf(docId, friend)).toBeUndefined();
+    expect((await grantOf(docId, owner))!.role).toBe('owner');
+  });
+
+  it('refuses a deleted account', async () => {
+    const [owner, gone] = [await createUser(), await createUser()];
+    const { docId } = await seedDocument(owner);
+    await deleteAccountData(gone);
+    await expect(setGrant(docId, gone, 'viewer')).rejects.toThrow(/invalid: no such user/);
+    expect(await grantOf(docId, gone)).toBeUndefined();
   });
 });
 
