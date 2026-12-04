@@ -61,3 +61,19 @@ describe('toStoredColor', () => {
     expect(toStoredColor('#00FF00')).toBeNull();
   });
 });
+
+describe('normalizeCssColor never returns anything but #rrggbb or null', () => {
+  it.each([
+    'hsl(1e999 100% 50%)',
+    'lab(50 1e999 0)',
+    'oklch(0.5 1e999 1e999)',
+    'rgb(1e999 0 0)',
+    'constructor',
+    '__proto__',
+    'tostring',
+    'hasownproperty',
+  ])('%s', (input) => {
+    const result = normalizeCssColor(input);
+    expect(result === null || /^#[0-9a-f]{6}$/.test(result)).toBe(true);
+  });
+});

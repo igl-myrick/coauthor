@@ -78,5 +78,5 @@ export function normalizeCssColor(css: string): string | null {
     const rgb = parseColorFunction(value);
     return rgb === null ? null : channelsToHex(...rgb);
   }
-  return CSS_NAMED_COLORS[value] ?? null;
+  return Object.hasOwn(CSS_NAMED_COLORS, value) ? (CSS_NAMED_COLORS[value] ?? null) : null;
 }

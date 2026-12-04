@@ -22,6 +22,7 @@ export function parseNumberOrPercent(token: string, percentScale: number): numbe
   const text = isPercent ? token.slice(0, -1) : token;
   if (!/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/.test(text)) return null;
   const value = Number(text);
+  if (!Number.isFinite(value)) return null;
   return isPercent ? (value / 100) * percentScale : value;
 }
 

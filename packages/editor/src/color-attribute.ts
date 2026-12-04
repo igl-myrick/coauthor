@@ -1,4 +1,4 @@
-import { normalizeCssColor, parseStoredColor, type StoredColor } from './colors';
+import { normalizeCssColor, parseStoredColor, toStoredColor, type StoredColor } from './colors';
 
 /** The parts of an element the color parsers read, so tests can pass plain objects. */
 export type ColorElement = Pick<HTMLElement, 'getAttribute'> & {
@@ -16,7 +16,8 @@ export function parseColorAttribute(
   const preset = element.getAttribute(dataAttribute);
   if (preset !== null) return PRESET_NAME.test(preset) ? `preset:${preset}` : null;
   const hex = styleColor === '' ? null : normalizeCssColor(styleColor);
-  return hex === null ? null : (hex as StoredColor);
+  // Checked, not cast: whatever reaches a document must be a valid stored color.
+  return hex === null ? null : toStoredColor(hex);
 }
 
 /**

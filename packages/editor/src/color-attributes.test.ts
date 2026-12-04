@@ -83,3 +83,56 @@ describe.each([
     expect(setMark).toHaveBeenCalledWith(markName, { color: 'preset:red' });
   });
 });
+
+describe('base highlight commands', () => {
+  function baseCommand(
+    name: 'setHighlight' | 'toggleHighlight',
+    calls: { setMark: unknown[]; toggleMark: unknown[] },
+  ) {
+    const addCommands = HighlightColor.config.addCommands as unknown as (
+      this: unknown,
+    ) => Record<string, (attributes?: { color: string }) => (props: unknown) => boolean>;
+    const parent = () => ({
+      setHighlight:
+        (attributes?: unknown) =>
+        (props: { commands: { setMark: (n: string, a: unknown) => boolean } }) =>
+          props.commands.setMark('highlight', attributes),
+      toggleHighlight:
+        (attributes?: unknown) =>
+        (props: { commands: { toggleMark: (n: string, a: unknown) => boolean } }) =>
+          props.commands.toggleMark('highlight', attributes),
+    });
+    const commands = addCommands.call({ name: 'highlight', options: {}, parent });
+    const command = commands[name];
+    if (command === undefined) throw new Error(name);
+    return (attributes?: { color: string }) =>
+      command(attributes)({
+        commands: {
+          setMark: (...a: unknown[]) => (calls.setMark.push(a), true),
+          toggleMark: (...a: unknown[]) => (calls.toggleMark.push(a), true),
+        },
+      });
+  }
+  it.each(['setHighlight', 'toggleHighlight'] as const)('%s refuses an invalid color', (name) => {
+    const calls = { setMark: [] as unknown[], toggleMark: [] as unknown[] };
+    expect(baseCommand(name, calls)({ color: 'red' })).toBe(false);
+    expect(baseCommand(name, calls)({ color: '#FF0000' })).toBe(false);
+    expect(calls).toEqual({ setMark: [], toggleMark: [] });
+  });
+  it.each(['setHighlight', 'toggleHighlight'] as const)(
+    '%s accepts a stored color or none',
+    (name) => {
+      const calls = { setMark: [] as unknown[], toggleMark: [] as unknown[] };
+      expect(baseCommand(name, calls)({ color: 'preset:yellow' })).toBe(true);
+      expect(baseCommand(name, calls)()).toBe(true);
+      expect([...calls.setMark, ...calls.toggleMark]).toHaveLength(2);
+    },
+  );
+});
+
+describe('parsed colors are always stored colors', () => {
+  it('drops a pasted style that converts to junk', () => {
+    expect(parseTextColor(el({}, { color: 'lab(50 1e999 0)' }))).toBeNull();
+    expect(parseHighlightColor(el({}, { backgroundColor: 'constructor' }))).toBeNull();
+  });
+});

@@ -100,6 +100,7 @@ function parseHue(token: string): number | null {
   const match = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(deg|rad|grad|turn)?$/.exec(token);
   if (match?.[1] === undefined) return null;
   const degrees = Number(match[1]) * (HUE_UNITS[match[2] ?? 'deg'] ?? 1);
+  if (!Number.isFinite(degrees)) return null;
   return ((degrees % 360) + 360) % 360;
 }
 

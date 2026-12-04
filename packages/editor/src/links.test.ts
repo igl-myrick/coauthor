@@ -17,3 +17,13 @@ it.each([
   'vbscript:x',
   'ftp://a.example',
 ])('refuses %s', (u) => expect(isAllowedLinkUri(u)).toBe(false));
+
+it.each([
+  'java\tscript:alert(1)',
+  'java\nscript:alert(1)',
+  'java\rscript:x',
+  '\u0000javascript:x',
+  '\u001fjavascript:x',
+])('refuses a scheme split or prefixed by control characters: %j', (u) =>
+  expect(isAllowedLinkUri(u)).toBe(false),
+);
