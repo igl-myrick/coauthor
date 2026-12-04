@@ -1,72 +1,52 @@
+import type {
+  AccessGrantRow,
+  DocumentRow,
+  DocumentUserStateRow,
+  MutationOp,
+  MutationPayloads,
+  ProfileRow,
+  PullPage,
+  PullResponse,
+  PushBatch,
+  PushEntry,
+  PushResults,
+} from '@coauthor/shared';
 import { asUser, newId, sql } from './harness';
 
-export type MutationInput = {
-  mutationId: string;
-  op: string;
-  payload: Record<string, unknown>;
-  baseVersion: number | null;
-};
-
-export type Reason = 'forbidden' | 'not_found' | 'trashed' | 'purged' | 'owner_rule' | 'invalid';
-
-export type MutationResult = {
-  mutationId: string;
-  status: 'applied' | 'rejected';
-  reason?: Reason;
-  row: Record<string, unknown> | null;
-};
-
-type WireResult = {
-  mutation_id: string;
-  status: 'applied' | 'rejected';
-  reason?: Reason;
-  row: Record<string, unknown> | null;
-};
-
 /** Sends one batch to apply_mutations as `userId`, in one committed transaction. */
-export async function applyAs(userId: string, batch: MutationInput[]): Promise<MutationResult[]> {
-  const wire = batch.map((m) => ({
-    mutation_id: m.mutationId,
-    op: m.op,
-    payload: m.payload,
-    base_version: m.baseVersion,
-  }));
+export async function applyAs(userId: string, batch: PushBatch): Promise<PushResults> {
   const [r] = await asUser(
     userId,
     (tx) =>
-      tx<{ results: WireResult[] }[]>`
-        select public.apply_mutations(${JSON.stringify(wire)}::text::jsonb) as results`,
+      tx<{ results: PushResults }[]>`
+        select public.apply_mutations(${JSON.stringify(batch)}::text::jsonb) as results`,
   );
-  return r!.results.map(({ mutation_id, status, reason, row }) => ({
-    mutationId: mutation_id,
-    status,
-    ...(reason === undefined ? {} : { reason }),
-    row,
-  }));
+  return r!.results;
 }
 
-/** Builds a mutation with a fresh UUIDv7 mutationId. */
-export async function mutation(
-  op: string,
-  payload: Record<string, unknown>,
+/** Builds a push entry with a fresh UUIDv7 mutation_id. */
+export async function mutation<Op extends MutationOp>(
+  op: Op,
+  payload: MutationPayloads[Op],
   baseVersion: number | null = null,
-): Promise<MutationInput> {
-  return { mutationId: await newId(), op, payload, baseVersion };
+): Promise<PushEntry> {
+  // A generic Op cannot be matched to one member of the PushEntry union; op and payload
+  // agree by this function's signature.
+  return { mutation_id: await newId(), op, payload, base_version: baseVersion } as PushEntry;
 }
 
-type Row = Record<string, unknown>;
-
-export type PullPage = {
-  documents: Row[];
-  grants: Row[];
-  user_state: Row[];
-  profiles: Row[];
-  removed: string[];
-  cursor: number;
-  has_more: boolean;
-};
-
-export type PullResult = PullPage | { reset_required: true };
+/**
+ * Builds a push entry the shared types forbid (an unknown op, a payload of the wrong
+ * shape), to test how the server rejects one.
+ */
+export async function malformedMutation(
+  op: string,
+  payload: unknown,
+  baseVersion: number | null = null,
+): Promise<PushEntry> {
+  const entry = { mutation_id: await newId(), op, payload, base_version: baseVersion };
+  return entry as unknown as PushEntry;
+}
 
 /** The sync clock's current value: a cursor that has seen every committed change. */
 export async function currentCursor(): Promise<number> {
@@ -79,18 +59,28 @@ export async function pullAs(
   userId: string,
   cursor: number | bigint,
   limit?: number,
-): Promise<PullResult> {
+): Promise<PullResponse> {
   const [r] = await asUser(userId, (tx) =>
     limit === undefined
-      ? tx<{ page: PullResult }[]>`select public.pull_changes(${cursor.toString()}::bigint) as page`
-      : tx<{ page: PullResult }[]>`
+      ? tx<
+          { page: PullResponse }[]
+        >`select public.pull_changes(${cursor.toString()}::bigint) as page`
+      : tx<{ page: PullResponse }[]>`
           select public.pull_changes(${cursor.toString()}::bigint, ${limit}) as page`,
   );
   return r!.page;
 }
 
-function keyOf(kind: 'documents' | 'grants' | 'user_state' | 'profiles', row: Row): string {
-  return kind === 'user_state' ? String(row.document_id) : String(row.id);
+const keyOf = {
+  documents: (row: DocumentRow) => row.id,
+  grants: (row: AccessGrantRow) => row.id,
+  user_state: (row: DocumentUserStateRow) => row.document_id,
+  profiles: (row: ProfileRow) => row.id,
+};
+
+/** Replaces rows in `into` by key, keeping first-seen order. */
+function mergeRows<Row>(into: Map<string, Row>, rows: Row[], key: (row: Row) => string): void {
+  for (const row of rows) into.set(key(row), row);
 }
 
 /** Pulls page after page until has_more is false; later rows replace earlier ones. */
@@ -99,35 +89,30 @@ export async function pullAllAs(
   cursor: number | bigint,
   limit?: number,
 ): Promise<PullPage> {
-  const merged: PullPage = {
-    documents: [],
-    grants: [],
-    user_state: [],
-    profiles: [],
-    removed: [],
-    cursor: Number(cursor),
-    has_more: false,
-  };
-  const maps = {
-    documents: new Map<string, Row>(),
-    grants: new Map<string, Row>(),
-    user_state: new Map<string, Row>(),
-    profiles: new Map<string, Row>(),
-  };
+  const documents = new Map<string, DocumentRow>();
+  const grants = new Map<string, AccessGrantRow>();
+  const userState = new Map<string, DocumentUserStateRow>();
+  const profiles = new Map<string, ProfileRow>();
   const removed = new Set<string>();
+  let next = Number(cursor);
   for (;;) {
-    const page = await pullAs(userId, merged.cursor, limit);
+    const page = await pullAs(userId, next, limit);
     if ('reset_required' in page) throw new Error('unexpected reset_required');
-    for (const kind of ['documents', 'grants', 'user_state', 'profiles'] as const) {
-      for (const row of page[kind]) maps[kind].set(keyOf(kind, row), row);
-    }
+    mergeRows(documents, page.documents, keyOf.documents);
+    mergeRows(grants, page.grants, keyOf.grants);
+    mergeRows(userState, page.user_state, keyOf.user_state);
+    mergeRows(profiles, page.profiles, keyOf.profiles);
     page.removed.forEach((id) => removed.add(id));
-    merged.cursor = page.cursor;
+    next = page.cursor;
     if (!page.has_more) break;
   }
-  for (const kind of ['documents', 'grants', 'user_state', 'profiles'] as const) {
-    merged[kind] = [...maps[kind].values()];
-  }
-  merged.removed = [...removed];
-  return merged;
+  return {
+    documents: [...documents.values()],
+    grants: [...grants.values()],
+    user_state: [...userState.values()],
+    profiles: [...profiles.values()],
+    removed: [...removed],
+    cursor: next,
+    has_more: false,
+  };
 }

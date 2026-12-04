@@ -4,9 +4,10 @@
 // lets them select.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { asUser, createUser, newId, sql } from './harness';
-import { applyAs, mutation, pullAllAs, type PullPage } from './mutations';
+import type { MutationOp, MutationPayloads, PullPage, Role } from '@coauthor/shared';
+import { applyAs, mutation, pullAllAs } from './mutations';
 
-async function apply(userId: string, op: string, payload: Record<string, unknown>) {
+async function apply<Op extends MutationOp>(userId: string, op: Op, payload: MutationPayloads[Op]) {
   const [r] = await applyAs(userId, [await mutation(op, payload)]);
   expect(r!.status, `${op} as ${userId}`).toBe('applied');
 }
@@ -22,7 +23,7 @@ async function createDoc(owner: string): Promise<string> {
   return id;
 }
 
-async function share(owner: string, docId: string, user: string, role: string) {
+async function share(owner: string, docId: string, user: string, role: Exclude<Role, 'owner'>) {
   await apply(owner, 'grant.set', {
     id: await newId(),
     resourceId: docId,
@@ -122,9 +123,9 @@ async function visibleThroughRls(userId: string, world: World): Promise<Visible>
 
 function visibleThroughPull(page: PullPage): Visible {
   return {
-    documents: sorted(page.documents.map((r) => String(r.id))),
-    grants: sorted(page.grants.map((r) => String(r.id))),
-    profiles: sorted(page.profiles.map((r) => String(r.id))),
+    documents: sorted(page.documents.map((r) => r.id)),
+    grants: sorted(page.grants.map((r) => r.id)),
+    profiles: sorted(page.profiles.map((r) => r.id)),
   };
 }
 

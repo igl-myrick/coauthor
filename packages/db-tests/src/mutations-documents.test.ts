@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { asAnon, createUser, newId, seedDocument, seedGrant, sql } from './harness';
-import { applyAs, mutation } from './mutations';
+import { applyAs, malformedMutation, mutation } from './mutations';
 
 async function doc(docId: string) {
   const [d] = await sql<
@@ -89,7 +89,7 @@ describe('document.create', () => {
   it('document.create replayed after applied_mutations pruning returns applied with the current row', async () => {
     const me = await createUser();
     const { docId, m } = await createDoc(me);
-    await sql`delete from public.applied_mutations where mutation_id = ${m.mutationId}`;
+    await sql`delete from public.applied_mutations where mutation_id = ${m.mutation_id}`;
     const [again] = await applyAs(me, [m]);
     expect(again).toMatchObject({ status: 'applied', row: { id: docId, title: 'Plan' } });
   });
@@ -130,7 +130,7 @@ describe('idempotency', () => {
     const [mine] = await applyAs(owner, [m]);
     const [theirs] = await applyAs(stranger, [m]);
     expect(theirs).toEqual({
-      mutationId: m.mutationId,
+      mutation_id: m.mutation_id,
       status: 'rejected',
       reason: 'invalid',
       row: null,
@@ -322,8 +322,8 @@ describe('batches', () => {
     const { docId } = await seedDocument(owner);
     const results = await applyAs(owner, [
       await mutation('document.update', { id: docId, patch: { title: 'One' } }, 1),
-      await mutation('nope', {}),
-      await mutation('document.update', { id: docId, patch: { title: 42 } }, 2),
+      await malformedMutation('nope', {}),
+      await malformedMutation('document.update', { id: docId, patch: { title: 42 } }, 2),
       await mutation('userState.touch', { documentId: docId, openedAt: 'not a date' }),
       await mutation('document.update', { id: 'not-a-uuid', patch: { title: 'x' } }, 2),
       await mutation('userState.touch', { documentId: docId, openedAt: new Date().toISOString() }),
@@ -352,7 +352,7 @@ describe('review fixes', () => {
     const owner = await createUser();
     const { docId } = await seedDocument(owner);
     const m = await mutation('document.update', { id: docId, patch: { title: 'Once' } }, 1);
-    const wire = [{ mutation_id: m.mutationId, op: m.op, payload: m.payload, base_version: 1 }];
+    const wire = [m];
     const first = await sql.reserve();
     try {
       await first`begin`;
@@ -382,7 +382,9 @@ describe('review fixes', () => {
 
   it('rejects a batch of more than 100 mutations', async () => {
     const owner = await createUser();
-    const batch = await Promise.all(Array.from({ length: 101 }, () => mutation('nope', {})));
+    const batch = await Promise.all(
+      Array.from({ length: 101 }, () => malformedMutation('nope', {})),
+    );
     await expect(applyAs(owner, batch)).rejects.toThrow(/invalid/);
   });
 });
