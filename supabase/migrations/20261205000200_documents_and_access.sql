@@ -1,6 +1,6 @@
--- Documents, access grants and personal document state; the owner rule; the role helpers
--- (the only place roles are computed); RLS; and the access_changed notification
--- (spec §2, §4.3–4.5, §4.10–4.11, §7.2; ADR 0001).
+-- Documents, access grants and personal document state; the owner rule; the access rule
+-- and the role helpers (the only place roles are computed); RLS; and the access_changed
+-- notification (spec §2, §4.3–4.5, §4.10–4.11, §6.4 rule 5, §7.2; ADR 0001, ADR 0002).
 
 -- Tables -------------------------------------------------------------------------------
 
@@ -58,7 +58,7 @@ create table public.document_user_state (
 );
 create index on public.document_user_state (user_id, change_seq);
 
--- Stamping (see sync_foundation) ---------------------------------------------------------
+-- Stamping (see the foundation migration) ------------------------------------------------
 
 create trigger documents_clear_change_seq
   before insert or update on public.documents
@@ -165,6 +165,68 @@ create constraint trigger documents_owner_check
   deferrable initially deferred
   for each row execute function public._check_owner_rule();
 
+-- The access rule (ADR 0002) ---------------------------------------------------------------
+--
+-- Who can access a resource, and whose profiles each user can see, is stated once, in two
+-- views in schema private (not exposed by the Data API, R2). effective_role (and so
+-- has_role and every RLS policy), pull, and sharing search read them; nothing else joins
+-- access_grants to decide access. In V2 only private.access learns about groups and
+-- projects.
+--
+-- They are views, not functions, so Postgres always inlines them: a caller's
+-- `where user_id = ... and resource_id = ...` reaches the access_grants indexes. A
+-- security definer or `set search_path` function is never inlined, and an RLS check would
+-- then compute every resource the user can reach for each row it tests. Clients cannot
+-- read either view; only security definer functions do.
+--
+-- Grant-holder questions (is a document shared, which grants are on it) stay plain reads of
+-- access_grants: they ask who holds a grant, not who can access.
+
+create schema private;
+revoke all on schema private from public;
+
+-- One row per user per resource they can access, with their role. Lifecycle (trashed,
+-- purged) is not part of it: callers check that, because the owner can still read a
+-- trashed document (spec §4.10). In V2, a user reaching a resource through several grants
+-- gets several rows; effective_role takes the highest.
+create view private.access as
+  select g.principal_id as user_id, g.resource_type, g.resource_id, g.role
+  from public.access_grants g
+  where g.principal_type = 'user' and g.revoked_at is null;
+
+-- Which profiles a viewer may see, and why (via):
+--   self:    their own;
+--   co_user: users with access to a resource they can access;
+--   named:   anyone a grant on such a resource names, as its principal or as granted_by,
+--            revoked grants included, so people who left, were revoked, or deleted their
+--            account stay named on the documents they were part of.
+-- RLS allows all three. Pull sends a profile's later changes only for self and co_user, and
+-- for named only once it is a tombstone (spec §6.4 rule 5): a former collaborator's live
+-- profile changes stop reaching people they no longer share anything with.
+create view private.profile_visibility as
+  select p.id as viewer_id, p.id as profile_id, 'self'::text as via
+  from public.profiles p
+  union all
+  select mine.user_id, theirs.user_id, 'co_user'
+  from private.access mine
+  join private.access theirs
+    on theirs.resource_type = mine.resource_type and theirs.resource_id = mine.resource_id
+  union all
+  select a.user_id, g.principal_id, 'named'
+  from private.access a
+  join public.access_grants g
+    on g.resource_type = a.resource_type and g.resource_id = a.resource_id
+  where g.principal_type = 'user'
+  union all
+  select a.user_id, g.granted_by, 'named'
+  from private.access a
+  join public.access_grants g
+    on g.resource_type = a.resource_type and g.resource_id = a.resource_id
+  where g.granted_by is not null;
+
+revoke all on private.access, private.profile_visibility
+  from public, anon, authenticated, service_role;
+
 -- Role helpers (the single source of truth for roles, spec §4.10) -------------------------
 
 create function public.role_rank(p_role text)
@@ -181,8 +243,8 @@ as $$
   end;
 $$;
 
--- The principal's live role on the resource, or null. In V2 this learns about groups and
--- project inheritance; nothing else computes a role.
+-- The principal's live role on the resource, or null, from private.access. Nothing else
+-- computes a role.
 create function public.effective_role(p_user uuid, p_resource_type text, p_resource_id uuid)
 returns text
 language sql
@@ -190,10 +252,11 @@ stable
 security definer
 set search_path = ''
 as $$
-  select role from public.access_grants
-  where resource_type = p_resource_type and resource_id = p_resource_id
-    and principal_type = 'user' and principal_id = p_user
-    and revoked_at is null;
+  select a.role from private.access a
+  where a.user_id = p_user and a.resource_type = p_resource_type
+    and a.resource_id = p_resource_id
+  order by public.role_rank(a.role) desc
+  limit 1;
 $$;
 
 create function public.has_role(
@@ -211,10 +274,7 @@ as $$
   );
 $$;
 
--- RLS helpers (schema private: not exposed by the Data API, R2) ---------------------------
-
-create schema private;
-revoke all on schema private from public;
+-- RLS helpers --------------------------------------------------------------------------
 
 -- True when the caller holds any live role on the document.
 create function private.can_view_document(p_id uuid)
@@ -227,8 +287,9 @@ as $$
   select public.has_role((select auth.uid()), 'document', p_id, 'viewer');
 $$;
 
--- True when the caller and p_other are both collaborators on some document.
-create function private.shares_document_with(p_other uuid)
+-- True when the caller may see p_id's profile (private.profile_visibility), so RLS allows
+-- exactly the profiles pull sends.
+create function private.can_see_profile(p_id uuid)
 returns boolean
 language sql
 stable
@@ -236,14 +297,8 @@ security definer
 set search_path = ''
 as $$
   select exists (
-    select 1
-    from public.access_grants mine
-    join public.access_grants theirs
-      on theirs.resource_type = mine.resource_type and theirs.resource_id = mine.resource_id
-    where mine.principal_type = 'user' and mine.principal_id = (select auth.uid())
-      and mine.revoked_at is null
-      and theirs.principal_type = 'user' and theirs.principal_id = p_other
-      and theirs.revoked_at is null
+    select 1 from private.profile_visibility v
+    where v.viewer_id = (select auth.uid()) and v.profile_id = p_id
   );
 $$;
 
@@ -267,7 +322,7 @@ create policy document_user_state_select on public.document_user_state
 
 create policy profiles_select on public.profiles
   for select to authenticated
-  using (id = (select auth.uid()) or private.shares_document_with(id));
+  using (id = (select auth.uid()) or private.can_see_profile(id));
 
 -- access_changed ---------------------------------------------------------------------------
 
@@ -309,8 +364,7 @@ revoke all on public.documents, public.access_grants, public.document_user_state
 grant select on public.documents, public.access_grants, public.document_user_state,
   public.profiles to authenticated;
 
-revoke execute on all functions in schema public from public, anon, authenticated;
 revoke execute on all functions in schema private from public, anon, authenticated;
 grant usage on schema private to authenticated;
-grant execute on function private.can_view_document(uuid),
-  private.shares_document_with(uuid) to authenticated;
+grant execute on function private.can_view_document(uuid), private.can_see_profile(uuid)
+  to authenticated;

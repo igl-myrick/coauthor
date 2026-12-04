@@ -1,5 +1,9 @@
--- Sync foundation: extensions, UUIDv7 helpers, the sync clock with change_seq stamping,
--- and profiles kept in step with Supabase Auth (spec §4.1, §4.2).
+-- Foundation: extensions, UUIDv7 helpers, the sync clock with change_seq stamping,
+-- profiles kept in step with Supabase Auth, and the signed-in caller (spec §4.1, §4.2).
+--
+-- Migrations before this baseline were squashed into it (ADR 0003). Each later change to a
+-- function here is a new migration; keep functions small, so a change replaces the small
+-- piece that changed rather than copying a whole entry point.
 
 -- Extensions ---------------------------------------------------------------------------
 
@@ -118,14 +122,20 @@ $$;
 
 -- One per Supabase Auth user, keyed by the Auth user ID. Read-only to clients; kept in
 -- step with OAuth metadata by the trigger on auth.users below.
+--
+-- Account deletion (spec §4.2) turns the profile into a tombstone: deleted_at set, the row
+-- anonymised, and the Auth user deleted. The row stays, so grants, comments and history
+-- still resolve a name; that is why id has no foreign key to auth.users.
 create table public.profiles (
-  id           uuid primary key references auth.users (id) on delete cascade,
+  id           uuid primary key,             -- the auth.users id; no foreign key (above)
   display_name text not null,
   avatar_url   text,
-  email        extensions.citext not null,  -- not unique: see spec §4.2
+  email        extensions.citext,            -- not unique: see spec §4.2; null on a tombstone
   created_at   timestamptz not null default now(),
   updated_at   timestamptz not null default now(),
-  change_seq   bigint  -- null only until the commit-time stamp
+  change_seq   bigint,                       -- null only until the commit-time stamp
+  deleted_at   timestamptz,                  -- set by account deletion
+  constraint profiles_email_unless_deleted check (deleted_at is not null or email is not null)
 );
 create index on public.profiles (email);
 create index on public.profiles (change_seq);
@@ -178,6 +188,42 @@ $$;
 create trigger profiles_sync_from_auth
   after insert or update of email, raw_user_meta_data on auth.users
   for each row execute function public._sync_profile_from_auth();
+
+-- The signed-in caller ---------------------------------------------------------------------
+
+-- The signed-in caller, or 'forbidden'. A caller without a profile, or with a tombstoned
+-- one, is refused: a deleted account may still hold a valid JWT until it expires.
+--
+-- Volatile, and the caller's profile is read with for key share. delete_account_data
+-- locks the profile for update first, so a write that passed this check finishes before
+-- the deletion goes on (and the deletion sees what it wrote), and one that arrives during
+-- the deletion waits, then re-reads the committed tombstone and is refused. In a read-only
+-- transaction (PostgREST runs RPCs on stable functions in one) row locks are not allowed,
+-- so the check is a plain read there: such a caller cannot write, so it needs no
+-- serialising with the deletion.
+create function public._require_user()
+returns uuid
+language plpgsql
+volatile
+set search_path = ''
+as $$
+begin
+  if auth.uid() is null then
+    raise exception 'forbidden';
+  end if;
+  if current_setting('transaction_read_only') = 'on' then
+    perform 1 from public.profiles where id = auth.uid() and deleted_at is null;
+  else
+    perform 1 from public.profiles
+    where id = auth.uid() and deleted_at is null
+    for key share;
+  end if;
+  if not found then
+    raise exception 'forbidden';
+  end if;
+  return auth.uid();
+end;
+$$;
 
 -- Privileges ---------------------------------------------------------------------------
 
