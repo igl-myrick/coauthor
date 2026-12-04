@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { asAnon, createUser, newId, seedDocument, seedGrant, sql } from './harness';
-import type { PullPage, Role } from '@coauthor/shared';
-import { applyAs, currentCursor, mutation, pullAllAs, pullAs } from './mutations';
+import type { PullPage } from '@coauthor/shared';
+import { applyAs, currentCursor, mutation, pullAllAs, pullAs, share } from './mutations';
 
 const ids = (rows: { id: string }[]) => rows.map((r) => r.id).sort();
 
@@ -9,18 +9,6 @@ async function page(userId: string, cursor: number, limit?: number): Promise<Pul
   const p = await pullAs(userId, cursor, limit);
   if ('reset_required' in p) throw new Error('unexpected reset_required');
   return p;
-}
-
-async function grantSet(
-  owner: string,
-  docId: string,
-  user: string,
-  role: Exclude<Role, 'owner'> = 'editor',
-) {
-  const [r] = await applyAs(owner, [
-    await mutation('grant.set', { id: await newId(), resourceId: docId, principalId: user, role }),
-  ]);
-  expect(r!.status).toBe('applied');
 }
 
 describe('pull_changes', () => {
@@ -43,7 +31,7 @@ describe('pull_changes', () => {
     const [owner, friend] = [await createUser(), await createUser()];
     const { docId, ownerGrantId } = await seedDocument(owner);
     const cursor = await currentCursor();
-    await grantSet(owner, docId, friend);
+    await share(owner, docId, friend);
     const p = await page(friend, cursor);
     expect(ids(p.documents)).toEqual([docId]);
     expect(p.grants.map((g) => g.id)).toContain(ownerGrantId);
@@ -55,7 +43,7 @@ describe('pull_changes', () => {
     const { docId } = await seedDocument(owner);
     await seedGrant(docId, editor, 'editor');
     const cursor = await currentCursor();
-    await grantSet(owner, docId, newcomer, 'viewer');
+    await share(owner, docId, newcomer, 'viewer');
     const p = await page(editor, cursor);
     expect(ids(p.profiles)).toContain(newcomer);
   });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { randomBytes } from 'node:crypto';
 import { asUser, createUser, newId, sql } from './harness';
+import { withSessions } from './sessions';
 
 // Fixed emails get a per-run suffix so the suite can rerun without a database reset.
 const run = randomBytes(4).toString('hex');
@@ -75,19 +76,14 @@ describe('profiles', () => {
 describe('sync clock', () => {
   it('stamps change_seq in commit order, not write order', async () => {
     const [u1, u2] = [await createUser(), await createUser()];
-    const a = await sql.reserve();
-    const b = await sql.reserve();
-    try {
-      await a`begin`;
-      await b`begin`;
-      await a`update public.profiles set display_name = 'A' where id = ${u1}`; // A writes first
-      await b`update public.profiles set display_name = 'B' where id = ${u2}`;
-      await b`commit`; // B commits first
-      await a`commit`;
-    } finally {
-      a.release();
-      b.release();
-    }
+    await withSessions(2, async ([a, b]) => {
+      await a!.begin();
+      await b!.begin();
+      await a!.sql`update public.profiles set display_name = 'A' where id = ${u1}`; // A writes first
+      await b!.sql`update public.profiles set display_name = 'B' where id = ${u2}`;
+      await b!.commit(); // B commits first
+      await a!.commit();
+    });
     const rows = await sql<
       { id: string; change_seq: string }[]
     >`select id, change_seq from public.profiles where id in (${u1}, ${u2})`;

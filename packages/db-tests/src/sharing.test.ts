@@ -1,60 +1,17 @@
-import { randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { asUser, createUser, newId, seedDocument, seedGrant, sql } from './harness';
+import {
+  asUser,
+  createUser,
+  newId,
+  seedDocument,
+  runId,
+  seedGrant,
+  sql,
+  uniqueEmail,
+} from './harness';
 import { applyAs, mutation, pullAs } from './mutations';
-
-const run = randomBytes(4).toString('hex');
-let n = 0;
-const uniqueEmail = (label: string) => `${label}-${run}-${n++}@example.com`;
-
-type InviteResult = { kind: 'grant'; grant_id: string } | { kind: 'invite'; invite_id: string };
-
-async function createInvite(owner: string, docId: string, email: string, role: string) {
-  const [r] = await asUser(
-    owner,
-    (tx) =>
-      tx<{ r: InviteResult }[]>`select public.create_invite(${docId}, ${email}, ${role}) as r`,
-  );
-  return r!.r;
-}
-
-async function acceptInvites(user: string): Promise<number> {
-  const [r] = await asUser(
-    user,
-    (tx) => tx<{ n: number }[]>`select public.accept_pending_invites() as n`,
-  );
-  return r!.n;
-}
-
-async function createLink(owner: string, docId: string, role: string, expiresAt?: Date) {
-  const [r] = await asUser(
-    owner,
-    (tx) => tx<{ token: string }[]>`
-      select public.create_share_link(${docId}, ${role}, ${expiresAt ?? null}) as token`,
-  );
-  return r!.token;
-}
-
-async function redeem(user: string, token: string): Promise<string> {
-  const [r] = await asUser(
-    user,
-    (tx) => tx<{ id: string }[]>`select public.redeem_share_link(${token}) as id`,
-  );
-  return r!.id;
-}
-
-async function grantOf(docId: string, userId: string) {
-  const [g] = await sql<{ role: string; revoked_at: Date | null; source_link_id: string | null }[]>`
-    select role, revoked_at, source_link_id from public.access_grants
-    where resource_id = ${docId} and principal_id = ${userId}`;
-  return g;
-}
-
-async function linkIdOf(docId: string): Promise<string> {
-  const [l] = await sql<{ id: string }[]>`
-    select id from public.share_links where resource_id = ${docId} order by created_at desc limit 1`;
-  return l!.id;
-}
+import { grantOf, linkIdOf } from './reads';
+import { acceptInvites, createInvite, createLink, redeem } from './rpcs';
 
 describe('invites', () => {
   it('create_invite grants directly when one confirmed profile matches the email', async () => {
@@ -318,7 +275,7 @@ describe('search_profiles', () => {
   it('search_profiles: exact email finds strangers (several if duplicated); names only match co-collaborators; max 10', async () => {
     const me = await createUser();
     const strangerEmail = uniqueEmail('stranger');
-    const stranger = await createUser({ email: strangerEmail, name: `Zed ${run}` });
+    const stranger = await createUser({ email: strangerEmail, name: `Zed ${runId}` });
     const twin = await createUser({ email: strangerEmail, ssoUser: true });
     const { docId } = await seedDocument(me);
     const search = async (q: string) => {
@@ -329,16 +286,16 @@ describe('search_profiles', () => {
       return rows.map((r) => r.p.id).sort();
     };
     expect(await search(strangerEmail.toUpperCase())).toEqual([stranger, twin].sort());
-    expect(await search(`Zed ${run}`)).toEqual([]);
+    expect(await search(`Zed ${runId}`)).toEqual([]);
     expect(await search(strangerEmail.slice(0, 12))).toEqual([]);
 
     const collaborators: string[] = [];
     for (let i = 0; i < 11; i++) {
-      const id = await createUser({ name: `Quill ${run} ${i}` });
+      const id = await createUser({ name: `Quill ${runId} ${i}` });
       await seedGrant(docId, id, 'viewer');
       collaborators.push(id);
     }
-    const found = await search(`quill ${run}`);
+    const found = await search(`quill ${runId}`);
     expect(found).toHaveLength(10);
     found.forEach((id) => expect(collaborators).toContain(id));
     expect(await search(`%`)).not.toContain(me);

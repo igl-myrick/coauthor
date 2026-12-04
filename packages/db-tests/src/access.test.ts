@@ -4,32 +4,11 @@
 // lets them select.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { asUser, createUser, newId, sql } from './harness';
-import type { MutationOp, MutationPayloads, PullPage, Role } from '@coauthor/shared';
-import { applyAs, mutation, pullAllAs } from './mutations';
-
-async function apply<Op extends MutationOp>(userId: string, op: Op, payload: MutationPayloads[Op]) {
-  const [r] = await applyAs(userId, [await mutation(op, payload)]);
-  expect(r!.status, `${op} as ${userId}`).toBe('applied');
-}
+import type { PullPage } from '@coauthor/shared';
+import { applyOne, createDocument, pullAllAs, share } from './mutations';
 
 async function createDoc(owner: string): Promise<string> {
-  const id = await newId();
-  await apply(owner, 'document.create', {
-    id,
-    title: 'Doc',
-    allowCopies: true,
-    ownerGrantId: await newId(),
-  });
-  return id;
-}
-
-async function share(owner: string, docId: string, user: string, role: Exclude<Role, 'owner'>) {
-  await apply(owner, 'grant.set', {
-    id: await newId(),
-    resourceId: docId,
-    principalId: user,
-    role,
-  });
+  return (await createDocument(owner, { title: 'Doc' })).docId;
 }
 
 const sorted = (xs: string[]) => [...new Set(xs)].sort();
@@ -55,36 +34,36 @@ async function buildWorld(): Promise<World> {
   await share(owner!, doc1, leaver!, 'viewer');
   await share(owner!, doc1, revoked!, 'viewer');
   await share(owner!, doc1, deleted!, 'commenter');
-  await apply(leaver!, 'grant.leave', { resourceId: doc1 });
-  await apply(owner!, 'grant.revoke', { resourceId: doc1, principalId: revoked! });
+  await applyOne(leaver!, 'grant.leave', { resourceId: doc1 });
+  await applyOne(owner!, 'grant.revoke', { resourceId: doc1, principalId: revoked! });
   await sql`select public.delete_account_data(${deleted!})`;
 
   // doc2: its creator shared it, transferred it, then left.
   const doc2 = await createDoc(formerOwner!);
   await share(formerOwner!, doc2, viewer!, 'viewer');
   await share(formerOwner!, doc2, owner!, 'editor');
-  await apply(formerOwner!, 'grant.transferOwnership', {
+  await applyOne(formerOwner!, 'grant.transferOwnership', {
     resourceId: doc2,
     toPrincipalId: owner!,
   });
-  await apply(formerOwner!, 'grant.leave', { resourceId: doc2 });
+  await applyOne(formerOwner!, 'grant.leave', { resourceId: doc2 });
 
   // doc3: trashed, with a collaborator.
   const doc3 = await createDoc(owner!);
   await share(owner!, doc3, editor!, 'editor');
-  await apply(owner!, 'document.trash', { id: doc3 });
+  await applyOne(owner!, 'document.trash', { id: doc3 });
 
   // doc4: purged by its owner.
   const doc4 = await createDoc(editor!);
   await share(editor!, doc4, owner!, 'viewer');
-  await apply(editor!, 'document.trash', { id: doc4 });
-  await apply(editor!, 'document.purge', { id: doc4 });
+  await applyOne(editor!, 'document.trash', { id: doc4 });
+  await applyOne(editor!, 'document.purge', { id: doc4 });
 
   // doc5: the outsider was shared in and then revoked, so all they keep is their own
   // revoked grant, which names its sharer as granted_by.
   const doc5 = await createDoc(sharer!);
   await share(sharer!, doc5, outsider!, 'viewer');
-  await apply(sharer!, 'grant.revoke', { resourceId: doc5, principalId: outsider! });
+  await applyOne(sharer!, 'grant.revoke', { resourceId: doc5, principalId: outsider! });
 
   return {
     users: {

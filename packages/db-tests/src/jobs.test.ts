@@ -3,7 +3,7 @@
 // can assert exactly what each run did.
 import { describe, expect, it } from 'vitest';
 import { createUser, rolledBack, seedDocument, seedGrant, sql } from './harness';
-import { applyAs, currentCursor, mutation, pullAs } from './mutations';
+import { applyOne, currentCursor, pullAs, trash } from './mutations';
 
 type Cleanup = { grants: number; documents: number; applied_mutations: number; horizon: string };
 
@@ -18,9 +18,9 @@ async function changeSeq(table: 'documents' | 'access_grants', id: string): Prom
   return BigInt(r!.seq);
 }
 
-async function trash(owner: string, docId: string): Promise<Date> {
-  const [r] = await applyAs(owner, [await mutation('document.trash', { id: docId })]);
-  expect(r!.status).toBe('applied');
+/** Trashes the document and returns when it was trashed. */
+async function trashAt(owner: string, docId: string): Promise<Date> {
+  await trash(owner, docId);
   const [d] = await sql<{ deleted_at: Date }[]>`
     select deleted_at from public.documents where id = ${docId}`;
   return d!.deleted_at;
@@ -51,8 +51,8 @@ describe('purge_expired_trash', () => {
     const owner = await createUser();
     const old = await seedDocument(owner);
     const recent = await seedDocument(owner);
-    await trash(owner, old.docId);
-    const recentTrashedAt = await trash(owner, recent.docId);
+    await trashAt(owner, old.docId);
+    const recentTrashedAt = await trashAt(owner, recent.docId);
 
     // The cutoff is exactly when `recent` was trashed: `old` is before it, `recent` is not.
     const [r] = await sql<{ n: number }[]>`
@@ -69,7 +69,7 @@ describe('purge_expired_trash', () => {
   it('touches nothing outside its scope', async () => {
     const owner = await createUser();
     const { docId } = await seedDocument(owner);
-    const trashedAt = await trash(owner, docId);
+    const trashedAt = await trashAt(owner, docId);
     const [r] = await sql<{ n: number }[]>`
       select public.purge_expired_trash(
         ${days(trashedAt, 31)}::timestamptz, interval '30 days', '{}'::uuid[]) as n`;
@@ -90,9 +90,7 @@ describe('cleanup_tombstones', () => {
     await sql`select public.purge_document(${purged.docId})`;
     const live = await seedDocument(owner);
     const revoked = await seedGrant(live.docId, viewer, 'viewer');
-    await applyAs(owner, [
-      await mutation('grant.revoke', { resourceId: live.docId, principalId: viewer }),
-    ]);
+    await applyOne(owner, 'grant.revoke', { resourceId: live.docId, principalId: viewer });
     const now = await dbNow();
     const scope = [[purged.docId, live.docId], [owner]] as const;
 
@@ -143,9 +141,7 @@ describe('cleanup_tombstones', () => {
     const { docId } = await seedDocument(owner);
     const cursor = await currentCursor();
     await seedGrant(docId, viewer, 'viewer');
-    await applyAs(owner, [
-      await mutation('grant.revoke', { resourceId: docId, principalId: viewer }),
-    ]);
+    await applyOne(owner, 'grant.revoke', { resourceId: docId, principalId: viewer });
     const now = await dbNow();
     expect(await cleanup(days(now, 181), [docId], [])).toMatchObject({ grants: 1 });
     expect(await pullAs(owner, cursor)).toEqual({ reset_required: true });

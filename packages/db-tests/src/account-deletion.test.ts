@@ -1,82 +1,27 @@
-import { randomBytes } from 'node:crypto';
-import type postgres from 'postgres';
 import { describe, expect, it } from 'vitest';
-import { asUser, createUser, deleteAuthUser, newId, seedDocument, seedGrant, sql } from './harness';
-import type { MutationOp, MutationPayloads } from '@coauthor/shared';
-import { applyAs, currentCursor, mutation, pullAs } from './mutations';
+import {
+  asUser,
+  createUser,
+  deleteAuthUser,
+  newId,
+  seedDocument,
+  seedGrant,
+  sql,
+  uniqueEmail,
+} from './harness';
+import { applyIn, applyOne, applyAs, currentCursor, mutation, pullAs } from './mutations';
+import { grantOf, linkIdOf, profileOf } from './reads';
+import { createInvite, createLink, deleteAccountData, type InviteResult } from './rpcs';
+import { errorMessage, expectBlocked, settle, withSessions } from './sessions';
 
-const run = randomBytes(4).toString('hex');
-let n = 0;
-const uniqueEmail = (label: string) => `${label}-${run}-${n++}@example.com`;
 // Asymmetric matchers are typed `any`; held as unknown so they nest in expected objects.
 const aString: unknown = expect.any(String);
 const aDate: unknown = expect.any(Date);
-
-type InviteResult = { kind: 'grant'; grant_id: string } | { kind: 'invite'; invite_id: string };
-
-async function createInvite(owner: string, docId: string, email: string, role: string) {
-  const [r] = await asUser(
-    owner,
-    (tx) =>
-      tx<{ r: InviteResult }[]>`select public.create_invite(${docId}, ${email}, ${role}) as r`,
-  );
-  return r!.r;
-}
-
-async function createLink(owner: string, docId: string, role: string) {
-  const [r] = await asUser(
-    owner,
-    (tx) => tx<{ token: string }[]>`
-      select public.create_share_link(${docId}, ${role}, ${null}) as token`,
-  );
-  return r!.token;
-}
-
-async function linkIdOf(docId: string): Promise<string> {
-  const [l] = await sql<{ id: string }[]>`
-    select id from public.share_links where resource_id = ${docId} order by created_at desc limit 1`;
-  return l!.id;
-}
-
-/** Applies one mutation as `userId` and fails the test unless it was applied. */
-async function applyOne<Op extends MutationOp>(
-  userId: string,
-  op: Op,
-  payload: MutationPayloads[Op],
-) {
-  const [r] = await applyAs(userId, [await mutation(op, payload)]);
-  expect(r, `${op} as ${userId}`).toMatchObject({ status: 'applied' });
-}
-
-async function deleteAccountData(userId: string) {
-  await sql`select public.delete_account_data(${userId})`;
-}
-
-async function profileOf(userId: string) {
-  const [p] = await sql<
-    {
-      display_name: string;
-      email: string | null;
-      avatar_url: string | null;
-      deleted_at: Date | null;
-      change_seq: string | null;
-    }[]
-  >`select display_name, email, avatar_url, deleted_at, change_seq
-    from public.profiles where id = ${userId}`;
-  return p;
-}
 
 async function purgedAt(docId: string): Promise<Date | null> {
   const [d] = await sql<{ purged_at: Date | null }[]>`
     select purged_at from public.documents where id = ${docId}`;
   return d!.purged_at;
-}
-
-async function grantOf(docId: string, userId: string) {
-  const [g] = await sql<{ id: string; role: string; revoked_at: Date | null }[]>`
-    select id, role, revoked_at from public.access_grants
-    where resource_id = ${docId} and principal_id = ${userId}`;
-  return g;
 }
 
 async function liveGrantCount(userId: string): Promise<number> {
@@ -92,65 +37,9 @@ async function userStateCount(userId: string): Promise<number> {
   return r!.n;
 }
 
-async function pidOf(conn: postgres.ReservedSql): Promise<number> {
-  const [r] = await conn<{ pid: number }[]>`select pg_backend_pid() as pid`;
-  return r!.pid;
-}
-
-/** Begins a transaction on `conn` as the signed-in user `userId`. Returns its pid. */
-async function beginAs(conn: postgres.ReservedSql, userId: string): Promise<number> {
-  await conn`begin`;
-  await conn`set local role authenticated`;
-  await conn`select set_config('request.jwt.claims', ${JSON.stringify({ sub: userId, role: 'authenticated' })}, true)`;
-  return pidOf(conn);
-}
-
-/** Settles a query into null or its error, so a rejection is never unhandled while we wait. */
-function settle(query: PromiseLike<unknown>): Promise<unknown> {
-  return Promise.resolve(query).then(
-    () => null,
-    (e: unknown) => e,
-  );
-}
-
-function errorMessage(e: unknown): string {
-  expect(e).toBeInstanceOf(Error);
-  return (e as Error).message;
-}
-
-/** Fails unless backend `waiter` is soon waiting on a lock held by backend `blocker`. */
-async function expectBlocked(waiter: number, blocker: number) {
-  let blocked = false;
-  for (let i = 0; i < 100 && !blocked; i++) {
-    const [r] = await sql<{ blocked: boolean }[]>`
-      select ${blocker}::int = any (pg_blocking_pids(${waiter}::int)) as blocked`;
-    blocked = r!.blocked;
-    if (!blocked) await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  expect(blocked, `backend ${waiter} waits on a lock held by ${blocker}`).toBe(true);
-}
-
-/** A one-mutation batch, as the JSON text apply_mutations takes. */
-async function batchOf<Op extends MutationOp>(
-  op: Op,
-  payload: MutationPayloads[Op],
-): Promise<string> {
-  return JSON.stringify([await mutation(op, payload)]);
-}
-
-/** A one-mutation document.create batch. */
-async function documentCreate(docId: string): Promise<string> {
-  return batchOf('document.create', {
-    id: docId,
-    title: 'Late',
-    allowCopies: true,
-    ownerGrantId: await newId(),
-  });
-}
-
-/** A one-mutation grant.set batch giving `principalId` an editor grant on `docId`. */
-async function grantSet(docId: string, principalId: string): Promise<string> {
-  return batchOf('grant.set', {
+/** A grant.set entry giving `principalId` an editor grant on `docId`. */
+async function grantSetEntry(docId: string, principalId: string) {
+  return mutation('grant.set', {
     id: await newId(),
     resourceId: docId,
     principalId,
@@ -158,7 +47,15 @@ async function grantSet(docId: string, principalId: string): Promise<string> {
   });
 }
 
-type ApplyResults = { results: { status: string; reason?: string }[] }[];
+/** A document.create entry for `docId`. */
+async function documentCreateEntry(docId: string) {
+  return mutation('document.create', {
+    id: docId,
+    title: 'Late',
+    allowCopies: true,
+    ownerGrantId: await newId(),
+  });
+}
 
 /**
  * An owner with five documents (titles sort in this order: Link only, Only revoked,
@@ -381,23 +278,16 @@ describe('delete_account_data', () => {
     const [owner, b] = [await createUser(), await createUser()];
     const solo = (await seedDocument(owner, { title: 'Solo' })).docId;
     const token = await createLink(owner, solo, 'viewer');
-    const redeemer = await sql.reserve();
-    const deleter = await sql.reserve();
-    try {
-      const redeemerPid = await beginAs(redeemer, b);
-      await redeemer`select public.redeem_share_link(${token})`; // share-locks solo, uncommitted
+    await withSessions(2, async ([redeemer, deleter]) => {
+      await redeemer!.beginAs(b);
+      await redeemer!.sql`select public.redeem_share_link(${token})`; // share-locks solo, uncommitted
 
-      const deleterPid = await pidOf(deleter);
-      const deletion = settle(deleter`select public.delete_account_data(${owner})`);
-      await expectBlocked(deleterPid, redeemerPid);
+      const deletion = settle(deleter!.sql`select public.delete_account_data(${owner})`);
+      await expectBlocked(deleter!, redeemer!);
 
-      await redeemer`commit`;
+      await redeemer!.commit();
       expect(errorMessage(await deletion)).toMatch(/account_has_shared_documents/);
-    } finally {
-      await redeemer`rollback`.catch(() => undefined);
-      redeemer.release();
-      deleter.release();
-    }
+    });
     expect((await profileOf(owner))!.deleted_at).toBeNull();
     expect(await purgedAt(solo)).toBeNull();
     expect((await grantOf(solo, b))!.revoked_at).toBeNull();
@@ -409,24 +299,17 @@ describe('delete_account_data', () => {
     const email = uniqueEmail('accept');
     expect((await createInvite(owner, solo, email, 'viewer')).kind).toBe('invite');
     const b = await createUser({ email });
-    const acceptor = await sql.reserve();
-    const deleter = await sql.reserve();
-    try {
-      const acceptorPid = await beginAs(acceptor, b);
-      const [r] = await acceptor<{ n: number }[]>`select public.accept_pending_invites() as n`;
+    await withSessions(2, async ([acceptor, deleter]) => {
+      await acceptor!.beginAs(b);
+      const [r] = await acceptor!.sql<{ n: number }[]>`select public.accept_pending_invites() as n`;
       expect(r!.n).toBe(1); // share-locks solo, uncommitted
 
-      const deleterPid = await pidOf(deleter);
-      const deletion = settle(deleter`select public.delete_account_data(${owner})`);
-      await expectBlocked(deleterPid, acceptorPid);
+      const deletion = settle(deleter!.sql`select public.delete_account_data(${owner})`);
+      await expectBlocked(deleter!, acceptor!);
 
-      await acceptor`commit`;
+      await acceptor!.commit();
       expect(errorMessage(await deletion)).toMatch(/account_has_shared_documents/);
-    } finally {
-      await acceptor`rollback`.catch(() => undefined);
-      acceptor.release();
-      deleter.release();
-    }
+    });
     expect((await profileOf(owner))!.deleted_at).toBeNull();
     expect(await purgedAt(solo)).toBeNull();
     expect((await grantOf(solo, b))!.revoked_at).toBeNull();
@@ -435,31 +318,22 @@ describe('delete_account_data', () => {
   it('another user’s grant.set to the user during the deletion waits, then is rejected', async () => {
     const [user, x] = [await createUser(), await createUser()];
     const xDoc = (await seedDocument(x, { title: 'X’s document' })).docId;
-    const batch = await grantSet(xDoc, user);
-    const deleter = await sql.reserve();
-    const granter = await sql.reserve();
-    try {
-      await deleter`begin`;
-      const deleterPid = await pidOf(deleter);
-      await deleter`select public.delete_account_data(${user})`; // uncommitted
+    const entry = await grantSetEntry(xDoc, user);
+    await withSessions(2, async ([deleter, granter]) => {
+      await deleter!.begin();
+      await deleter!.sql`select public.delete_account_data(${user})`; // uncommitted
 
-      const granterPid = await beginAs(granter, x);
-      const grant = granter<ApplyResults>`
-        select public.apply_mutations(${batch}::text::jsonb) as results`;
+      await granter!.beginAs(x);
+      const grant = applyIn(granter!, [entry]);
       const settled = settle(grant);
-      await expectBlocked(granterPid, deleterPid);
+      await expectBlocked(granter!, deleter!);
 
-      await deleter`commit`;
+      await deleter!.commit();
       expect(await settled).toBeNull();
       const [r] = await grant;
-      expect(r!.results[0]).toMatchObject({ status: 'rejected', reason: 'invalid' });
-      await granter`commit`;
-    } finally {
-      await deleter`rollback`.catch(() => undefined);
-      await granter`rollback`.catch(() => undefined);
-      deleter.release();
-      granter.release();
-    }
+      expect(r).toMatchObject({ status: 'rejected', reason: 'invalid' });
+      await granter!.commit();
+    });
     expect(await grantOf(xDoc, user)).toBeUndefined();
     expect(await liveGrantCount(user)).toBe(0);
     const [p] = await sql<{ preview: { blocking: unknown[] } }[]>`
@@ -471,30 +345,22 @@ describe('delete_account_data', () => {
     const email = uniqueEmail('invitee');
     const [user, x] = [await createUser({ email }), await createUser()];
     const xDoc = (await seedDocument(x, { title: 'X’s document' })).docId;
-    const deleter = await sql.reserve();
-    const inviter = await sql.reserve();
-    try {
-      await deleter`begin`;
-      const deleterPid = await pidOf(deleter);
-      await deleter`select public.delete_account_data(${user})`; // uncommitted
+    await withSessions(2, async ([deleter, inviter]) => {
+      await deleter!.begin();
+      await deleter!.sql`select public.delete_account_data(${user})`; // uncommitted
 
-      const inviterPid = await beginAs(inviter, x);
-      const invite = inviter<{ r: InviteResult }[]>`
+      await inviter!.beginAs(x);
+      const invite = inviter!.sql<{ r: InviteResult }[]>`
         select public.create_invite(${xDoc}, ${email}, 'editor') as r`;
       const settled = settle(invite);
-      await expectBlocked(inviterPid, deleterPid);
+      await expectBlocked(inviter!, deleter!);
 
-      await deleter`commit`;
+      await deleter!.commit();
       expect(await settled).toBeNull();
       const [r] = await invite;
       expect(r!.r.kind).toBe('invite');
-      await inviter`commit`;
-    } finally {
-      await deleter`rollback`.catch(() => undefined);
-      await inviter`rollback`.catch(() => undefined);
-      deleter.release();
-      inviter.release();
-    }
+      await inviter!.commit();
+    });
     expect(await grantOf(xDoc, user)).toBeUndefined();
     expect(await liveGrantCount(user)).toBe(0);
   });
@@ -502,26 +368,18 @@ describe('delete_account_data', () => {
   it('a grant.set to the user in flight when the deletion starts is revoked by it', async () => {
     const [user, x] = [await createUser(), await createUser()];
     const xDoc = (await seedDocument(x, { title: 'X’s document' })).docId;
-    const batch = await grantSet(xDoc, user);
-    const granter = await sql.reserve();
-    const deleter = await sql.reserve();
-    try {
-      const granterPid = await beginAs(granter, x);
-      const [r] = await granter<ApplyResults>`
-        select public.apply_mutations(${batch}::text::jsonb) as results`;
-      expect(r!.results[0]).toMatchObject({ status: 'applied' }); // uncommitted
+    const entry = await grantSetEntry(xDoc, user);
+    await withSessions(2, async ([granter, deleter]) => {
+      await granter!.beginAs(x);
+      const [r] = await applyIn(granter!, [entry]);
+      expect(r).toMatchObject({ status: 'applied' }); // uncommitted
 
-      const deleterPid = await pidOf(deleter);
-      const deletion = settle(deleter`select public.delete_account_data(${user})`);
-      await expectBlocked(deleterPid, granterPid);
+      const deletion = settle(deleter!.sql`select public.delete_account_data(${user})`);
+      await expectBlocked(deleter!, granter!);
 
-      await granter`commit`;
+      await granter!.commit();
       expect(await deletion).toBeNull();
-    } finally {
-      await granter`rollback`.catch(() => undefined);
-      granter.release();
-      deleter.release();
-    }
+    });
     expect((await profileOf(user))!.deleted_at).not.toBeNull();
     expect((await grantOf(xDoc, user))!.revoked_at).not.toBeNull();
     expect(await liveGrantCount(user)).toBe(0);
@@ -530,26 +388,18 @@ describe('delete_account_data', () => {
   it('a document the user is creating when the deletion starts is purged with the rest', async () => {
     const user = await createUser();
     const docId = await newId();
-    const create = await documentCreate(docId);
-    const creator = await sql.reserve();
-    const deleter = await sql.reserve();
-    try {
-      const creatorPid = await beginAs(creator, user);
-      const [r] = await creator<{ results: { status: string }[] }[]>`
-        select public.apply_mutations(${create}::text::jsonb) as results`;
-      expect(r!.results[0]).toMatchObject({ status: 'applied' }); // uncommitted
+    const entry = await documentCreateEntry(docId);
+    await withSessions(2, async ([creator, deleter]) => {
+      await creator!.beginAs(user);
+      const [r] = await applyIn(creator!, [entry]);
+      expect(r).toMatchObject({ status: 'applied' }); // uncommitted
 
-      const deleterPid = await pidOf(deleter);
-      const deletion = settle(deleter`select public.delete_account_data(${user})`);
-      await expectBlocked(deleterPid, creatorPid);
+      const deletion = settle(deleter!.sql`select public.delete_account_data(${user})`);
+      await expectBlocked(deleter!, creator!);
 
-      await creator`commit`;
+      await creator!.commit();
       expect(await deletion).toBeNull();
-    } finally {
-      await creator`rollback`.catch(() => undefined);
-      creator.release();
-      deleter.release();
-    }
+    });
     expect((await profileOf(user))!.deleted_at).not.toBeNull();
     expect(await purgedAt(docId)).not.toBeNull();
     expect(await liveGrantCount(user)).toBe(0);
@@ -558,26 +408,18 @@ describe('delete_account_data', () => {
   it('a write the user sends while the deletion is running waits, then is refused', async () => {
     const user = await createUser();
     const docId = await newId();
-    const create = await documentCreate(docId);
-    const deleter = await sql.reserve();
-    const creator = await sql.reserve();
-    try {
-      await deleter`begin`;
-      const deleterPid = await pidOf(deleter);
-      await deleter`select public.delete_account_data(${user})`; // uncommitted
+    const entry = await documentCreateEntry(docId);
+    await withSessions(2, async ([deleter, creator]) => {
+      await deleter!.begin();
+      await deleter!.sql`select public.delete_account_data(${user})`; // uncommitted
 
-      const creatorPid = await beginAs(creator, user);
-      const write = settle(creator`select public.apply_mutations(${create}::text::jsonb)`);
-      await expectBlocked(creatorPid, deleterPid);
+      await creator!.beginAs(user);
+      const write = settle(applyIn(creator!, [entry]));
+      await expectBlocked(creator!, deleter!);
 
-      await deleter`commit`;
+      await deleter!.commit();
       expect(errorMessage(await write)).toMatch(/forbidden/);
-    } finally {
-      await deleter`rollback`.catch(() => undefined);
-      await creator`rollback`.catch(() => undefined);
-      deleter.release();
-      creator.release();
-    }
+    });
     expect((await profileOf(user))!.deleted_at).not.toBeNull();
     const docs = await sql`select id from public.documents where id = ${docId}`;
     expect(docs).toHaveLength(0);
