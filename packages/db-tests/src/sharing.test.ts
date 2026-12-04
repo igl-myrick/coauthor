@@ -12,6 +12,7 @@ import {
 import { applyAs, mutation, pullAs } from './mutations';
 import { grantOf, linkIdOf } from './reads';
 import { acceptInvites, createInvite, createLink, redeem } from './rpcs';
+import { errorMessage, expectBlocked, settle, withSessions } from './sessions';
 
 describe('invites', () => {
   it('create_invite grants directly when one confirmed profile matches the email', async () => {
@@ -297,6 +298,48 @@ describe('share links', () => {
     await seedGrant(docId, editor, 'editor');
     await expect(createLink(editor, docId, 'viewer')).rejects.toThrow(/forbidden/);
     await expect(createLink(owner, docId, 'owner')).rejects.toThrow(/owner_rule/);
+  });
+});
+
+describe('share links under concurrency', () => {
+  it('a redeem while the link is being revoked waits, then is not_found and grants nothing', async () => {
+    const [owner, user] = [await createUser(), await createUser()];
+    const { docId } = await seedDocument(owner);
+    const token = await createLink(owner, docId, 'viewer');
+    const linkId = await linkIdOf(docId);
+    await withSessions(2, async ([revoker, redeemer]) => {
+      await revoker!.beginAs(owner);
+      await revoker!.sql`select public.revoke_share_link(${linkId})`; // uncommitted
+
+      await redeemer!.beginAs(user);
+      const redemption = settle(redeemer!.sql`select public.redeem_share_link(${token})`);
+      await expectBlocked(redeemer!, revoker!);
+
+      await revoker!.commit();
+      expect(errorMessage(await redemption)).toMatch(/not_found/);
+    });
+    expect(await grantOf(docId, user)).toBeUndefined();
+  });
+
+  it('revoking a link while it is being redeemed waits, then revokes the new grant', async () => {
+    const [owner, user] = [await createUser(), await createUser()];
+    const { docId } = await seedDocument(owner);
+    const token = await createLink(owner, docId, 'viewer');
+    const linkId = await linkIdOf(docId);
+    await withSessions(2, async ([redeemer, revoker]) => {
+      await redeemer!.beginAs(user);
+      await redeemer!.sql`select public.redeem_share_link(${token})`; // grant uncommitted
+
+      await revoker!.beginAs(owner);
+      const revocation = settle(revoker!.sql`select public.revoke_share_link(${linkId})`);
+      await expectBlocked(revoker!, redeemer!);
+
+      await redeemer!.commit();
+      expect(await revocation).toBeNull();
+      await revoker!.commit();
+    });
+    expect(await grantOf(docId, user)).toMatchObject({ source_link_id: linkId });
+    expect((await grantOf(docId, user))!.revoked_at).not.toBeNull();
   });
 });
 

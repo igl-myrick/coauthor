@@ -101,6 +101,10 @@ $$;
 -- a document's links, so purged is reported only when a purge commits between reading the
 -- link and locking the document.
 --
+-- Lock order: the caller's profile, the document, then the link. revoke_share_link locks
+-- only the link (and then the grants it sourced), and purge locks the document before its
+-- links, so neither can form a cycle with this.
+--
 -- A share link never changes a direct grant (maintainer decision, 2026-12-02): a caller
 -- with a live direct grant (no source_link_id) just gets the document ID back, and the
 -- owner raises roles directly. So revoking a link never takes away access the owner gave
@@ -123,6 +127,13 @@ begin
     raise exception 'not_found';
   end if;
   select * into v_doc from public.documents where id = v_link.resource_id for share;
+  -- Read again, locked: a revocation that committed since the first read is seen here,
+  -- and one that starts now waits for this grant and then revokes it with the others.
+  -- The link is locked after the document because purge locks them in that order.
+  select * into v_link from public.share_links where id = v_link.id for share;
+  if not found or (v_link.revoked_at is not null and v_doc.purged_at is null) then
+    raise exception 'not_found';
+  end if;
   if v_doc.purged_at is not null then
     raise exception 'purged';
   end if;
