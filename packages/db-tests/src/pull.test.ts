@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { asAnon, createUser, newId, seedDocument, seedGrant, sql } from './harness';
-import { applyAs, currentCursor, mutation, pullAllAs, pullAs, type PullPage } from './mutations';
+import type { PullPage, Role } from '@coauthor/shared';
+import { applyAs, currentCursor, mutation, pullAllAs, pullAs } from './mutations';
 
-const ids = (rows: Record<string, unknown>[]) => rows.map((r) => String(r.id)).sort();
+const ids = (rows: { id: string }[]) => rows.map((r) => r.id).sort();
 
 async function page(userId: string, cursor: number, limit?: number): Promise<PullPage> {
   const p = await pullAs(userId, cursor, limit);
@@ -10,7 +11,12 @@ async function page(userId: string, cursor: number, limit?: number): Promise<Pul
   return p;
 }
 
-async function grantSet(owner: string, docId: string, user: string, role = 'editor') {
+async function grantSet(
+  owner: string,
+  docId: string,
+  user: string,
+  role: Exclude<Role, 'owner'> = 'editor',
+) {
   const [r] = await applyAs(owner, [
     await mutation('grant.set', { id: await newId(), resourceId: docId, principalId: user, role }),
   ]);

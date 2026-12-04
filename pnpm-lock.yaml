@@ -218,6 +218,9 @@ importers:
 
   packages/db-tests:
     devDependencies:
+      '@coauthor/shared':
+        specifier: workspace:*
+        version: link:../shared
       '@types/node':
         specifier: 24.19.4
         version: 24.19.4

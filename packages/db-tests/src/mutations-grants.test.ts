@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import type { AccessGrantRow } from '@coauthor/shared';
 import { asUser, createUser, newId, seedDocument, seedGrant, seedShareLink, sql } from './harness';
-import { applyAs, mutation } from './mutations';
+import { applyAs, malformedMutation, mutation } from './mutations';
 
 async function grantOf(docId: string, userId: string) {
   const [g] = await sql<
@@ -61,7 +62,7 @@ describe('grant.set', () => {
     const { docId } = await seedDocument(owner);
     await seedGrant(docId, editor, 'editor');
     const results = await applyAs(owner, [
-      await mutation('grant.set', {
+      await malformedMutation('grant.set', {
         id: await newId(),
         resourceId: docId,
         principalId: friend,
@@ -149,7 +150,7 @@ describe('grant.revoke and grant.leave', () => {
       await mutation('grant.revoke', { resourceId: docId, principalId: editor }),
     ]);
     expect(res!.status).toBe('applied');
-    expect(res!.row!.revoked_at).not.toBeNull();
+    expect((res!.row as AccessGrantRow).revoked_at).not.toBeNull();
     expect((await grantOf(docId, editor))!.revoked_at).not.toBeNull();
     expect(await stateCount(docId, editor)).toBe(0);
     expect(await stateCount(docId, owner)).toBe(1);
@@ -173,7 +174,7 @@ describe('grant.revoke and grant.leave', () => {
       await sql`insert into public.document_user_state (user_id, document_id) values (${user}, ${docId})`;
       const [res] = await applyAs(user, [await mutation('grant.leave', { resourceId: docId })]);
       expect(res).toMatchObject({ status: 'applied', row: { principal_id: user, role } });
-      expect(res!.row!.revoked_at).not.toBeNull();
+      expect((res!.row as AccessGrantRow).revoked_at).not.toBeNull();
       expect(await stateCount(docId, user)).toBe(0);
     }
     const [byOwner] = await applyAs(owner, [await mutation('grant.leave', { resourceId: docId })]);
@@ -240,7 +241,7 @@ describe('batches and the owner rule backstop', () => {
           principalId: friend,
           role: 'editor',
         }),
-        await mutation('test.breakOwner', { resourceId: docId }),
+        await malformedMutation('test.breakOwner', { resourceId: docId }),
         await mutation('userState.touch', {
           documentId: docId,
           openedAt: new Date().toISOString(),

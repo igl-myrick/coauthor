@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type postgres from 'postgres';
 import { describe, expect, it } from 'vitest';
 import { asUser, createUser, deleteAuthUser, newId, seedDocument, seedGrant, sql } from './harness';
+import type { MutationOp, MutationPayloads } from '@coauthor/shared';
 import { applyAs, currentCursor, mutation, pullAs } from './mutations';
 
 const run = randomBytes(4).toString('hex');
@@ -38,7 +39,11 @@ async function linkIdOf(docId: string): Promise<string> {
 }
 
 /** Applies one mutation as `userId` and fails the test unless it was applied. */
-async function applyOne(userId: string, op: string, payload: Record<string, unknown>) {
+async function applyOne<Op extends MutationOp>(
+  userId: string,
+  op: Op,
+  payload: MutationPayloads[Op],
+) {
   const [r] = await applyAs(userId, [await mutation(op, payload)]);
   expect(r, `${op} as ${userId}`).toMatchObject({ status: 'applied' });
 }
@@ -126,11 +131,11 @@ async function expectBlocked(waiter: number, blocker: number) {
 }
 
 /** A one-mutation batch, as the JSON text apply_mutations takes. */
-async function batchOf(op: string, payload: Record<string, unknown>): Promise<string> {
-  const m = await mutation(op, payload);
-  return JSON.stringify([
-    { mutation_id: m.mutationId, op: m.op, payload: m.payload, base_version: null },
-  ]);
+async function batchOf<Op extends MutationOp>(
+  op: Op,
+  payload: MutationPayloads[Op],
+): Promise<string> {
+  return JSON.stringify([await mutation(op, payload)]);
 }
 
 /** A one-mutation document.create batch. */

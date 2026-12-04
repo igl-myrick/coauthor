@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import type { Role } from '@coauthor/shared';
 import postgres from 'postgres';
 import { afterAll } from 'vitest';
 
@@ -100,8 +101,6 @@ export async function newId(): Promise<string> {
   const [row] = await sql<{ id: string }[]>`select public._uuidv7() as id`;
   return row!.id;
 }
-
-export type Role = 'viewer' | 'commenter' | 'editor' | 'owner';
 
 /** Inserts a live document and its owner grant directly, in one transaction. */
 export async function seedDocument(
