@@ -1,12 +1,13 @@
--- Push: apply_mutations, a thin dispatcher over one function per mutation op, plus the
--- document and personal-state ops (spec §6.2, §6.3, §4.9).
+-- Push: apply_mutations, a thin dispatcher over one function per mutation op, the ops
+-- themselves (documents, personal state, sharing), and purge (spec §2, §4.4 owner rule,
+-- §4.9, §6.2, §6.3, §6.6).
 --
 -- Op contract: public._m_<op>(p_user uuid, p_payload jsonb, p_base_version int) returns
 -- jsonb. An op returns {"status": "applied"} or rejects by raising a reason code
 -- ('forbidden', 'not_found', 'trashed', 'purged', 'owner_rule', 'invalid', optionally
 -- followed by ': detail'). Raising rolls back the op's own writes. The dispatcher adds
--- mutation_id and the current row (public._mutation_row), so no op has to.
--- Later migrations add ops by inserting into public.mutation_ops.
+-- mutation_id and the current row (public._mutation_row), so no op has to. Ops are
+-- registered in public.mutation_ops.
 
 -- Tables -------------------------------------------------------------------------------
 
@@ -82,13 +83,16 @@ begin
 end;
 $$;
 
--- An ISO timestamp string, or null when the key is absent.
+-- An ISO timestamp string, or null when the key is absent. A non-finite timestamp
+-- ('infinity') is invalid: it would pin last_opened_at or *_changed_at forever.
 create function public._m_timestamptz(p_payload jsonb, p_key text)
 returns timestamptz
 language plpgsql
 stable
 set search_path = ''
 as $$
+declare
+  v_value timestamptz;
 begin
   if not p_payload ? p_key then
     return null;
@@ -96,12 +100,18 @@ begin
   if jsonb_typeof(p_payload -> p_key) <> 'string' then
     raise exception 'invalid: % must be a timestamp', p_key;
   end if;
-  return (p_payload ->> p_key)::timestamptz;
+  v_value := (p_payload ->> p_key)::timestamptz;
+  if not isfinite(v_value) then
+    raise exception 'invalid: % must be a finite timestamp', p_key;
+  end if;
+  return v_value;
 exception
   when data_exception then
     raise exception 'invalid: % must be a timestamp', p_key;
 end;
 $$;
+
+-- Document guards ----------------------------------------------------------------------
 
 -- The document, locked for update. Rejects missing ('not_found') and purged ones.
 create function public._m_document_for_update(p_id uuid)
@@ -147,6 +157,26 @@ begin
   if v_doc.deleted_at is not null then
     raise exception 'trashed';
   end if;
+end;
+$$;
+
+-- The document must be live and the caller its owner. Returns the document, locked.
+create function public._m_owned_live_document(p_user uuid, p_id uuid)
+returns public.documents
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_doc public.documents := public._m_document_for_update(p_id);
+begin
+  if not public.has_role(p_user, 'document', p_id, 'owner') then
+    raise exception 'forbidden';
+  end if;
+  if v_doc.deleted_at is not null then
+    raise exception 'trashed';
+  end if;
+  return v_doc;
 end;
 $$;
 
@@ -199,7 +229,9 @@ $$;
 
 -- Any signed-in user. Inserts the document, then the caller's owner grant (the owner
 -- rule is checked at commit). A replay whose applied_mutations row was pruned finds its
--- own document and owner grant and is applied again without writing.
+-- own document and owner grant and is applied again without writing; the replay check
+-- asks has_role rather than comparing the role name (no code computes a role except
+-- effective_role).
 create function public._m_document_create(p_user uuid, p_payload jsonb, p_base_version int)
 returns jsonb
 language plpgsql
@@ -216,11 +248,12 @@ begin
     raise exception 'invalid: ids must be UUIDv7';
   end if;
   if exists (select 1 from public.documents where id = v_id) then
-    if exists (
+    -- A replay whose applied_mutations row was pruned: the caller's own live grant, and
+    -- the caller still owns the document.
+    if public.has_role(p_user, 'document', v_id, 'owner') and exists (
       select 1 from public.access_grants
       where id = v_grant_id and resource_type = 'document' and resource_id = v_id
-        and principal_type = 'user' and principal_id = p_user
-        and role = 'owner' and revoked_at is null
+        and principal_type = 'user' and principal_id = p_user and revoked_at is null
     ) then
       return jsonb_build_object('status', 'applied');
     end if;
@@ -319,6 +352,60 @@ begin
 end;
 $$;
 
+-- Permanently destroys a document, leaving a tombstone. Shared by the owner's "Delete
+-- forever", the daily expired-trash job and account deletion. Order matters: purged_at
+-- first, so the owner rule no longer applies when the grants are revoked. Also revokes the
+-- document's share links and invites. Does not bump the document's version (a tombstone is
+-- not a metadata edit). Every touched row gets this transaction's change_seq from the
+-- commit-time stamp. Purging twice is a no-op.
+create function public.purge_document(p_document_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  update public.documents
+  set purged_at = now(), title = '', updated_at = now()
+  where id = p_document_id and purged_at is null;
+  if not found then
+    return;
+  end if;
+  delete from public.document_content where document_id = p_document_id;
+  update public.access_grants
+  set revoked_at = now(), version = version + 1, updated_at = now()
+  where resource_type = 'document' and resource_id = p_document_id and revoked_at is null;
+  delete from public.document_user_state where document_id = p_document_id;
+  update public.share_links set revoked_at = now()
+  where resource_type = 'document' and resource_id = p_document_id and revoked_at is null;
+  update public.invites set revoked_at = now()
+  where resource_type = 'document' and resource_id = p_document_id and revoked_at is null;
+end;
+$$;
+
+-- Owner only, and only from Trash.
+create function public._m_document_purge(p_user uuid, p_payload jsonb, p_base_version int)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_id uuid := public._m_uuid(p_payload, 'id');
+  v_doc public.documents := public._m_document_for_update(v_id);
+begin
+  if not public.has_role(p_user, 'document', v_id, 'owner') then
+    raise exception 'forbidden';
+  end if;
+  if v_doc.deleted_at is null then
+    raise exception 'invalid: not trashed';
+  end if;
+  update public.documents set version = version + 1, updated_at = now() where id = v_id;
+  perform public.purge_document(v_id);
+  return jsonb_build_object('status', 'applied');
+end;
+$$;
+
 -- Personal-state ops -------------------------------------------------------------------
 
 -- Starred and archived each take the value whose *_changed_at is newer (spec §4.5), so
@@ -383,13 +470,176 @@ begin
 end;
 $$;
 
+-- Sharing ops --------------------------------------------------------------------------
+
+-- Owner only. Upserts by (resource, principal): a revoked row is revived with its
+-- server ID kept, and a link-sourced grant becomes a direct one. Never the owner role,
+-- never on the owner's own grant (that changes only by transfer), and never to a
+-- tombstoned profile.
+create function public._m_grant_set(p_user uuid, p_payload jsonb, p_base_version int)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_id uuid := public._m_uuid(p_payload, 'id');
+  v_doc uuid := public._m_uuid(p_payload, 'resourceId');
+  v_principal uuid := public._m_uuid(p_payload, 'principalId');
+  v_role text := public._m_text(p_payload, 'role');
+begin
+  if v_role = 'owner' then
+    raise exception 'owner_rule: use grant.transferOwnership';
+  end if;
+  if v_role is null or v_role not in ('viewer', 'commenter', 'editor')
+     or not public._is_uuidv7(v_id) then
+    raise exception 'invalid: role must be viewer, commenter or editor';
+  end if;
+  perform public._m_owned_live_document(p_user, v_doc);
+  if public.has_role(v_principal, 'document', v_doc, 'owner') then
+    raise exception 'owner_rule: the owner''s grant changes only by transfer';
+  end if;
+  -- Key share, so a grant to a user whose account deletion is running (which holds their
+  -- profile for update) waits, re-reads the committed tombstone and is refused, rather
+  -- than leaving the tombstone a live grant after the deletion revoked the others. Lock
+  -- order: the caller's profile, the document, then the grantee's profile; the deletion
+  -- never locks a document the grantee does not own, so this cannot form a cycle with it.
+  perform 1 from public.profiles where id = v_principal and deleted_at is null
+  for key share;
+  if not found then
+    raise exception 'invalid: no such user';
+  end if;
+  insert into public.access_grants as g
+    (id, resource_type, resource_id, principal_type, principal_id, role, granted_by)
+  values (v_id, 'document', v_doc, 'user', v_principal, v_role, p_user)
+  on conflict (resource_type, resource_id, principal_type, principal_id) do update
+  set role = excluded.role,
+      revoked_at = null,
+      source_link_id = null,
+      granted_by = excluded.granted_by,
+      version = g.version + 1,
+      updated_at = now();
+  return jsonb_build_object('status', 'applied');
+end;
+$$;
+
+-- Ends one user's access: revokes the grant and deletes their personal state for the
+-- document. Shared by revoke, leave, share-link revocation and account deletion.
+-- Revoking an already revoked grant is a no-op.
+create function public._revoke_user_grant(p_document_id uuid, p_principal uuid)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  update public.access_grants
+  set revoked_at = now(), version = version + 1, updated_at = now()
+  where resource_type = 'document' and resource_id = p_document_id
+    and principal_type = 'user' and principal_id = p_principal
+    and revoked_at is null;
+  delete from public.document_user_state
+  where document_id = p_document_id and user_id = p_principal;
+end;
+$$;
+
+-- Owner only; never the owner's own grant.
+create function public._m_grant_revoke(p_user uuid, p_payload jsonb, p_base_version int)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_doc uuid := public._m_uuid(p_payload, 'resourceId');
+  v_principal uuid := public._m_uuid(p_payload, 'principalId');
+begin
+  perform public._m_owned_live_document(p_user, v_doc);
+  if public.has_role(v_principal, 'document', v_doc, 'owner') then
+    raise exception 'owner_rule: the owner cannot be revoked';
+  end if;
+  if not exists (
+    select 1 from public.access_grants
+    where resource_type = 'document' and resource_id = v_doc
+      and principal_type = 'user' and principal_id = v_principal
+  ) then
+    raise exception 'not_found';
+  end if;
+  perform public._revoke_user_grant(v_doc, v_principal);
+  return jsonb_build_object('status', 'applied');
+end;
+$$;
+
+-- Any collaborator except the owner, who must transfer first. Leaving again is a no-op.
+create function public._m_grant_leave(p_user uuid, p_payload jsonb, p_base_version int)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_doc uuid := public._m_uuid(p_payload, 'resourceId');
+  v_document public.documents := public._m_document_for_update(v_doc);
+begin
+  if public.has_role(p_user, 'document', v_doc, 'owner') then
+    raise exception 'owner_rule: the owner cannot leave without transferring';
+  end if;
+  if not exists (
+    select 1 from public.access_grants
+    where resource_type = 'document' and resource_id = v_doc
+      and principal_type = 'user' and principal_id = p_user
+  ) then
+    raise exception 'forbidden';
+  end if;
+  if v_document.deleted_at is not null then
+    raise exception 'trashed';
+  end if;
+  perform public._revoke_user_grant(v_doc, p_user);
+  return jsonb_build_object('status', 'applied');
+end;
+$$;
+
+-- Owner only, to an existing live collaborator, on a live document. Takes effect
+-- immediately. Demotes before it promotes, because access_grants_one_owner cannot be
+-- deferred.
+create function public._m_grant_transfer_ownership(p_user uuid, p_payload jsonb, p_base_version int)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_doc uuid := public._m_uuid(p_payload, 'resourceId');
+  v_target uuid := public._m_uuid(p_payload, 'toPrincipalId');
+begin
+  perform public._m_owned_live_document(p_user, v_doc);
+  if v_target = p_user or not public.has_role(v_target, 'document', v_doc, 'viewer') then
+    raise exception 'invalid: the new owner must be a current collaborator';
+  end if;
+  update public.access_grants
+  set role = 'editor', version = version + 1, updated_at = now()
+  where resource_type = 'document' and resource_id = v_doc
+    and principal_type = 'user' and principal_id = p_user and revoked_at is null;
+  update public.access_grants
+  set role = 'owner', source_link_id = null, version = version + 1, updated_at = now()
+  where resource_type = 'document' and resource_id = v_doc
+    and principal_type = 'user' and principal_id = v_target and revoked_at is null;
+  return jsonb_build_object('status', 'applied');
+end;
+$$;
+
 insert into public.mutation_ops (op, fn) values
   ('document.create', 'public._m_document_create'),
   ('document.update', 'public._m_document_update'),
   ('document.trash', 'public._m_document_trash'),
   ('document.restore', 'public._m_document_restore'),
+  ('document.purge', 'public._m_document_purge'),
   ('userState.set', 'public._m_user_state_set'),
-  ('userState.touch', 'public._m_user_state_touch');
+  ('userState.touch', 'public._m_user_state_touch'),
+  ('grant.set', 'public._m_grant_set'),
+  ('grant.revoke', 'public._m_grant_revoke'),
+  ('grant.leave', 'public._m_grant_leave'),
+  ('grant.transferOwnership', 'public._m_grant_transfer_ownership');
 
 -- Dispatcher ---------------------------------------------------------------------------
 
@@ -397,8 +647,15 @@ insert into public.mutation_ops (op, fn) values
 -- mutation runs in its own savepoint (the inner block), and the owner rule is checked
 -- right after it, so a rejected mutation never aborts the batch. Every result carries
 -- the current row (change_seq is null for rows written here: it is stamped at commit).
--- Input:  [{ mutation_id, op, payload, base_version }]
+-- Input:  [{ mutation_id, op, payload, base_version }], at most 100 (the client sends 50)
 -- Output: [{ mutation_id, status: 'applied' | 'rejected', reason?, row }], same order.
+--
+-- The caller comes from _require_user, so a missing or tombstoned profile is refused.
+-- Each mutation_id is claimed before its op runs: a retry that arrives while the original
+-- is still running waits on the claim and then returns the stored result, instead of
+-- applying the mutation a second time. Transient errors (serialization failure, deadlock,
+-- lock timeout) fail the whole call so the client retries it, instead of being stored as
+-- a permanent 'invalid'.
 create function public.apply_mutations(p_batch jsonb)
 returns jsonb
 language plpgsql
@@ -406,7 +663,7 @@ security definer
 set search_path = ''
 as $$
 declare
-  v_user uuid := auth.uid();
+  v_user uuid := public._require_user();
   v_m jsonb;
   v_mutation_id uuid;
   v_op text;
@@ -422,11 +679,8 @@ declare
   v_message text;
   v_constraint text;
 begin
-  if v_user is null then
-    raise exception 'forbidden';
-  end if;
-  if jsonb_typeof(p_batch) is distinct from 'array' then
-    raise exception 'invalid: batch must be an array';
+  if jsonb_typeof(p_batch) is distinct from 'array' or jsonb_array_length(p_batch) > 100 then
+    raise exception 'invalid: batch must be an array of at most 100 mutations';
   end if;
 
   for v_m in select value from jsonb_array_elements(p_batch) loop
@@ -445,12 +699,17 @@ begin
       continue;
     end if;
 
-    -- Replay: return the stored result, but never someone else's (R5).
-    select * into v_stored from public.applied_mutations where mutation_id = v_mutation_id;
-    if found then
+    -- Claim the mutation_id. If another transaction holds an uncommitted claim, this
+    -- waits for it; once that commits, nothing is inserted and its result is returned.
+    insert into public.applied_mutations (mutation_id, user_id, result)
+    values (v_mutation_id, v_user, '{"status": "pending"}'::jsonb)
+    on conflict (mutation_id) do nothing;
+    if not found then
+      select * into v_stored from public.applied_mutations where mutation_id = v_mutation_id;
       if v_stored.user_id = v_user then
         v_result := v_stored.result;
       else
+        -- Never someone else's result (R5).
         v_result := jsonb_build_object('mutation_id', v_mutation_id, 'status', 'rejected',
           'reason', 'invalid', 'row', null);
       end if;
@@ -476,6 +735,8 @@ begin
         set constraints public.access_grants_owner_check, public.documents_owner_check immediate;
         set constraints public.access_grants_owner_check, public.documents_owner_check deferred;
       exception
+        when transaction_rollback or lock_not_available then
+          raise;  -- transient: fail the call so the client retries the batch
         when unique_violation then
           get stacked diagnostics v_constraint = constraint_name;
           v_status := 'rejected';
@@ -504,9 +765,7 @@ begin
     if v_reason is not null then
       v_result := v_result || jsonb_build_object('reason', v_reason);
     end if;
-    insert into public.applied_mutations (mutation_id, user_id, result)
-    values (v_mutation_id, v_user, v_result)
-    on conflict (mutation_id) do nothing;
+    update public.applied_mutations set result = v_result where mutation_id = v_mutation_id;
     v_results := v_results || jsonb_build_array(v_result);
   end loop;
 
@@ -516,5 +775,5 @@ $$;
 
 -- Privileges ---------------------------------------------------------------------------
 
-revoke execute on all functions in schema public from public, anon, authenticated;
 grant execute on function public.apply_mutations(jsonb) to authenticated;
+grant execute on function public.purge_document(uuid) to service_role;

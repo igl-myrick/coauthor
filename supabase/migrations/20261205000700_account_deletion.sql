@@ -1,38 +1,7 @@
--- Account deletion (spec §2 "Account deletion", §8): a read-only preview of what deleting
--- an account would do, and the cleanup that does it. The cleanup runs in the same
--- transaction as the deletion of the Auth user (wired up by a later migration), so it
+-- Account deletion (spec §2 "Account deletion", §4.2, §7.2, §8): a read-only preview of
+-- what deleting an account would do, and the cleanup that does it. The cleanup runs in
+-- the same transaction as the deletion of the Auth user (the trigger at the end), so it
 -- either all happens or none of it does.
-
--- Changes from the previous version: volatile, and the caller's profile is read with
--- for key share. delete_account_data locks the profile for update first, so a write that
--- passed this check finishes before the deletion goes on (and the deletion sees what it
--- wrote), and one that arrives during the deletion waits, then re-reads the committed
--- tombstone and is refused. In a read-only transaction (PostgREST runs RPCs on stable
--- functions in one) row locks are not allowed, so the check is a plain read there: such a
--- caller cannot write, so it needs no serialising with the deletion.
-create or replace function public._require_user()
-returns uuid
-language plpgsql
-volatile
-set search_path = ''
-as $$
-begin
-  if auth.uid() is null then
-    raise exception 'forbidden';
-  end if;
-  if current_setting('transaction_read_only') = 'on' then
-    perform 1 from public.profiles where id = auth.uid() and deleted_at is null;
-  else
-    perform 1 from public.profiles
-    where id = auth.uid() and deleted_at is null
-    for key share;
-  end if;
-  if not found then
-    raise exception 'forbidden';
-  end if;
-  return auth.uid();
-end;
-$$;
 
 -- Shared (spec §2): the document is live and a principal other than p_owner holds a live
 -- grant on it. Pending invites, unredeemed share links and trashed documents never count.
@@ -116,6 +85,8 @@ $$;
 
 -- Deletes p_user's account data, or raises account_has_shared_documents and changes
 -- nothing. A missing or already tombstoned profile is a no-op, so a retry is harmless.
+-- The tombstone's display name is "Unknown user", how the app shows anyone it cannot
+-- name (maintainer decision, 2026-12-03).
 --
 -- Concurrency: locks are taken profile first, then the owned documents, each in its own
 -- statement, and the sharing check runs in a later one with a fresh read-committed
@@ -148,7 +119,7 @@ declare
   v_owned uuid[];
   v_doc uuid;
 begin
-  -- For update conflicts with _require_user's key share: see Concurrency above.
+  -- For update conflicts with _require_user's key share.
   select deleted_at into v_deleted_at from public.profiles where id = p_user
   for update;
   if not found or v_deleted_at is not null then
@@ -192,74 +163,13 @@ begin
   delete from public.document_user_state where user_id = p_user;
 
   update public.profiles
-  set deleted_at = now(), display_name = 'Deleted user', avatar_url = null, email = null,
+  set deleted_at = now(), display_name = 'Unknown user', avatar_url = null, email = null,
       updated_at = now()
   where id = p_user;
 end;
 $$;
 
--- Changes from the previous version: the matched profile is read with for key share, so an
--- invite for a user whose account deletion is running (delete_account_data holds the
--- profile for update) waits, then re-reads the committed tombstone. Its email is gone, so
--- the address matches no one and a pending invite is made instead of a grant the deletion
--- would have missed. Lock order: the caller's profile, the document, then the invitee's
--- profile; the deletion never locks a document the invitee does not own, so no cycle.
-create or replace function public.create_invite(p_resource_id uuid, p_email extensions.citext, p_role text)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_user uuid := public._require_user();
-  v_email extensions.citext := btrim(coalesce(p_email::text, ''))::extensions.citext;
-  v_matches uuid[];
-  v_id uuid;
-begin
-  perform public._check_sharing_role(p_role);
-  if v_email::text !~ '^[^@[:space:]]+@[^@[:space:]]+$' then
-    raise exception 'invalid';
-  end if;
-  perform public._m_owned_live_document(v_user, p_resource_id);
-
-  -- An aggregate cannot take a row lock, so the matches are collected with array().
-  v_matches := array(
-    select p.id
-    from public.profiles p
-    join auth.users u on u.id = p.id
-    where p.email operator(extensions.=) v_email and u.email_confirmed_at is not null
-    for key share of p
-  );
-
-  if cardinality(v_matches) > 1 then
-    raise exception 'ambiguous_email';
-  end if;
-  if cardinality(v_matches) = 1 then
-    if public.has_role(v_matches[1], 'document', p_resource_id, 'owner') then
-      raise exception 'owner_rule';
-    end if;
-    v_id := public._set_user_grant(p_resource_id, v_matches[1], p_role, v_user, null);
-    return jsonb_build_object('kind', 'grant', 'grant_id', v_id);
-  end if;
-
-  insert into public.invites as i (resource_type, resource_id, email, role, invited_by)
-  values ('document', p_resource_id, v_email, p_role, v_user)
-  on conflict (resource_type, resource_id, email) do update
-  set role = excluded.role,
-      invited_by = excluded.invited_by,
-      created_at = now(),
-      expires_at = now() + interval '30 days',
-      accepted_at = null,
-      accepted_by = null,
-      revoked_at = null
-  returning id into v_id;
-  return jsonb_build_object('kind', 'invite', 'invite_id', v_id);
-end;
-$$;
-
--- Privileges ---------------------------------------------------------------------------
--- The preview is for the signed-in user; the rest is server-only.
-
+-- Privileges: the preview is for the signed-in user; the rest is server-only.
 revoke execute on function
   public._is_shared_document(uuid, uuid),
   public._account_deletion_preview(uuid),
@@ -268,3 +178,38 @@ revoke execute on function
   from public, anon, authenticated, service_role;
 grant execute on function public._account_deletion_preview(uuid) to service_role;
 grant execute on function public.account_deletion_preview() to authenticated;
+
+-- Runs the cleanup whenever an Auth user is deleted ----------------------------------------
+--
+-- This trigger is why a deletion from the Supabase dashboard, or from GoTrue's admin API,
+-- gets the same checks as the app's own flow: delete_account_data refuses while the user
+-- owns a shared document (the whole delete then rolls back), and otherwise purges, revokes
+-- and tombstones the profile in the same transaction as the Auth row's deletion.
+--
+-- It fires only on a hard delete. GoTrue's soft delete (the admin API's
+-- should_soft_delete: true) updates the auth.users row instead of deleting it, so this
+-- trigger does not run and no cleanup happens: the deletion endpoint must hard-delete
+-- (spec §7.2).
+--
+-- Security definer because supabase_auth_admin, which GoTrue deletes as, has no execute
+-- right on delete_account_data. A trigger function needs no execute right to fire, so no
+-- role is granted one: the revoke below leaves only its owner able to call it directly
+-- (Supabase's default privileges would otherwise give service_role execute).
+create function public._on_auth_user_delete()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform public.delete_account_data(old.id);
+  return old;
+end;
+$$;
+
+revoke execute on function public._on_auth_user_delete()
+  from public, anon, authenticated, service_role;
+
+create trigger account_cleanup_on_delete
+  before delete on auth.users
+  for each row execute function public._on_auth_user_delete();

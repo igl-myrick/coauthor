@@ -1,13 +1,8 @@
--- Scheduled jobs take their clock, retention and scope as arguments (spec §6.5, §6.6).
+-- Scheduled jobs: purge documents left in Trash for 30 days, and hard-delete tombstones
+-- past the 180-day sync horizon (spec §2 lifecycle, §6.5, §6.6).
 --
--- The jobs used to read now() and act on every row in the database, so a test could only
--- backdate rows and assert "at least n". Now pg_cron passes now() and the retention
--- periods, and a caller can limit a run to some documents and users. Behaviour under
--- pg_cron is unchanged. Earlier migrations are never edited; the functions they created
--- are replaced here.
-
-drop function public.purge_expired_trash();
-drop function public.cleanup_tombstones(interval);
+-- Both jobs take their clock, retention and scope as arguments: pg_cron passes now() and
+-- the retention periods, and tests pass a fixed time and their own documents and users.
 
 -- Purges every document trashed before p_now - p_retention. With p_document_ids, only
 -- those documents are considered. Returns how many it purged.
@@ -47,7 +42,8 @@ $$;
 -- documents on those documents are considered; with p_user_ids, only those users'
 -- applied_mutations. Then raises sync_horizon to the highest change_seq among the deleted
 -- grants and documents (never lowering it), in the same transaction, so a client whose
--- cursor is older does a full pull instead of missing a deletion.
+-- cursor is older does a full pull instead of missing a deletion. Profile tombstones are
+-- never deleted (spec §4.2).
 --
 -- Returns what it deleted, and the sync horizon after the run.
 create function public.cleanup_tombstones(
@@ -123,7 +119,6 @@ revoke execute on function
   from public, anon, authenticated;
 
 -- Daily, at quiet hours (UTC), with the retention periods of spec §6.5 and §6.6.
--- Scheduling by name replaces the existing job of that name.
 select cron.schedule('coauthor-purge-expired-trash', '15 3 * * *',
   $cmd$select public.purge_expired_trash(now(), interval '30 days')$cmd$);
 select cron.schedule('coauthor-cleanup-tombstones', '45 3 * * *',

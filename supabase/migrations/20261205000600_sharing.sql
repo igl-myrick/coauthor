@@ -72,21 +72,6 @@ grant select (id, resource_type, resource_id, role, created_by, created_at, expi
 
 -- Helpers ------------------------------------------------------------------------------
 
--- The signed-in caller, or 'forbidden'.
-create function public._require_user()
-returns uuid
-language plpgsql
-stable
-set search_path = ''
-as $$
-begin
-  if auth.uid() is null then
-    raise exception 'forbidden';
-  end if;
-  return auth.uid();
-end;
-$$;
-
 -- The document (any state but missing), when the caller owns it. For managing invites
 -- and links, which the owner may still tidy up on a trashed document.
 create function public._owned_document(p_user uuid, p_id uuid)
@@ -154,10 +139,18 @@ $$;
 
 -- Invites ------------------------------------------------------------------------------
 
--- Owner only. If exactly one user with a confirmed email matches, they get the role
--- directly (like grant.set); if none does, a pending invite is stored (or a previous one
--- for that email revived). Several matches are ambiguous: the owner then picks one from
+-- Owner only. The email is trimmed before it is matched or stored, and must look like an
+-- address. If exactly one user with a confirmed email matches, they get the role directly
+-- (like grant.set); if none does, a pending invite is stored (or a previous one for that
+-- email revived). Several matches are ambiguous: the owner then picks one from
 -- search_profiles and uses grant.set.
+--
+-- The matched profile is read with for key share, so an invite for a user whose account
+-- deletion is running (delete_account_data holds the profile for update) waits, then
+-- re-reads the committed tombstone. Its email is gone, so the address matches no one and a
+-- pending invite is made instead of a grant the deletion would have missed. Lock order:
+-- the caller's profile, the document, then the invitee's profile; the deletion never locks
+-- a document the invitee does not own, so no cycle.
 create function public.create_invite(p_resource_id uuid, p_email extensions.citext, p_role text)
 returns jsonb
 language plpgsql
@@ -166,19 +159,24 @@ set search_path = ''
 as $$
 declare
   v_user uuid := public._require_user();
+  v_email extensions.citext := btrim(coalesce(p_email::text, ''))::extensions.citext;
   v_matches uuid[];
   v_id uuid;
 begin
   perform public._check_sharing_role(p_role);
-  if p_email is null or btrim(p_email::text) = '' then
+  if v_email::text !~ '^[^@[:space:]]+@[^@[:space:]]+$' then
     raise exception 'invalid';
   end if;
   perform public._m_owned_live_document(v_user, p_resource_id);
 
-  select coalesce(array_agg(p.id), '{}') into v_matches
-  from public.profiles p
-  join auth.users u on u.id = p.id
-  where p.email operator(extensions.=) p_email and u.email_confirmed_at is not null;
+  -- An aggregate cannot take a row lock, so the matches are collected with array().
+  v_matches := array(
+    select p.id
+    from public.profiles p
+    join auth.users u on u.id = p.id
+    where p.email operator(extensions.=) v_email and u.email_confirmed_at is not null
+    for key share of p
+  );
 
   if cardinality(v_matches) > 1 then
     raise exception 'ambiguous_email';
@@ -192,7 +190,7 @@ begin
   end if;
 
   insert into public.invites as i (resource_type, resource_id, email, role, invited_by)
-  values ('document', p_resource_id, p_email, p_role, v_user)
+  values ('document', p_resource_id, v_email, p_role, v_user)
   on conflict (resource_type, resource_id, email) do update
   set role = excluded.role,
       invited_by = excluded.invited_by,
@@ -248,7 +246,9 @@ $$;
 
 -- Called after sign-in. Converts every live, unexpired invite for the caller's confirmed
 -- email into a grant (never lowering a role they already have). Returns how many
--- invites were accepted.
+-- invites were accepted. Each invite's document is share-locked too, so a concurrent
+-- ownership transfer to this user cannot be overwritten on the strength of a stale role
+-- check.
 create function public.accept_pending_invites()
 returns int
 language plpgsql
@@ -272,6 +272,7 @@ begin
     where i.email operator(extensions.=) v_email and i.accepted_at is null and i.revoked_at is null
       and i.expires_at > now() and d.purged_at is null
     for update of i
+    for share of d
   loop
     if not public.has_role(v_user, v_invite.resource_type, v_invite.resource_id, v_invite.role) then
       perform public._set_user_grant(
@@ -360,9 +361,15 @@ begin
 end;
 $$;
 
--- Any signed-in user. Gives the caller the link's role (creating or reviving their
--- grant, or raising a lower role, never lowering one), sourced from the link. Returns
--- the document ID; the client then pulls.
+-- Any signed-in user. Gives the caller the link's role (creating or reviving their grant,
+-- or raising a lower role, never lowering one), sourced from the link. Returns the
+-- document ID; the client then pulls.
+--
+-- A share link never changes a direct grant (maintainer decision, 2026-12-02): a caller
+-- with a live direct grant (no source_link_id) just gets the document ID back, and the
+-- owner raises roles directly. So revoking a link never takes away access the owner gave
+-- directly. A grant from another link can still be raised, and becomes sourced from this
+-- link.
 create function public.redeem_share_link(p_token text)
 returns uuid
 language plpgsql
@@ -388,6 +395,14 @@ begin
   end if;
   if v_link.revoked_at is not null or v_link.expires_at <= now() then
     raise exception 'not_found';
+  end if;
+  if exists (
+    select 1 from public.access_grants
+    where resource_type = 'document' and resource_id = v_doc.id
+      and principal_type = 'user' and principal_id = v_user
+      and revoked_at is null and source_link_id is null
+  ) then
+    return v_doc.id;
   end if;
   if not public.has_role(v_user, 'document', v_doc.id, v_link.role) then
     perform public._set_user_grant(v_doc.id, v_user, v_link.role, v_link.created_by, v_link.id);
@@ -421,9 +436,9 @@ $$;
 
 -- Profile search (§8) ------------------------------------------------------------------
 
--- Sharing search, at most 10 results, never the caller. An exact email (any case) finds
--- anyone, possibly several profiles; names and partial emails only match people the
--- caller already shares a document with.
+-- Sharing search, at most 10 results, never the caller and never a tombstone. An exact
+-- email (any case) finds anyone, possibly several profiles; names and partial emails only
+-- match co-users (private.profile_visibility).
 create function public.search_profiles(p_query text)
 returns setof jsonb
 language plpgsql
@@ -445,48 +460,22 @@ begin
                               'email', p.email, 'avatar_url', p.avatar_url)
     from public.profiles p
     where p.id <> v_user
+      and p.deleted_at is null
       and (p.email operator(extensions.=) v_query::extensions.citext
-           or (private.shares_document_with(p.id)
+           or (exists (
+                 select 1 from private.profile_visibility v
+                 where v.viewer_id = v_user and v.profile_id = p.id and v.via = 'co_user'
+               )
                and (p.display_name ilike v_pattern or p.email::text ilike v_pattern)))
     order by (p.email operator(extensions.=) v_query::extensions.citext) desc, p.display_name, p.id
     limit 10;
 end;
 $$;
 
--- Purge now revokes links and invites directly (replaces the to_regclass guard) -----------
-
-create or replace function public.purge_document(p_document_id uuid)
-returns void
-language plpgsql
-security definer
-set search_path = ''
-as $$
-begin
-  update public.documents
-  set purged_at = now(), title = '', updated_at = now()
-  where id = p_document_id and purged_at is null;
-  if not found then
-    return;
-  end if;
-  delete from public.document_content where document_id = p_document_id;
-  update public.access_grants
-  set revoked_at = now(), version = version + 1, updated_at = now()
-  where resource_type = 'document' and resource_id = p_document_id and revoked_at is null;
-  delete from public.document_user_state where document_id = p_document_id;
-  update public.share_links set revoked_at = now()
-  where resource_type = 'document' and resource_id = p_document_id and revoked_at is null;
-  update public.invites set revoked_at = now()
-  where resource_type = 'document' and resource_id = p_document_id and revoked_at is null;
-end;
-$$;
-
 -- Privileges ---------------------------------------------------------------------------
 
-revoke execute on all functions in schema public from public, anon, authenticated;
 revoke execute on all functions in schema private from public, anon, authenticated;
 grant execute on function
-  public.apply_mutations(jsonb),
-  public.pull_changes(bigint, int),
   public.search_profiles(text),
   public.create_invite(uuid, extensions.citext, text),
   public.revoke_invite(uuid),
@@ -500,6 +489,6 @@ grant execute on function
   to authenticated;
 grant execute on function
   private.can_view_document(uuid),
-  private.shares_document_with(uuid),
+  private.can_see_profile(uuid),
   private.is_resource_owner(text, uuid)
   to authenticated;
