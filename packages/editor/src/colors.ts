@@ -1,3 +1,4 @@
+import { parseColorFunction } from './css-color-functions';
 import { CSS_NAMED_COLORS } from './css-named-colors';
 import { channelsToHex, parseAlpha, parseNumberOrPercent, splitColorArgs } from './css-syntax';
 
@@ -73,5 +74,9 @@ export function normalizeCssColor(css: string): string | null {
   const value = css.trim().toLowerCase();
   if (value.startsWith('#')) return parseHex(value);
   if (value.startsWith('rgb')) return parseRgb(value);
+  if (value.includes('(')) {
+    const rgb = parseColorFunction(value);
+    return rgb === null ? null : channelsToHex(...rgb);
+  }
   return CSS_NAMED_COLORS[value] ?? null;
 }
