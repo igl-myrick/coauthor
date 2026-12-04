@@ -1,7 +1,14 @@
 import type { AnyExtension } from '@tiptap/core';
 import { describe, expect, it } from 'vitest';
-import { contentExtensions, contentSchema } from './content-extensions';
+import { CONTENT_SCHEMA_VERSION, contentExtensions, contentSchema } from './content-extensions';
 import { EVERY_FEATURE_DOC } from './test-fixtures';
+
+// The inventory tests below pin version 1 of the schema. Adding a node, mark or attribute means
+// updating them AND incrementing CONTENT_SCHEMA_VERSION here and in content-extensions.ts, so
+// outdated clients become read-only instead of destroying the addition (docs/adr/0004).
+it('is schema version 1', () => {
+  expect(CONTENT_SCHEMA_VERSION).toBe(1);
+});
 
 /** The configured heading levels, read from the StarterKit inside `contentExtensions`. */
 function headingLevels(extensions: AnyExtension[]): unknown {
@@ -10,9 +17,8 @@ function headingLevels(extensions: AnyExtension[]): unknown {
   return options?.heading?.levels;
 }
 
-// Backward compatibility (CLAUDE.md "Collaboration rules"): adding nodes, marks or optional
-// attributes is fine; renaming or removing any of these needs an approved migration plan.
-// Change this test only to add.
+// Backward compatibility (CLAUDE.md "Collaboration rules"): renaming or removing any of these
+// needs an approved migration plan. Adding one also bumps CONTENT_SCHEMA_VERSION (see above).
 it('has exactly the V1 nodes', () => {
   expect(Object.keys(contentSchema.nodes).sort()).toEqual([
     'blockquote',

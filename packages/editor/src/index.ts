@@ -3,4 +3,9 @@ export { HighlightColor, parseHighlightColor, renderHighlightColor } from './hig
 export { parseTextColor, renderTextColor, TextColor, TextStyleWithColor } from './text-color';
 export type { ColorElement } from './color-attribute';
 export { isAllowedLinkUri } from './links';
-export { CONTENT_FIELD, contentExtensions, contentSchema } from './content-extensions';
+export {
+  CONTENT_FIELD,
+  CONTENT_SCHEMA_VERSION,
+  contentExtensions,
+  contentSchema,
+} from './content-extensions';
