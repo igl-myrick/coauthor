@@ -1,8 +1,9 @@
 // Which reason wins when a write fails for several at once. Every op on an existing
 // document checks in this order: the payload (invalid), the document (not_found, purged),
 // the caller's role (forbidden), then the document's state (trashed), then the op's own
-// rules. So a caller without access learns that a document is missing or purged (a
-// tombstone its former collaborators receive anyway), but never that it is trashed.
+// rules. So a caller without access never learns that a document is trashed. A purged
+// document is purged only to its owner and former collaborators, who may hold it
+// locally; to anyone else it is not_found, like a missing one.
 import { describe, expect, it } from 'vitest';
 import type { PushEntry, RejectionReason } from '@coauthor/shared';
 import { asUser, createUser, newId, seedDocument, seedGrant, sql } from './harness';
@@ -57,12 +58,30 @@ describe('reason precedence in apply_mutations', () => {
     );
   });
 
-  it('a purged document is purged for every op, whoever asks', async () => {
-    const [owner, stranger, other] = [await createUser(), await createUser(), await createUser()];
+  it('a purged document is purged to its owner and former collaborators, not_found to strangers', async () => {
+    const [owner, former, stranger, other] = [
+      await createUser(),
+      await createUser(),
+      await createUser(),
+      await createUser(),
+    ];
     const { docId } = await seedDocument(owner);
+    await seedGrant(docId, former, 'editor');
     await sql`select public.purge_document(${docId})`;
     expect(await reasons(owner, await everyOpOn(docId, other))).toEqual(tenTimes('purged'));
-    expect(await reasons(stranger, await everyOpOn(docId, other))).toEqual(tenTimes('purged'));
+    expect(await reasons(former, await everyOpOn(docId, other))).toEqual(tenTimes('purged'));
+    expect(await reasons(stranger, await everyOpOn(docId, other))).toEqual(tenTimes('not_found'));
+  });
+
+  it('a purged document is not_found to strangers in the sharing RPCs too', async () => {
+    const [owner, stranger] = [await createUser(), await createUser()];
+    const { docId } = await seedDocument(owner);
+    await sql`select public.purge_document(${docId})`;
+    await expect(createInvite(stranger, docId, 'a@example.com', 'viewer')).rejects.toThrow(
+      /^not_found/,
+    );
+    await expect(createLink(stranger, docId, 'viewer')).rejects.toThrow(/^not_found/);
+    await expect(createLink(owner, docId, 'viewer')).rejects.toThrow(/^purged/);
   });
 
   it('an invalid payload wins over a missing document', async () => {
