@@ -41,7 +41,7 @@ Read the relevant section before working in its area. This file holds the rules;
 | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Adding, removing, substituting, or upgrading any dependency       | **Ask first** and wait for approval                                                                                                                                              |
 | Database migration (tables, columns, RLS policies, RPC functions) | **Notify before writing it.** Never run `supabase db push` or apply migrations to a remote project. When the task is done, tell the maintainer the migration needs to be pushed. |
-| Tiptap/ProseMirror schema change (nodes, marks, attributes)       | **Notify before making it**, and explain backward compatibility (see "Collaboration rules")                                                                                      |
+| Tiptap/ProseMirror schema change (nodes, marks, attributes)       | **Notify before making it**, and explain backward compatibility and the schema version (see "Collaboration rules")                                                               |
 | Electron security settings (see "Electron rules")                 | **Ask first.** Never weaken them to make something work.                                                                                                                         |
 | Anything requiring work outside the task's scope                  | **Stop and ask**                                                                                                                                                                 |
 
@@ -152,7 +152,11 @@ Any change to a synced entity requires all of:
 
 Each document has two Yjs docs (content and comments), and the document lifecycle (trash, restore, purge) decides when local content is kept or cleared. Both are defined in the spec, §2 and §7. These rules always apply:
 
-- **Schema changes must be backward compatible.** Clients run different app versions against the same documents (offline devices, staggered updates). Adding node types or optional attributes is fine. Renaming or removing nodes, marks, or attributes requires an explicit migration plan approved by the maintainer.
+- **Schema changes must be backward compatible.** Clients run different app versions against the same documents (offline devices, staggered updates), and an outdated client deletes node types and strips attributes it doesn't know (`docs/adr/0004-schema-additions-lock-out-outdated-clients.md`). So:
+  - Adding a node type, a mark type, or an attribute increments `CONTENT_SCHEMA_VERSION` in `packages/editor`, in the same change. Outdated clients then become read-only until they update.
+  - A new value for an existing attribute needs no increment only if older clients already handle unknown values harmlessly (as with `preset:<name>` colors).
+  - Renaming or removing nodes, marks, or attributes requires an explicit migration plan approved by the maintainer.
+  - Every editor sets Tiptap's `enableContentCheck` and handles `contentError` by making the editor non-editable, never by discarding content.
 - **Never write document content outside the Yjs update path.** No direct database writes of document state; no replacing a document's content wholesale on the client.
 - **Content persistence goes through the `packages/editor` interface** (`attachPersistence(doc, docId)`, `clearPersistence(docId)`, and `clearAllPersistence()` for sign-out; spec §5). Do not import `y-indexeddb` elsewhere.
 - **Purge, revocation, and leaving clear local content** for both Yjs docs via `clearPersistence`. Trashing does not; see spec §2.
