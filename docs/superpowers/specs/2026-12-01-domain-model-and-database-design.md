@@ -104,7 +104,7 @@ A user can delete their account. It is immediate and irreversible; there is no g
 - **Shared documents block it.** A document is **shared** when it is live and at least one principal other than the owner holds a live grant on it. While the user owns any shared document, account deletion is refused and the UI lists those documents. The way out is to transfer each one, or to revoke every collaborator (which makes it unshared). Pending invites and unredeemed share links do not make a document shared.
 - **Unshared documents are purged.** Every other document the user owns, live or trashed, is purged (§6.6) as part of the deletion. A trashed document never blocks, even if it had collaborators: only the owner can see it, and they could already "Delete forever" it. Purge revokes its invites and share links.
 - **Access to other people's documents ends.** Every grant the user holds on documents they don't own is revoked, as if they had left, and their personal state is deleted.
-- **The profile becomes a tombstone.** Their profile row is kept forever with `deleted_at` set, the display name replaced by "Deleted user", and avatar and email cleared (§4.2). Grants they gave, invites they sent, and share links they created keep pointing at it. Their comments on other people's documents stay, shown as by "Deleted user" (§7.4). Their content edits stay part of those documents.
+- **The profile becomes a tombstone.** Their profile row is kept forever with `deleted_at` set, the display name replaced by "Unknown user", and avatar and email cleared (§4.2). Grants they gave, invites they sent, and share links they created keep pointing at it. Their comments on other people's documents stay, shown as by "Unknown user" (§7.4). Their content edits stay part of those documents.
 - **Copies** other users made of the user's documents are independent documents and are unaffected.
 - **Atomic.** The check for shared documents and all of the above happen in the same transaction as the deletion of the Supabase Auth user (§7.2), so a document shared mid-deletion makes the deletion fail rather than slip through.
 - **Online only**, like the RPCs in §8. It is not a metadata write and does not go through the outbox.
@@ -190,9 +190,10 @@ create table profiles (
 create index on profiles (email);
 ```
 
-- **Tombstones.** Account deletion (§2) turns the profile into a tombstone: `deleted_at = now()`, `display_name = 'Deleted user'`, `avatar_url` and `email` null, `change_seq` stamped. A tombstone is never hard-deleted (§6.5 does not touch profiles), so the columns that name a user (`documents.deleted_by`, `access_grants.granted_by`, `invites.invited_by` and `accepted_by`, `share_links.created_by`) never block a deletion and need no `on delete` rule. For the same reason `profiles.id` has no foreign key to `auth.users`: the Auth row is deleted, the profile row stays.
+- **Tombstones.** Account deletion (§2) turns the profile into a tombstone: `deleted_at = now()`, `display_name = 'Unknown user'`, `avatar_url` and `email` null, `change_seq` stamped. A tombstone is never hard-deleted (§6.5 does not touch profiles), so the columns that name a user (`documents.deleted_by`, `access_grants.granted_by`, `invites.invited_by` and `accepted_by`, `share_links.created_by`) never block a deletion and need no `on delete` rule. For the same reason `profiles.id` has no foreign key to `auth.users`: the Auth row is deleted, the profile row stays.
 - **A tombstoned or missing profile is refused everywhere.** `apply_mutations`, `pull_changes`, every RPC in §8, and the Hocuspocus server's `onAuthenticate` reject a caller whose profile is missing or has `deleted_at` set (`forbidden`). This covers access tokens issued before the deletion. `search_profiles` never returns tombstones.
 
+- **Unknown user.** The client shows any profile that is a tombstone, or that it does not have, as "Unknown user". It decides from `deleted_at` or absence, not from `display_name` (maintainer decision, 2026-12-03). A device can lack a profile for a harmless reason, such as one not pulled yet. It can also lack one because the grant rows that named a deleted user were hard-deleted after 180 days (§6.5), after which a full pull never sends their tombstone. Both cases look the same, so the server does not keep those grants.
 - Created by a trigger on `auth.users` insert, from OAuth metadata. The ID comes from Supabase Auth (the one synced entity whose ID is not client-generated).
 - Identity **(call)**: rely on Supabase's automatic identity linking (on by default), so signing in with Google and GitHub using the same verified email yields one user. `email` is **not** unique: Supabase links identities only on a verified email, so an unverified OAuth email matching an existing user produces a second `auth.users` row, and a unique index would make the profile trigger fail and block that sign-in. Invites match only a confirmed email (`auth.users.email_confirmed_at is not null`), and `search_profiles` (§8) must handle more than one exact email match.
 - Read-only to clients in V1; refreshed from OAuth metadata on sign-in **(call)**.
@@ -354,15 +355,22 @@ create function has_role(p_user uuid, p_resource_type text, p_resource_id uuid, 
   returns boolean ...;
 ```
 
-- `effective_role` reads live grants only. In V2 this is the one place that learns about group principals and project inheritance.
-- RLS policies, every RPC, and the Hocuspocus server (by calling these functions over its Postgres connection) use these functions. **No other code computes a role.**
+- The rule itself lives in two views in schema `private` (ADR 0002). Clients cannot read them.
+  - `private.access`: one row per **user with access** per resource, with their role. In V1, these are the user's own live grants. In V2 this is the one place that learns about group principals and project inheritance, and `effective_role` takes the highest role when a user reaches a resource more than one way.
+  - `private.profile_visibility`: which profiles a viewer may see, and why (`via`):
+    - `self`: their own profile;
+    - `co_user`: users with access to a resource the viewer can access;
+    - `named`: anyone a grant on such a resource names as its principal or `granted_by`, revoked grants included.
+- `effective_role` reads `private.access`. RLS policies, every RPC, and the Hocuspocus server (over its Postgres connection) call these functions, and pull and the profile RLS policy read the views. **No other code computes a role or decides access.**
+- Grant-holder questions (is a document shared, which grants are on it) stay plain reads of `access_grants`, because they ask who holds a grant, not who can access.
+- The rule is held in views, not functions, so Postgres inlines them and a point lookup reaches the indexes (ADR 0002).
 - Document state (trashed or purged) is checked separately by callers, because the owner can still see and read a trashed document in Trash.
 
 ### 4.11 RLS summary
 
 | Table                                                 | select (authenticated)                                               | insert / update / delete |
 | ----------------------------------------------------- | -------------------------------------------------------------------- | ------------------------ |
-| `profiles`                                            | own row, or users sharing a live grant on any common document        | none                     |
+| `profiles`                                            | own row, or any profile in `private.profile_visibility` (§4.10)      | none                     |
 | `documents`                                           | live grant on it                                                     | none (RPC only)          |
 | `access_grants`                                       | own grants, or any grant on a document where caller has a live grant | none (RPC only)          |
 | `document_user_state`                                 | own rows                                                             | none (RPC only)          |
@@ -464,7 +472,7 @@ The rows a user receives:
 2. For each of their live grants that is new or changed since the cursor: the full document row and **all** grants on it, regardless of `change_seq`. A newly shared document has older sequence numbers than the cursor, so they must be sent in full.
 3. Document rows and grants with `change_seq > cursor` on documents where they hold a live grant, including trashed rows and purge tombstones. A purged document goes in `removed`.
 4. Their own `document_user_state` with `change_seq > cursor`.
-5. Profiles: the user's own profile and every visible principal's profile whose `change_seq > cursor`, **plus** the profile of every principal named by a grant returned in this page under rules 1–3, regardless of the profile's `change_seq`. (A newly added collaborator's profile usually has an older `change_seq` than the cursor; the cursor alone cannot tell what is new to this client.) A profile tombstone (§4.2) reaches collaborators this way: account deletion revokes the user's grants in the same transaction, and those revoked grants name the profile. A tombstone also goes to every user holding a live grant on a document the deleted user ever held a grant on, revoked grants included, so a user who left a document before deleting their account still shows as "Deleted user" on their comments there (maintainer decision, 2026-12-03). Only tombstones widen: a live user's profile changes reach only the users they share a live grant with. The client replaces its cached profile with the tombstone.
+5. Profiles, all taken from `private.profile_visibility` (§4.10), so pull sends exactly the profiles RLS lets the user read. These are the user's own profile and every co-user's profile whose `change_seq > cursor`, **plus** the visible profile of every principal named by a grant returned in this page under rules 1–3, as its principal or its `granted_by`, regardless of the profile's `change_seq`. (`granted_by` was added by maintainer decision, 2026-12-03, so that a sharer who has since left still has a name on "shared by".) A user's own revoked grant on a document they lost names nobody they can still see, so it sends no one else's profile. (A newly added collaborator's profile usually has an older `change_seq` than the cursor; the cursor alone cannot tell what is new to this client.) A profile tombstone (§4.2) reaches collaborators this way: account deletion revokes the user's grants in the same transaction, and those revoked grants name the profile. A tombstone also goes to every user holding a live grant on a document the deleted user ever held a grant on, revoked grants included, so a user who left a document before deleting their account still shows as "Unknown user" on their comments there (maintainer decision, 2026-12-03). Only tombstones widen: a live user's profile changes reach only the users they share a live grant with. The client replaces its cached profile with the tombstone.
 
 The client applies each page in one Dexie transaction. For every ID in `removed` it deletes metadata, grants, and personal state, and calls `clearPersistence` for `{id}` and `{id}:comments`. It then deletes every cached profile, other than the user's own, that no grant it still holds names (revoked grants included), so the name and email of someone the user no longer shares anything with do not stay on the device, a deleted account's included (maintainer decision, 2026-12-03). Rows with pending local outbox entries are not overwritten by pulled values until those entries resolve **(call)**. This is safe because each push result carries the current server row (§6.3), which the client applies when the entry resolves.
 
@@ -549,7 +557,7 @@ Y.Map 'threads': threadId → Y.Map {
 ```
 
 - IDs are UUIDv7. `body` is plain text in V1 **(call)**.
-- A deleted account's comments, threads and `resolvedBy` stay as they are, and the UI shows their author from the profile tombstone as "Deleted user" (maintainer decision, 2026-12-02). Erasing their text would mean rewriting the comments `Y.Doc`, which `CLAUDE.md` forbids, so it is not offered.
+- A deleted account's comments, threads and `resolvedBy` stay as they are, and the UI shows their author from the profile tombstone as "Unknown user" (maintainer decision, 2026-12-02; label changed 2026-12-03, §4.2). Erasing their text would mean rewriting the comments `Y.Doc`, which `CLAUDE.md` forbids, so it is not offered.
 - Anchors are Yjs relative positions, not a Tiptap mark, so the content schema is unchanged. The editor renders highlights as decorations.
 - **Known limitation:** the server enforces _who may write_ the comments doc, but not _which threads_ a writer changes. A modified client with commenter rights could edit or delete other people's comments. The UI only allows editing or deleting your own comments, and resolving is allowed for editor+ and the thread author. Server-side validation of comment updates is a possible later hardening.
 
@@ -593,6 +601,7 @@ Any RPC that creates or changes grants stamps `change_seq` so the changes reach 
   - replaying a `mutation_id` returns the same result, and a `document.create` replayed after `applied_mutations` pruning returns `applied`
   - the pull completeness cases in §6.4: new share, revoke, trash, restore, purge, ownership transfer, and profiles of newly added collaborators
   - concurrent writers never produce a skipped `change_seq` (two connections committing interleaved)
+  - for every user in a world built through the RPCs (shared, left, revoked, transferred-then-left, trashed, purged, deleted account), a full pull holds exactly the documents, grants and profiles RLS lets them select; and the access views stay views that plan as index lookups (ADR 0002)
   - share-link revoke cascade
   - `grant.leave` for each non-owner role, and rejection for the owner
   - invite acceptance, and that invites cannot carry the owner role
@@ -660,10 +669,16 @@ Any RPC that creates or changes grants stamps `change_seq` so the changes reach 
 - **Unshared documents are purged**, live or trashed.
 - **Immediate**, with no grace period, after warnings about everything that will be lost and a typed confirmation.
 - **Runs on the Hocuspocus server** (`POST /account/delete`), not a Supabase Edge Function, so the stack is unchanged.
-- **The profile becomes a permanent tombstone** ("Deleted user"); comments stay and show that name.
+- **The profile becomes a permanent tombstone** ("Unknown user" since 2026-12-03, originally "Deleted user"); comments stay and show that name.
 - **Confirmed by signing in again** (2026-12-03). After the typed phrase, the user signs in again with their OAuth provider, and the endpoint refuses a token whose last sign-in is over 5 minutes old (§7.2). An emailed one-time code was considered and rejected: production email from Supabase needs a custom SMTP provider and a verified domain.
 - **The endpoint retries transient failures** (2026-12-03). Because the Auth admin API hides the database error, a failed delete re-runs the preview: blocking documents mean `409`, none mean up to 3 retries, then `503` (§7.2).
 - **Tombstones reach former collaborators** (2026-12-03). Pull also sends a tombstone to everyone on a document the deleted user ever held a grant on (§6.4 rule 5), and the client deletes cached profiles that no grant it holds names (§6.4). Together they keep a deleted user's name and email from lingering on devices that were no longer collaborating with them.
+
+### Access rule (maintainer, 2026-12-03)
+
+- **One access rule.** Who can access a resource, and whose profiles a user can see, live in `private.access` and `private.profile_visibility` (§4.10, ADR 0002). RLS, pull and sharing search all read them, and RLS on profiles now allows everything pull sends.
+- **`granted_by` names a sharer** for profile visibility and pull rule 5 (§6.4).
+- **"Unknown user"** replaces "Deleted user" for a tombstone, and is also how the client shows a profile it does not have (§4.2). A deleted user's revoked grants are still hard-deleted after 180 days, because the two cases look the same to the user.
 
 ### Share links and direct grants (maintainer, 2026-12-02)
 

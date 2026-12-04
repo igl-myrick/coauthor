@@ -18,7 +18,7 @@ const RPCS = [
   'authorize_copy',
   'account_deletion_preview',
 ];
-const RLS_HELPERS = ['can_view_document', 'shares_document_with', 'is_resource_owner'];
+const RLS_HELPERS = ['can_view_document', 'can_see_profile', 'is_resource_owner'];
 // Whole-table select. share_links is selectable column by column, without token_hash (R9).
 const SELECTABLE = ['profiles', 'documents', 'access_grants', 'document_user_state', 'invites'];
 const SHARE_LINK_COLUMNS = [
@@ -83,6 +83,21 @@ describe('privileges audit', () => {
       select has_schema_privilege('authenticated', 'private', 'usage') as auth,
              has_schema_privilege('anon', 'private', 'usage') as anon`;
     expect(usage).toEqual({ auth: true, anon: false });
+  });
+
+  it('in schema private, neither authenticated nor anon may read any table or view', async () => {
+    // The access rule's views (ADR 0002) are read only by security definer functions.
+    const rows = await sql<{ relname: string; auth: boolean; anon: boolean }[]>`
+      select c.relname,
+             has_table_privilege('authenticated', c.oid, 'select') as auth,
+             has_table_privilege('anon', c.oid, 'select') as anon
+      from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'private' and c.relkind in ('r', 'p', 'v', 'm')`;
+    expect(rows.map((r) => r.relname).sort()).toEqual(['access', 'profile_visibility']);
+    for (const r of rows) {
+      expect.soft(r.auth, `authenticated select on private.${r.relname}`).toBe(false);
+      expect.soft(r.anon, `anon select on private.${r.relname}`).toBe(false);
+    }
   });
 
   it('anon may execute no function created by postgres in any non-system schema', async () => {
