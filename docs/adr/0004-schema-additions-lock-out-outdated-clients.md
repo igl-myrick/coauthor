@@ -1,6 +1,6 @@
 # Schema additions make outdated clients read-only
 
-Status: proposed · 2026-12-04
+Status: accepted (maintainer, 2026-12-04)
 
 Clients run different versions of the content schema against the same documents: the PWA waits for the user to accept an update, the desktop app updates on its own schedule, and offline devices can lag for days. `CLAUDE.md` assumed that adding node types or optional attributes was therefore safe. With the Yjs binding we use (`@tiptap/y-tiptap` 3.3.1), it is not. An outdated client destroys what it doesn't know, for every collaborator:
 
