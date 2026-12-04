@@ -12,6 +12,7 @@ import {
 import { applyAs, mutation, pullAs } from './mutations';
 import { grantOf, linkIdOf } from './reads';
 import { acceptInvites, createInvite, createLink, redeem } from './rpcs';
+import { errorMessage, expectBlocked, settle, withSessions } from './sessions';
 
 describe('invites', () => {
   it('create_invite grants directly when one confirmed profile matches the email', async () => {
@@ -214,15 +215,44 @@ describe('share links', () => {
     await applyAs(owner, [await mutation('document.trash', { id: trashedDoc.docId })]);
     await expect(redeem(user, trashed)).rejects.toThrow(/trashed/);
 
+    // Purge revokes the document's links, so its link is just not found.
     const purgedDoc = await seedDocument(owner);
     const purged = await createLink(owner, purgedDoc.docId, 'viewer');
     await sql`select public.purge_document(${purgedDoc.docId})`;
-    await expect(redeem(user, purged)).rejects.toThrow(/purged/);
+    await expect(redeem(user, purged)).rejects.toThrow(/not_found/);
 
     await expect(redeem(user, 'no-such-token')).rejects.toThrow(/not_found/);
     for (const doc of [revokedDoc, expiredDoc, trashedDoc, purgedDoc]) {
       expect(await grantOf(doc.docId, user)).toBeUndefined();
     }
+  });
+
+  it('a revoked or expired link on a trashed document is not_found, never trashed', async () => {
+    const [owner, user] = [await createUser(), await createUser()];
+    const { docId } = await seedDocument(owner);
+    const revoked = await createLink(owner, docId, 'viewer');
+    const revokedId = await linkIdOf(docId);
+    await asUser(owner, (tx) => tx`select public.revoke_share_link(${revokedId})`);
+    const expired = await createLink(owner, docId, 'editor');
+    await sql`update public.share_links set expires_at = now() - interval '1 minute'
+      where id = ${await linkIdOf(docId)}`;
+    await applyAs(owner, [await mutation('document.trash', { id: docId })]);
+
+    await expect(redeem(user, revoked)).rejects.toThrow(/not_found/);
+    await expect(redeem(user, expired)).rejects.toThrow(/not_found/);
+    expect(await grantOf(docId, user)).toBeUndefined();
+  });
+
+  it('redeem_share_link by the owner leaves their grant as it is', async () => {
+    const owner = await createUser();
+    const { docId, ownerGrantId } = await seedDocument(owner);
+    const token = await createLink(owner, docId, 'viewer');
+    expect(await redeem(owner, token)).toBe(docId);
+    expect(await grantOf(docId, owner)).toMatchObject({
+      id: ownerGrantId,
+      role: 'owner',
+      source_link_id: null,
+    });
   });
 
   it('revoke_share_link revokes link-sourced grants but not ones the owner has since changed', async () => {
@@ -268,6 +298,48 @@ describe('share links', () => {
     await seedGrant(docId, editor, 'editor');
     await expect(createLink(editor, docId, 'viewer')).rejects.toThrow(/forbidden/);
     await expect(createLink(owner, docId, 'owner')).rejects.toThrow(/owner_rule/);
+  });
+});
+
+describe('share links under concurrency', () => {
+  it('a redeem while the link is being revoked waits, then is not_found and grants nothing', async () => {
+    const [owner, user] = [await createUser(), await createUser()];
+    const { docId } = await seedDocument(owner);
+    const token = await createLink(owner, docId, 'viewer');
+    const linkId = await linkIdOf(docId);
+    await withSessions(2, async ([revoker, redeemer]) => {
+      await revoker!.beginAs(owner);
+      await revoker!.sql`select public.revoke_share_link(${linkId})`; // uncommitted
+
+      await redeemer!.beginAs(user);
+      const redemption = settle(redeemer!.sql`select public.redeem_share_link(${token})`);
+      await expectBlocked(redeemer!, revoker!);
+
+      await revoker!.commit();
+      expect(errorMessage(await redemption)).toMatch(/not_found/);
+    });
+    expect(await grantOf(docId, user)).toBeUndefined();
+  });
+
+  it('revoking a link while it is being redeemed waits, then revokes the new grant', async () => {
+    const [owner, user] = [await createUser(), await createUser()];
+    const { docId } = await seedDocument(owner);
+    const token = await createLink(owner, docId, 'viewer');
+    const linkId = await linkIdOf(docId);
+    await withSessions(2, async ([redeemer, revoker]) => {
+      await redeemer!.beginAs(user);
+      await redeemer!.sql`select public.redeem_share_link(${token})`; // grant uncommitted
+
+      await revoker!.beginAs(owner);
+      const revocation = settle(revoker!.sql`select public.revoke_share_link(${linkId})`);
+      await expectBlocked(revoker!, redeemer!);
+
+      await redeemer!.commit();
+      expect(await revocation).toBeNull();
+      await revoker!.commit();
+    });
+    expect(await grantOf(docId, user)).toMatchObject({ source_link_id: linkId });
+    expect((await grantOf(docId, user))!.revoked_at).not.toBeNull();
   });
 });
 

@@ -293,6 +293,28 @@ describe('delete_account_data', () => {
     expect((await grantOf(solo, b))!.revoked_at).toBeNull();
   });
 
+  it('a share link redeemed while the owner’s deletion purges its document waits, then is refused purged', async () => {
+    const [owner, b] = [await createUser(), await createUser()];
+    const solo = (await seedDocument(owner, { title: 'Solo' })).docId;
+    const token = await createLink(owner, solo, 'viewer');
+    await withSessions(2, async ([deleter, redeemer]) => {
+      await deleter!.begin();
+      await deleter!.sql`select public.delete_account_data(${owner})`; // purges solo, uncommitted
+
+      // The link still reads as live (its revocation is uncommitted), so redeem gets as far
+      // as the document and waits on the purge's lock.
+      await redeemer!.beginAs(b);
+      const redemption = settle(redeemer!.sql`select public.redeem_share_link(${token})`);
+      await expectBlocked(redeemer!, deleter!);
+
+      await deleter!.commit();
+      expect(errorMessage(await redemption)).toMatch(/purged/);
+    });
+    expect((await profileOf(owner))!.deleted_at).not.toBeNull();
+    expect(await purgedAt(solo)).not.toBeNull();
+    expect(await grantOf(solo, b)).toBeUndefined();
+  });
+
   it('a document shared concurrently through an accepted invite makes the deletion fail', async () => {
     const owner = await createUser();
     const solo = (await seedDocument(owner, { title: 'Solo' })).docId;
