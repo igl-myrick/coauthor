@@ -616,9 +616,12 @@ describe('delete_account_data', () => {
 
   it('a tombstone survives cleanup_tombstones', async () => {
     const user = await createUser();
-    await deleteAccountData(user);
-    await sql`update public.profiles set deleted_at = now() - interval '181 days' where id = ${user}`;
-    await sql`select public.cleanup_tombstones()`;
+    const { docId } = await seedDocument(user);
+    await deleteAccountData(user); // purges the unshared document, revoking its grant
+    const [r] = await sql<{ grants: number; documents: number }[]>`
+      select grants, documents from public.cleanup_tombstones(
+        now() + interval '181 days', interval '180 days', ${[docId]}::uuid[], ${[user]}::uuid[])`;
+    expect(r).toEqual({ grants: 1, documents: 1 });
     expect(await profileOf(user)).toMatchObject({ display_name: 'Unknown user' });
   });
 });
