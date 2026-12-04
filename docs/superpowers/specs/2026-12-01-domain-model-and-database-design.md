@@ -461,6 +461,7 @@ Copying is a `document.create` preceded by the online RPC `authorize_copy(source
   - A rejected `document.create` keeps its local `y-indexeddb` content and offers "Retry" or "Discard" (discard calls `clearPersistence`).
 - `version` increments on every applied change to a row.
 - Reason codes: `forbidden`, `not_found`, `trashed`, `purged`, `owner_rule`, `invalid`.
+- When several apply, the first wins, in this order: `invalid` (the payload), `not_found` or `purged` (the document), `forbidden` (the caller's role), `trashed`, then the op's own rules. So a caller without access never learns that a document is trashed. A purged document is `purged` only to a user who ever held a grant on it; to anyone else it is `not_found`, like a missing one (maintainer decision, 2026-12-04). The §8 RPCs that take a document follow the same order.
 
 ### 6.4 Pull: `pull_changes(cursor bigint, limit int) returns jsonb`
 
