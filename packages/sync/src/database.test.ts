@@ -1,0 +1,231 @@
+import 'fake-indexeddb/auto';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  toCamelKeys,
+  uuidv7,
+  type AccessGrantRow,
+  type DocumentRow,
+  type DocumentUserStateRow,
+  type ProfileRow,
+} from '@coauthor/shared';
+import { createLocalDatabase, type LocalDatabase } from './database';
+import type {
+  AccessGrantRecord,
+  DocumentRecord,
+  DocumentUserStateRecord,
+  OutboxEntry,
+  ProfileRecord,
+} from './records';
+
+const T = '2026-12-04T12:00:00.000Z';
+
+const documentRow = (id: string, deletedAt: string | null = null): DocumentRow => ({
+  id,
+  title: 'Notes',
+  allow_copies: true,
+  created_at: T,
+  updated_at: T,
+  content_edited_at: null,
+  deleted_at: deletedAt,
+  deleted_by: null,
+  purged_at: null,
+  version: 1,
+  change_seq: 7,
+});
+
+const grantRow = (id: string, resourceId: string, principalId: string): AccessGrantRow => ({
+  id,
+  resource_type: 'document',
+  resource_id: resourceId,
+  principal_type: 'user',
+  principal_id: principalId,
+  role: 'editor',
+  source_link_id: null,
+  granted_by: null,
+  created_at: T,
+  updated_at: T,
+  revoked_at: null,
+  version: 1,
+  change_seq: 8,
+});
+
+const synced = <R extends Record<string, unknown>>(row: R) => ({
+  ...toCamelKeys(row),
+  syncState: 'synced' as const,
+});
+
+let db: LocalDatabase;
+
+beforeEach(() => {
+  db = createLocalDatabase(`test-${uuidv7()}`);
+});
+
+afterEach(async () => {
+  await db.delete();
+});
+
+const schemaOf = (name: string) => {
+  const { primKey, indexes } = db.table(name).schema;
+  return [primKey.name, ...indexes.map((i) => i.name)];
+};
+
+describe('local database', () => {
+  it('has the spec §5 stores', () => {
+    expect(db.tables.map((t) => t.name).sort()).toEqual(
+      ['accessGrants', 'documentUserState', 'documents', 'outbox', 'profiles', 'syncMeta'].sort(),
+    );
+    expect(schemaOf('documents')).toEqual([
+      'id',
+      'changeSeq',
+      'contentEditedAt',
+      'deletedAt',
+      'purgedAt',
+      'syncState',
+    ]);
+    expect(schemaOf('accessGrants')).toEqual([
+      '[resourceType+resourceId+principalType+principalId]',
+      'id',
+      '[resourceType+resourceId]',
+      'principalId',
+      'syncState',
+    ]);
+    expect(schemaOf('documentUserState')).toEqual([
+      '[userId+documentId]',
+      'userId',
+      'lastOpenedAt',
+      'syncState',
+    ]);
+    expect(schemaOf('profiles')).toEqual(['id']);
+    expect(schemaOf('outbox')).toEqual(['mutationId', 'createdAt', '[entity+entityId+op]']);
+    expect(schemaOf('syncMeta')).toEqual(['key']);
+  });
+
+  it('has no starred or archived index', () => {
+    const names = db.documentUserState.schema.indexes.map((i) => i.name);
+    expect(names).not.toContain('starred');
+    expect(names).not.toContain('archived');
+  });
+
+  it('round-trips each record', async () => {
+    const docId = uuidv7();
+    const userId = uuidv7();
+    const document: DocumentRecord = synced(documentRow(docId));
+    const grant: AccessGrantRecord = synced(grantRow(uuidv7(), docId, userId));
+    const stateRow: DocumentUserStateRow = {
+      user_id: userId,
+      document_id: docId,
+      starred: true,
+      starred_changed_at: T,
+      archived: false,
+      archived_changed_at: null,
+      last_opened_at: T,
+      change_seq: 9,
+    };
+    const state: DocumentUserStateRecord = synced(stateRow);
+    const profileRow: ProfileRow = {
+      id: userId,
+      display_name: 'Ada',
+      avatar_url: null,
+      email: 'ada@example.com',
+      created_at: T,
+      updated_at: T,
+      change_seq: 3,
+      deleted_at: null,
+    };
+    const profile: ProfileRecord = toCamelKeys(profileRow);
+
+    await db.documents.put(document);
+    await db.accessGrants.put(grant);
+    await db.documentUserState.put(state);
+    await db.profiles.put(profile);
+
+    expect(await db.documents.get(docId)).toEqual(document);
+    expect(await db.accessGrants.get(['document', docId, 'user', userId])).toEqual(grant);
+    expect(await db.documentUserState.get([userId, docId])).toEqual(state);
+    expect(await db.profiles.get(userId)).toEqual(profile);
+  });
+
+  it('keys grants by resource and principal', async () => {
+    const docId = uuidv7();
+    const userId = uuidv7();
+    const secondId = uuidv7();
+    await db.accessGrants.put(synced(grantRow(uuidv7(), docId, userId)));
+    await db.accessGrants.put(synced(grantRow(secondId, docId, userId)));
+
+    expect(await db.accessGrants.count()).toBe(1);
+    const found = await db.accessGrants
+      .where('[resourceType+resourceId]')
+      .equals(['document', docId])
+      .toArray();
+    expect(found.map((g) => g.id)).toEqual([secondId]);
+  });
+
+  it('leaves rows with a null indexed field out of that index', async () => {
+    await db.documents.put(synced(documentRow(uuidv7())));
+    await db.documents.put(synced(documentRow(uuidv7(), T)));
+
+    expect(await db.documents.count()).toBe(2);
+    expect(await db.documents.where('deletedAt').above('').count()).toBe(1);
+  });
+
+  it('keeps a conflict reason', async () => {
+    const id = uuidv7();
+    await db.documents.put({
+      ...toCamelKeys(documentRow(id)),
+      syncState: 'conflict',
+      conflictReason: 'forbidden',
+    });
+
+    expect(await db.documents.get(id)).toMatchObject({
+      syncState: 'conflict',
+      conflictReason: 'forbidden',
+    });
+    const conflicts = await db.documents.where('syncState').equals('conflict').toArray();
+    expect(conflicts.map((d) => d.id)).toEqual([id]);
+  });
+
+  it('stores typed outbox entries', async () => {
+    const id = uuidv7();
+    const entry: OutboxEntry = {
+      mutationId: uuidv7(),
+      op: 'document.update',
+      entity: 'document',
+      entityId: id,
+      payload: { id, patch: { title: 'Renamed' } },
+      baseVersion: 1,
+      createdAt: T,
+      attempts: 0,
+    };
+    await db.outbox.put(entry);
+
+    const found = await db.outbox
+      .where('[entity+entityId+op]')
+      .equals(['document', id, 'document.update'])
+      .toArray();
+    expect(found).toEqual([entry]);
+
+    // @ts-expect-error: a grant op's entity is 'grant', not 'document'
+    const mismatched: OutboxEntry = {
+      mutationId: uuidv7(),
+      op: 'grant.set',
+      entity: 'document',
+      entityId: id,
+      payload: { id, resourceId: id, principalId: id, role: 'editor' },
+      baseVersion: null,
+      createdAt: T,
+      attempts: 0,
+    };
+    expect(mismatched.op).toBe('grant.set');
+  });
+
+  it('keeps databases with different names apart', async () => {
+    const other = createLocalDatabase(`test-${uuidv7()}`);
+    try {
+      const id = uuidv7();
+      await db.documents.put(synced(documentRow(id)));
+      expect(await other.documents.get(id)).toBeUndefined();
+    } finally {
+      await other.delete();
+    }
+  });
+});
