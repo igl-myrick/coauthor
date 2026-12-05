@@ -2,6 +2,7 @@
 // is `syncMeta.userId`. The app creates its one instance; there is none here.
 
 import { Dexie, type Table } from 'dexie';
+import { CONTENT_STORES, contentAddon, type ContentRow } from '@coauthor/editor/persistence';
 import type { Uuid } from '@coauthor/shared';
 import type {
   AccessGrantKey,
@@ -22,10 +23,15 @@ export class LocalDatabase extends Dexie {
   declare readonly profiles: Table<ProfileRecord, Uuid>;
   declare readonly outbox: Table<OutboxEntry, Uuid>;
   declare readonly syncMeta: Table<SyncMeta, SyncMeta['key']>;
+  /** Document content, managed through `@coauthor/editor/persistence` only. */
+  declare readonly contents: Table<ContentRow, string>;
 
   constructor(name: string) {
-    super(name);
+    super(name, { addons: [contentAddon] });
     // `starred` and `archived` are not indexed: IndexedDB cannot index booleans (spec §5).
+    // Document content lives here too, so clearing it can join the transaction that removes
+    // a document's metadata (ADR 0005). `CONTENT_STORES` adds the content table, and `y-dexie`
+    // adds a table for its updates.
     this.version(1).stores({
       documents: 'id, changeSeq, contentEditedAt, deletedAt, purgedAt, syncState',
       accessGrants:
@@ -34,6 +40,7 @@ export class LocalDatabase extends Dexie {
       profiles: 'id',
       outbox: 'mutationId, createdAt, [entity+entityId+op]',
       syncMeta: 'key',
+      ...CONTENT_STORES,
     });
   }
 }

@@ -60,7 +60,7 @@ Versions are pinned in each `package.json` and `pnpm-lock.yaml`; those files are
 | Styling                   | ply (`ply-css`); see "Styling"                                                                                                       |
 | Editor                    | Tiptap (ProseMirror)                                                                                                                 |
 | CRDT / collaboration      | Yjs, Hocuspocus (server + `@hocuspocus/provider`)                                                                                    |
-| Local content persistence | `y-indexeddb` (behind an interface; see "Open items")                                                                                |
+| Local content persistence | `y-dexie`, in the Dexie metadata database (behind an interface; `docs/adr/0005-content-persistence-on-y-dexie.md`)                   |
 | Local metadata database   | Dexie + `dexie-react-hooks`                                                                                                          |
 | Online-only server data   | TanStack Query                                                                                                                       |
 | UI state                  | Zustand                                                                                                                              |
@@ -115,13 +115,13 @@ Never run `supabase db push`, `supabase link` against production, or any command
 
 Every piece of data has exactly one owner on the client. Never copy data from one owner into another (e.g. never put Dexie data into a TanStack Query cache or a Zustand store).
 
-| Data                                                                   | Owner                                                          | How components read it             |
-| ---------------------------------------------------------------------- | -------------------------------------------------------------- | ---------------------------------- |
-| Document content                                                       | Yjs `Y.Doc` (persisted by `y-indexeddb`, synced by Hocuspocus) | Tiptap editor bound to the `Y.Doc` |
-| Metadata (documents, titles, access grants, sync state)                | Dexie                                                          | `useLiveQuery`                     |
-| Online-only data (user search for sharing, invites, share-link lookup) | TanStack Query                                                 | `useQuery` / `useMutation`         |
-| Ephemeral UI state (panels, modals, selection)                         | Zustand                                                        | store hooks                        |
-| Presence / cursors                                                     | Yjs awareness via Hocuspocus                                   | provider awareness API             |
+| Data                                                                   | Owner                                                      | How components read it             |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------- | ---------------------------------- |
+| Document content                                                       | Yjs `Y.Doc` (persisted by `y-dexie`, synced by Hocuspocus) | Tiptap editor bound to the `Y.Doc` |
+| Metadata (documents, titles, access grants, sync state)                | Dexie                                                      | `useLiveQuery`                     |
+| Online-only data (user search for sharing, invites, share-link lookup) | TanStack Query                                             | `useQuery` / `useMutation`         |
+| Ephemeral UI state (panels, modals, selection)                         | Zustand                                                    | store hooks                        |
+| Presence / cursors                                                     | Yjs awareness via Hocuspocus                               | provider awareness API             |
 
 The document title lives in the Dexie/Postgres metadata row, not in the `Y.Doc`. The editor's title field writes to metadata.
 
@@ -158,9 +158,9 @@ Each document has two Yjs docs (content and comments), and the document lifecycl
   - Renaming or removing nodes, marks, or attributes requires an explicit migration plan approved by the maintainer.
   - Every editor sets Tiptap's `enableContentCheck` and handles `contentError` by making the editor non-editable, never by discarding content.
 - **Never write document content outside the Yjs update path.** No direct database writes of document state; no replacing a document's content wholesale on the client.
-- **Content persistence goes through the `packages/editor` interface** (`attachPersistence(doc, docId)`, `clearPersistence(docId)`, and `clearAllPersistence()` for sign-out; spec §5). Do not import `y-indexeddb` elsewhere.
-- **Purge, revocation, and leaving clear local content** for both Yjs docs via `clearPersistence`. Trashing does not; see spec §2.
-- Creating a document writes the Dexie row first; content initializes lazily. There is no transaction spanning Dexie and `y-indexeddb`.
+- **Content persistence goes through the `packages/editor` interface** (`attachPersistence(db, doc, key)`, `clearPersistence(db, docId)`, and `clearAllPersistence(db)` for sign-out; spec §5). Content is stored by `y-dexie` in the same Dexie database as metadata (`docs/adr/0005-content-persistence-on-y-dexie.md`). Do not import `y-dexie` elsewhere.
+- **Purge, revocation, and leaving clear local content** for both Yjs docs via `clearPersistence`, **in the same Dexie transaction** that removes the metadata. Trashing does not; see spec §2.
+- Creating a document writes the Dexie row first; content initializes lazily.
 - The PWA calls `navigator.storage.persist()` so local data is less likely to be evicted.
 
 ## Auth and permissions
@@ -260,4 +260,4 @@ How V2 fits the V1 schema is described in spec §9.
 
 ## Open items
 
-- **y-dexie spike (before V1 ships):** evaluate replacing `y-indexeddb` with `y-dexie` behind the `packages/editor` persistence interface, verifying compatibility with `HocuspocusProvider` and Tiptap document lifecycles. Work happens on a `spike/` branch only.
+- None. The y-dexie spike ran on 2026-12-05 and `y-dexie` was adopted (ADR 0005); checking Hocuspocus and Tiptap on a bridged doc is part of task 2.3.

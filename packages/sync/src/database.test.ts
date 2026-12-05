@@ -1,5 +1,11 @@
 import 'fake-indexeddb/auto';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it } from 'vitest';
+import {
+  attachPersistence,
+  clearPersistence,
+  contentTables,
+  type ContentDatabase,
+} from '@coauthor/editor/persistence';
 import {
   toCamelKeys,
   uuidv7,
@@ -64,6 +70,19 @@ afterEach(async () => {
   await db.delete();
 });
 
+type YDoc = Parameters<typeof attachPersistence>[1];
+
+// `yjs` is not a dependency of this package, so a new Y.Doc comes from the class of the one
+// `y-dexie` puts on a content row (under a key no test uses).
+const newYDoc = async (): Promise<YDoc> => {
+  const key = uuidv7();
+  await db.contents.add({ key });
+  const row = (await db.contents.get(key)) as unknown as { doc: YDoc };
+  const YDocClass = row.doc.constructor as new () => YDoc;
+  await db.contents.delete(key);
+  return new YDocClass();
+};
+
 const schemaOf = (name: string) => {
   const { primKey, indexes } = db.table(name).schema;
   return [primKey.name, ...indexes.map((i) => i.name)];
@@ -72,7 +91,16 @@ const schemaOf = (name: string) => {
 describe('local database', () => {
   it('has the spec §5 stores', () => {
     expect(db.tables.map((t) => t.name).sort()).toEqual(
-      ['accessGrants', 'documentUserState', 'documents', 'outbox', 'profiles', 'syncMeta'].sort(),
+      [
+        '$contents.doc_updates',
+        'accessGrants',
+        'contents',
+        'documentUserState',
+        'documents',
+        'outbox',
+        'profiles',
+        'syncMeta',
+      ].sort(),
     );
     expect(schemaOf('documents')).toEqual([
       'id',
@@ -98,6 +126,44 @@ describe('local database', () => {
     expect(schemaOf('profiles')).toEqual(['id']);
     expect(schemaOf('outbox')).toEqual(['mutationId', 'createdAt', '[entity+entityId+op]']);
     expect(schemaOf('syncMeta')).toEqual(['key']);
+    expect(schemaOf('contents')).toEqual(['key']);
+    expect(schemaOf('$contents.doc_updates')).toEqual(['i', 'k']);
+  });
+
+  it('can be used as a content database', () => {
+    expectTypeOf<LocalDatabase>().toExtend<ContentDatabase>();
+  });
+
+  it('clears content and metadata together', async () => {
+    const id = uuidv7();
+    await db.documents.put(synced(documentRow(id)));
+    const doc = await newYDoc();
+    const handle = attachPersistence(db, doc, id);
+    await handle.whenSynced;
+    doc.getText('t').insert(0, 'secret');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await handle.detach();
+
+    const updateRows = () => db.table('$contents.doc_updates').where('k').equals(id).count();
+    const rows = await updateRows();
+    expect(rows).toBeGreaterThan(0);
+
+    const clear = (abort: boolean) =>
+      db.transaction('rw', [db.documents, ...contentTables(db)], async () => {
+        await db.documents.delete(id);
+        await clearPersistence(db, id);
+        if (abort) throw new Error('abort');
+      });
+
+    await expect(clear(true)).rejects.toThrow('abort');
+    expect(await db.documents.get(id)).toBeDefined();
+    expect(await db.contents.get(id)).toBeDefined();
+    expect(await updateRows()).toBe(rows);
+
+    await clear(false);
+    expect(await db.documents.get(id)).toBeUndefined();
+    expect(await db.contents.get(id)).toBeUndefined();
+    expect(await updateRows()).toBe(0);
   });
 
   it('has no starred or archived index', () => {
