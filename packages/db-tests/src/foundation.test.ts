@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { randomBytes } from 'node:crypto';
+import { uuidv7 } from '@coauthor/shared';
 import { asUser, createUser, newId, sql } from './harness';
 import { withSessions } from './sessions';
 
@@ -17,6 +18,16 @@ describe('uuidv7', () => {
     expect(row).toEqual({ ok: true, ordered: true });
     const [v4] = await sql`select public._is_uuidv7(gen_random_uuid()) as ok`;
     expect(v4!.ok).toBe(false);
+  });
+
+  it('accepts client-generated ids', async () => {
+    const [valid] = await sql`select public._is_uuidv7(${uuidv7()}::uuid) as ok`;
+    expect(valid!.ok).toBe(true);
+    const id = uuidv7(1_733_270_400_123);
+    // Postgres 17's uuid_extract_timestamp reads only version 1, so decode the 48-bit prefix.
+    const [time] = await sql`
+      select ('x' || lpad(left(replace(${id}::uuid::text, '-', ''), 12), 16, '0'))::bit(64)::bigint as ms`;
+    expect(Number(time!.ms)).toBe(1_733_270_400_123);
   });
 });
 
