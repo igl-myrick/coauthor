@@ -10,6 +10,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@coauthor/editor": "workspace:*",
     "@coauthor/shared": "workspace:*",
     "dexie": "4.4.7"
   },

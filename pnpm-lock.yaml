@@ -272,6 +272,9 @@ importers:
 
   packages/sync:
     dependencies:
+      '@coauthor/editor':
+        specifier: workspace:*
+        version: link:../editor
       '@coauthor/shared':
         specifier: workspace:*
         version: link:../shared
