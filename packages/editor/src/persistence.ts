@@ -1,0 +1,125 @@
+// Local persistence of document content (ADR 0005). Content lives in the metadata database,
+// in a table `y-dexie` manages, so clearing it can join the transaction that removes the
+// document's metadata. This is the only module that imports `y-dexie`; it imports nothing else
+// from this package, so `@coauthor/sync` can use it without loading the Tiptap schema.
+
+import type { Dexie, Table } from 'dexie';
+import yDexie, { DexieYProvider } from 'y-dexie';
+import * as Y from 'yjs';
+
+/** The content table, for the database's `version(n).stores()`. */
+export const CONTENT_STORES = { contents: 'key, doc: Y.Doc' };
+
+/** `y-dexie`'s addon, for the database's `addons`. */
+export const contentAddon = yDexie;
+
+// `y-dexie` keeps each row's updates in a table named after the table and its Y.Doc property.
+const UPDATES_TABLE = '$contents.doc_updates';
+
+export type ContentRow = { key: string };
+
+export type ContentDatabase = Dexie & { contents: Table<ContentRow, string> };
+
+/** The tables a transaction must include for `clearPersistence` to join it. */
+export function contentTables(db: ContentDatabase): Table[] {
+  return [db.contents, db.table(UPDATES_TABLE)];
+}
+
+export type PersistenceHandle = {
+  /** Resolves once the stored content is in the doc; rejects if that can no longer happen. */
+  whenSynced: Promise<void>;
+  /** Stops saving the doc. Stored content stays. Idempotent. */
+  detach(): Promise<void>;
+};
+
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const DOCUMENT_ID = new RegExp(`^${UUID}$`);
+const KEY = new RegExp(`^${UUID}(:comments)?$`);
+
+// Marks the bridge's own applications, so neither side sends them back.
+const BRIDGE = Symbol('persistence bridge');
+
+/**
+ * Saves `doc` under `key` (`{documentId}` for content, `{documentId}:comments` for comments)
+ * and loads what is stored there into it. `y-dexie` owns the doc it persists, so the caller's
+ * doc is bridged to it rather than replaced: `y-dexie` destroying its doc never touches the
+ * caller's. The handle detaches by itself when the stored row is deleted (here, in another tab
+ * or by a committed transaction) and when the caller's doc is destroyed.
+ */
+export function attachPersistence(db: ContentDatabase, doc: Y.Doc, key: string): PersistenceHandle {
+  if (!KEY.test(key)) throw new Error(`Not a content key: ${JSON.stringify(key)}`);
+
+  let detached = false;
+  let stored: Y.Doc | undefined;
+  let settle: { resolve(): void; reject(error: unknown): void } | undefined;
+  const whenSynced = new Promise<void>((resolve, reject) => {
+    settle = { resolve, reject };
+  });
+  // A caller that never awaits `whenSynced` must not see an unhandled rejection.
+  whenSynced.catch(() => undefined);
+
+  const toStored = (update: Uint8Array, origin: unknown) => {
+    if (origin !== BRIDGE && stored && !stored.isDestroyed) Y.applyUpdate(stored, update, BRIDGE);
+  };
+  const toCaller = (update: Uint8Array, origin: unknown) => {
+    if (origin !== BRIDGE) Y.applyUpdate(doc, update, BRIDGE);
+  };
+
+  const detach = (reason: unknown = new Error('Persistence was detached before it loaded')) => {
+    if (detached) return Promise.resolve();
+    detached = true;
+    settle?.reject(reason);
+    doc.off('update', toStored);
+    doc.off('destroy', onCallerDestroy);
+    if (stored) {
+      stored.off('update', toCaller);
+      stored.off('destroy', onStoredDestroy);
+      DexieYProvider.release(stored);
+    }
+    return Promise.resolve();
+  };
+  const onCallerDestroy = () => void detach();
+  const onStoredDestroy = () => void detach();
+  doc.on('destroy', onCallerDestroy);
+
+  const load = async () => {
+    // `y-dexie` destroys a doc whose row is missing, so the row comes first. One transaction,
+    // so two attaches for the same key can't both add it.
+    await db.transaction('rw', contentTables(db), async () => {
+      if (!(await db.contents.get(key))) await db.contents.add({ key });
+    });
+    if (detached) return;
+
+    const current = DexieYProvider.getOrCreateDocument(db, 'contents', 'doc', key);
+    const provider = DexieYProvider.load(current);
+    stored = current;
+    current.on('destroy', onStoredDestroy);
+    await provider.whenLoaded;
+    if (detached) return;
+
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(current), BRIDGE);
+    Y.applyUpdate(current, Y.encodeStateAsUpdate(doc), BRIDGE);
+    current.on('update', toCaller);
+    doc.on('update', toStored);
+    settle?.resolve();
+  };
+  load().catch((error: unknown) => void detach(error));
+
+  return { whenSynced, detach: () => detach() };
+}
+
+/**
+ * Deletes a document's content and comments, with their stored updates. Inside a transaction
+ * that includes `contentTables(db)` it joins that transaction and rolls back with it.
+ */
+export async function clearPersistence(db: ContentDatabase, documentId: string): Promise<void> {
+  if (!DOCUMENT_ID.test(documentId)) {
+    throw new Error(`Not a document ID: ${JSON.stringify(documentId)}`);
+  }
+  await db.contents.bulkDelete([documentId, `${documentId}:comments`]);
+}
+
+/** Deletes every document's content and comments (sign-out). Joins a surrounding transaction. */
+export async function clearAllPersistence(db: ContentDatabase): Promise<void> {
+  await db.contents.clear();
+}
