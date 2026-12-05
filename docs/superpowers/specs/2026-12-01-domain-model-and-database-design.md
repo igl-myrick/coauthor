@@ -388,7 +388,7 @@ db.version(1).stores({
   documents: 'id, changeSeq, contentEditedAt, deletedAt, purgedAt, syncState',
   accessGrants:
     '[resourceType+resourceId+principalType+principalId], id, [resourceType+resourceId], principalId, syncState',
-  documentUserState: '[userId+documentId], userId, lastOpenedAt, starred, archived, syncState',
+  documentUserState: '[userId+documentId], userId, lastOpenedAt, syncState',
   profiles: 'id',
   outbox: 'mutationId, createdAt, [entity+entityId+op]',
   syncMeta: 'key', // { key: 'cursor', value }, { key: 'userId', value }
@@ -396,6 +396,7 @@ db.version(1).stores({
 ```
 
 - Field names mirror Postgres in camelCase. Row types come from `packages/shared`.
+- `starred` and `archived` are not indexed: IndexedDB cannot index booleans, so Starred and Archived filter one user's state rows in memory (maintainer, 2026-12-04; `docs/superpowers/specs/2026-12-04-local-database-design.md`).
 - Every synced row also has client-only `syncState: 'synced' | 'pending' | 'conflict'`.
 - Grants are keyed locally by (resource, principal), matching the server's unique key, because the server may keep a different `id` than the client generated (for example a revived row). The client always adopts the `id` the server returns **(call)**.
 - The local DB is per signed-in user. Signing out or switching users **(call)**: first push the outbox if online; if entries remain (offline or rejected), show how many changes would be lost and require explicit confirmation before clearing the previous user's Dexie data and all `y-indexeddb` stores. "All" means every store the persistence layer has created, not just those for document IDs currently in Dexie (earlier clears may have failed, or a rejected create may have been discarded from Dexie), so the `packages/editor` persistence interface also provides `clearAllPersistence()`.
