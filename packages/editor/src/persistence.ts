@@ -79,7 +79,13 @@ export function attachPersistence(db: ContentDatabase, doc: Y.Doc, key: string):
     return Promise.resolve();
   };
   const onCallerDestroy = () => void detach();
-  const onStoredDestroy = () => void detach();
+  // While we hold a reference, `y-dexie` destroys its doc only when the row is gone. Until it
+  // noticed, edits here (or in another tab) were still written as update rows for the deleted
+  // row; every such write was queued before this point, so this runs after them.
+  const onStoredDestroy = () => {
+    void detach();
+    void removeOrphanedUpdates(db, key).catch(() => undefined);
+  };
   doc.on('destroy', onCallerDestroy);
 
   const load = async () => {
@@ -106,6 +112,14 @@ export function attachPersistence(db: ContentDatabase, doc: Y.Doc, key: string):
   load().catch((error: unknown) => void detach(error));
 
   return { whenSynced, detach: () => detach() };
+}
+
+/** Deletes the update rows left for `key`, unless its row exists again (it was re-attached). */
+function removeOrphanedUpdates(db: ContentDatabase, key: string): Promise<void> {
+  return db.transaction('rw', contentTables(db), async () => {
+    if (await db.contents.get(key)) return;
+    await db.table(UPDATES_TABLE).where('k').equals(key).delete();
+  });
 }
 
 /**

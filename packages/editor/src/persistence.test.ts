@@ -170,6 +170,41 @@ describe('content persistence', () => {
     }
   });
 
+  it('leaves no update rows for an edit made right after a clear', async () => {
+    const id = crypto.randomUUID();
+    const doc = new Y.Doc();
+    await attachPersistence(db, doc, id).whenSynced;
+    doc.getText('t').insert(0, 'before');
+    await wait();
+
+    await clearPersistence(db, id);
+    doc.getText('t').insert(0, 'typed at once');
+    await wait(300);
+
+    expect(await db.contents.get(id)).toBeUndefined();
+    expect(await updateRowsFor(id)).toBe(0);
+  });
+
+  it('leaves no update rows for an edit made right after another tab clears', async () => {
+    const id = crypto.randomUUID();
+    const doc = new Y.Doc();
+    await attachPersistence(db, doc, id).whenSynced;
+    doc.getText('t').insert(0, 'before');
+    await wait();
+
+    const otherTab = new TestDatabase(name);
+    try {
+      await clearPersistence(otherTab, id);
+      doc.getText('t').insert(0, 'typed at once');
+      await wait(300);
+
+      expect(await db.contents.get(id)).toBeUndefined();
+      expect(await updateRowsFor(id)).toBe(0);
+    } finally {
+      otherTab.close();
+    }
+  });
+
   it('writes one update row per edit', async () => {
     const id = crypto.randomUUID();
     const doc = new Y.Doc();
