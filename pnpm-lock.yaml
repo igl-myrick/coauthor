@@ -221,9 +221,15 @@ importers:
       '@coauthor/shared':
         specifier: workspace:*
         version: link:../shared
+      '@coauthor/sync':
+        specifier: workspace:*
+        version: link:../sync
       '@types/node':
         specifier: 24.19.4
         version: 24.19.4
+      fake-indexeddb:
+        specifier: 6.2.8
+        version: 6.2.8
       postgres:
         specifier: 3.4.9
         version: 3.4.9
