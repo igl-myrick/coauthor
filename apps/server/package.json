@@ -1,0 +1,24 @@
+{
+  "name": "@coauthor/server",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@coauthor/editor": "workspace:*",
+    "@hocuspocus/extension-database": "4.9.0",
+    "@hocuspocus/server": "4.9.0",
+    "jose": "6.2.19",
+    "postgres": "3.4.9",
+    "yjs": "13.6.33"
+  },
+  "devDependencies": {
+    "@hocuspocus/provider": "4.9.0",
+    "@types/node": "24.19.4"
+  }
+}
