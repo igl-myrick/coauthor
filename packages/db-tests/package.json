@@ -8,7 +8,9 @@
   },
   "devDependencies": {
     "@coauthor/shared": "workspace:*",
+    "@coauthor/sync": "workspace:*",
     "@types/node": "24.19.4",
+    "fake-indexeddb": "6.2.8",
     "postgres": "3.4.9"
   }
 }

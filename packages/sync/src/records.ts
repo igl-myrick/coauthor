@@ -49,8 +49,14 @@ export type OutboxEntry = {
   };
 }[MutationOp];
 
-/** The sync cursor and the signed-in user the database belongs to (spec §5). */
-export type SyncMeta = { key: 'cursor'; value: number } | { key: 'userId'; value: Uuid };
+/** A document a rejected purge or leave brings back; the pull that returns it marks it `conflict`. */
+export type RestoreConflict = { documentId: Uuid; reason: RejectionReason };
+
+/** The sync cursor, the signed-in user the database belongs to (spec §5), and pending restores. */
+export type SyncMeta =
+  | { key: 'cursor'; value: number }
+  | { key: 'userId'; value: Uuid }
+  | { key: 'restoreConflicts'; value: RestoreConflict[] };
 
 /** A grant's local key: the server's unique (resource, principal), not its `id` (spec §5). */
 export type AccessGrantKey = [

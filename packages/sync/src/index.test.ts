@@ -17,6 +17,8 @@ const FUNCTIONS = [
   'recordOpened',
   'NotSignedInError',
   'DocumentNotFoundError',
+  'createSyncWorker',
+  'SyncAuthError',
 ];
 
 const INTERNAL = [
@@ -29,10 +31,17 @@ const INTERNAL = [
   'loadDocument',
   'currentUserId',
   'pending',
+  'pushAll',
+  'pullAll',
+  'resetAll',
+  'UserChangedError',
+  'PushResultMismatchError',
+  'fakeTransport',
+  'fakeLocks',
 ];
 
 describe('@coauthor/sync', () => {
-  it('exports the repository functions and nothing internal', () => {
+  it('exports the repository functions, the sync worker and nothing internal', () => {
     const exports = sync as Record<string, unknown>;
     for (const name of FUNCTIONS) expect(typeof exports[name], name).toBe('function');
     for (const name of INTERNAL) expect(exports[name], name).toBeUndefined();

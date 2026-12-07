@@ -1,6 +1,15 @@
 // Test fixtures for this package's tests. Not exported from `index.ts`.
 
-import { uuidv7, type Uuid } from '@coauthor/shared';
+import {
+  uuidv7,
+  type AccessGrantRow,
+  type DocumentRow,
+  type DocumentUserStateRow,
+  type ProfileRow,
+  type PullPage,
+  type PushBatch,
+  type Uuid,
+} from '@coauthor/shared';
 import type { LocalDatabase } from './database';
 import type {
   AccessGrantRecord,
@@ -8,6 +17,7 @@ import type {
   DocumentUserStateRecord,
   OutboxEntry,
 } from './records';
+import type { SyncTransport } from './transport';
 
 const SEEDED_AT = '2026-12-01T09:00:00.000Z';
 
@@ -87,4 +97,151 @@ export async function seedUserState(
 /** Every outbox entry, oldest first. */
 export function outboxEntries(db: LocalDatabase): Promise<OutboxEntry[]> {
   return db.outbox.orderBy('createdAt').toArray();
+}
+
+const SERVER_AT = '2026-12-01T09:00:00.000Z';
+
+/** A server document row, as a pull sends it. */
+export function serverDocument(overrides: Partial<DocumentRow> = {}): DocumentRow {
+  return {
+    id: uuidv7(),
+    title: 'Notes',
+    allow_copies: true,
+    created_at: SERVER_AT,
+    updated_at: SERVER_AT,
+    content_edited_at: null,
+    deleted_at: null,
+    deleted_by: null,
+    purged_at: null,
+    version: 3,
+    change_seq: 20,
+    ...overrides,
+  };
+}
+
+/** A server editor grant row. */
+export function serverGrant(
+  overrides: Partial<AccessGrantRow> & { resource_id: Uuid; principal_id: Uuid },
+): AccessGrantRow {
+  return {
+    id: uuidv7(),
+    resource_type: 'document',
+    principal_type: 'user',
+    role: 'editor',
+    source_link_id: null,
+    granted_by: null,
+    created_at: SERVER_AT,
+    updated_at: SERVER_AT,
+    revoked_at: null,
+    version: 2,
+    change_seq: 21,
+    ...overrides,
+  };
+}
+
+/** A server state row: not starred, not archived, never opened. */
+export function serverUserState(
+  overrides: Partial<DocumentUserStateRow> & { user_id: Uuid; document_id: Uuid },
+): DocumentUserStateRow {
+  return {
+    starred: false,
+    starred_changed_at: null,
+    archived: false,
+    archived_changed_at: null,
+    last_opened_at: null,
+    change_seq: 22,
+    ...overrides,
+  };
+}
+
+/** A server profile row. */
+export function serverProfile(overrides: Partial<ProfileRow> = {}): ProfileRow {
+  return {
+    id: uuidv7(),
+    display_name: 'Sam',
+    avatar_url: null,
+    email: 'sam@example.com',
+    created_at: SERVER_AT,
+    updated_at: SERVER_AT,
+    change_seq: 23,
+    deleted_at: null,
+    ...overrides,
+  };
+}
+
+/** An empty last page. */
+export function page(overrides: Partial<PullPage> = {}): PullPage {
+  return {
+    documents: [],
+    grants: [],
+    user_state: [],
+    profiles: [],
+    removed: [],
+    cursor: 100,
+    has_more: false,
+    ...overrides,
+  };
+}
+
+/** A transport that records its calls. Push throws unless a handler is given; pull is empty. */
+export function fakeTransport(
+  handlers: Partial<SyncTransport> = {},
+): SyncTransport & { pushed: PushBatch[]; pulled: number[] } {
+  const pushed: PushBatch[] = [];
+  const pulled: number[] = [];
+  return {
+    pushed,
+    pulled,
+    push(batch) {
+      pushed.push(batch);
+      if (handlers.push === undefined) return Promise.reject(new Error('unexpected push'));
+      return handlers.push(batch);
+    },
+    pull(cursor, limit) {
+      pulled.push(cursor);
+      if (handlers.pull === undefined) return Promise.resolve(page({ cursor }));
+      return handlers.pull(cursor, limit);
+    },
+  };
+}
+
+/** An in-memory FIFO lock shaped like `navigator.locks.request`; honors `options.signal`. */
+export function fakeLocks(): Pick<LockManager, 'request'> {
+  let tail: Promise<void> = Promise.resolve();
+
+  const request = (
+    name: string,
+    optionsOrCallback: LockOptions | LockGrantedCallback<unknown>,
+    maybeCallback?: LockGrantedCallback<unknown>,
+  ): Promise<unknown> => {
+    const options = typeof optionsOrCallback === 'function' ? {} : optionsOrCallback;
+    const callback = typeof optionsOrCallback === 'function' ? optionsOrCallback : maybeCallback;
+    if (callback === undefined) return Promise.reject(new TypeError('A lock callback is required'));
+    const { signal } = options;
+    const abortError = (): Error => new DOMException('Aborted', 'AbortError');
+    if (signal?.aborted) return Promise.reject(abortError());
+
+    // The next request waits until this one's callback has finished (or it was aborted).
+    const previous = tail;
+    let release: () => void = () => undefined;
+    tail = new Promise<void>((resolve) => (release = resolve));
+
+    return new Promise<unknown>((resolve, reject) => {
+      let waiting = true;
+      signal?.addEventListener('abort', () => {
+        if (!waiting) return;
+        waiting = false;
+        reject(abortError());
+      });
+      void previous.then(() => {
+        if (!waiting) return release();
+        waiting = false;
+        // `Lock` has only `name` and `mode`.
+        Promise.resolve(callback({ name, mode: 'exclusive' }))
+          .then(resolve, reject)
+          .finally(release);
+      });
+    });
+  };
+  return { request } as Pick<LockManager, 'request'>;
 }
