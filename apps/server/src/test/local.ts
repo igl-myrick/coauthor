@@ -29,11 +29,7 @@ async function authPost(path: string, key: string, body: unknown): Promise<unkno
   return res.json();
 }
 
-/**
- * Creates a confirmed user through the Auth admin API and signs it in once. Sign-ins are
- * rate limited, so create users once per file, not once per test.
- */
-export async function createSignedInUser(): Promise<{ id: string; token: string }> {
+async function createAuthUser(): Promise<{ id: string; email: string; password: string }> {
   const email = `server-${randomBytes(6).toString('hex')}@example.com`;
   const password = randomBytes(18).toString('base64url');
   const created = (await authPost('/admin/users', serviceRoleKey, {
@@ -42,11 +38,25 @@ export async function createSignedInUser(): Promise<{ id: string; token: string 
     email_confirm: true,
     user_metadata: { full_name: 'Server Test User' },
   })) as { id: string };
+  return { id: created.id, email, password };
+}
+
+/** Creates a confirmed user (and so its profile) without signing in. Returns its ID. */
+export async function createUser(): Promise<string> {
+  return (await createAuthUser()).id;
+}
+
+/**
+ * Creates a confirmed user through the Auth admin API and signs it in once. Sign-ins are
+ * rate limited, so sign in only users whose token a test needs, once per file.
+ */
+export async function createSignedInUser(): Promise<{ id: string; token: string }> {
+  const { id, email, password } = await createAuthUser();
   const session = (await authPost('/token?grant_type=password', anonKey, {
     email,
     password,
   })) as { access_token: string };
-  return { id: created.id, token: session.access_token };
+  return { id, token: session.access_token };
 }
 
 export type GrantRole = 'editor' | 'commenter' | 'viewer';
