@@ -21,3 +21,14 @@ export class DocumentNotFoundError extends Error {
     this.documentId = documentId;
   }
 }
+
+/**
+ * `syncMeta.userId` differs from the user a sync run belongs to. Internal: the worker
+ * stops the run, and nothing is written.
+ */
+export class UserChangedError extends Error {
+  constructor() {
+    super('The signed-in user changed during the sync run');
+    this.name = 'UserChangedError';
+  }
+}
