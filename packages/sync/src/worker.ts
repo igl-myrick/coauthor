@@ -137,16 +137,19 @@ export function createSyncWorker(
     events?.addEventListener('focus', tryRun);
     events?.addEventListener('online', tryRun);
 
-    // A local write, in this tab or another: the number of unsent entries rises.
-    let unsent: number | undefined;
+    // A local write, in this tab or another: an unsent entry appears that the last emission
+    // didn't have. (Comparing IDs, not counts: one entry sent and another written between
+    // two emissions leaves the count unchanged.)
+    let unsent: ReadonlySet<string> | undefined;
     let debounce: ReturnType<typeof setTimeout> | undefined;
     const subscription = liveQuery(() =>
-      db.outbox.filter((entry) => entry.attempts === 0).count(),
+      db.outbox.filter((entry) => entry.attempts === 0).primaryKeys(),
     ).subscribe({
-      next: (count) => {
-        const rose = unsent !== undefined && count > unsent;
-        unsent = count;
-        if (!rose || paused || debounce !== undefined) return;
+      next: (ids) => {
+        const previous = unsent;
+        unsent = new Set(ids);
+        const appeared = previous !== undefined && ids.some((id) => !previous.has(id));
+        if (!appeared || paused || debounce !== undefined) return;
         debounce = setTimeout(() => {
           debounce = undefined;
           if (!paused) runInBackground('background');

@@ -328,22 +328,46 @@ describe('triggers', () => {
 
   it('an outbox write triggers one debounced run', async () => {
     const transport = fakeTransport({ push: (batch) => Promise.resolve(acceptAll(batch)) });
-    // A wider debounce than elsewhere, so three spaced writes always land inside it. Without
-    // the debounce, the first write's run would take the entry, and the next write would
-    // need a second entry and a second push.
-    worker(transport, { intervalMs: NEVER, debounceMs: 200 }).start();
+    // A wide debounce, so three writes 100 ms apart always land inside it, however slow the
+    // machine. Without the debounce, the first write's run would take the entry, and the
+    // next write would need a second entry and a second push.
+    worker(transport, { intervalMs: NEVER, debounceMs: 1000 }).start();
     await vi.waitFor(() => expect(transport.pulled).toHaveLength(1));
 
     await renameDocument(db, docId, 'One');
-    await sleep(20);
+    await sleep(100);
     await renameDocument(db, docId, 'Two');
-    await sleep(20);
+    await sleep(100);
     await renameDocument(db, docId, 'Three');
-    await vi.waitFor(() => expect(transport.pulled).toHaveLength(2));
-    await sleep(250);
+    await vi.waitFor(() => expect(transport.pulled).toHaveLength(2), { timeout: 3000 });
+    await sleep(200);
     expect(transport.pushed).toHaveLength(1);
     expect(transport.pushed[0]).toHaveLength(1);
     expect(transport.pulled).toHaveLength(2);
+  });
+
+  it('a new unsent entry triggers a run even when the unsent count does not rise', async () => {
+    await renameDocument(db, docId, 'Renamed');
+    // Signed out, a run does nothing, so the entry stays unsent.
+    const meta = await db.syncMeta.get('userId');
+    await db.syncMeta.delete('userId');
+    const transport = fakeTransport({ push: (batch) => Promise.resolve(acceptAll(batch)) });
+    worker(transport, { intervalMs: NEVER, debounceMs: 10 }).start();
+    await sleep(100);
+    expect(transport.pushed).toEqual([]);
+
+    // One transaction: signed in again, and the unsent entry replaced by another, so the
+    // number of unsent entries stays 1 from one emission to the next.
+    const replacement = uuidv7();
+    await db.transaction('rw', db.outbox, db.syncMeta, async () => {
+      await db.syncMeta.put(meta!);
+      const [entry] = await outboxEntries(db);
+      await db.outbox.delete(entry!.mutationId);
+      await db.outbox.add({ ...entry!, mutationId: replacement });
+    });
+
+    await vi.waitFor(() => expect(transport.pushed).toHaveLength(1));
+    expect(transport.pushed[0]!.map((e) => e.mutation_id)).toEqual([replacement]);
   });
 
   it('stop removes triggers and waits for the run', async () => {
