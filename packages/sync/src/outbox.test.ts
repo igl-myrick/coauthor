@@ -44,8 +44,9 @@ describe('enqueue', () => {
 
     const entries = await outboxEntries(db);
     expect(entries).toHaveLength(1);
+    expect(entries[0]?.mutationId).toMatch(/^[0-9a-f-]{36}$/);
     expect(entries[0]).toEqual({
-      mutationId: expect.any(String),
+      mutationId: entries[0]?.mutationId,
       op: 'document.trash',
       entity: 'document',
       entityId: id,
