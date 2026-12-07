@@ -94,7 +94,7 @@ In order, as spec §7.2 lists them:
 7. **Mode** (step 6): content is read-only for `viewer` and `commenter`; comments are read-only for `viewer`.
 8. **Schema version** (ADR 0004): a **content** connection whose client version is lower than `CONTENT_SCHEMA_VERSION`, or missing or not a positive integer, is read-only with `reason: 'outdated_schema'`. A higher version is admitted normally. **(call: comments docs don't hold ProseMirror content, so the check applies to content only. A missing version means a client from before ADR 0004 was built, and that client must not write.)**
 
-The order of steps 2–4 matters for what a refused user learns. A user with no role on a document is refused as `forbidden` whether or not it is trashed, so they never learn that it is trashed. A purged document is `not_found` for everyone. **(call, following spec §6.3's reason order. The trashed reason exists so a former collaborator can show "Moved to trash by {name}", and since trash keeps grants, their role still resolves.)**
+The order of steps 4–6 matters for what a refused user learns. A user with no role on a document is refused as `forbidden` whether or not it is trashed, so they never learn that it is trashed. A purged document is `not_found` for everyone. **(call, following spec §6.3's reason order. The trashed reason exists so a former collaborator can show "Moved to trash by {name}", and since trash keeps grants, their role still resolves.)**
 
 The token check runs first in the hook. A missing or invalid token is `unauthorized`, before any database query.
 
