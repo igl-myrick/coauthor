@@ -1,0 +1,38 @@
+// What every repository call reads first: the signed-in user and the call's time, and how
+// a changed row's sync state is set.
+
+import type { Timestamp, Uuid } from '@coauthor/shared';
+import type { LocalDatabase } from './database';
+import { NotSignedInError } from './errors';
+import type { SyncFields } from './records';
+
+/** The signed-in user. Call it inside the transaction, which must include `syncMeta`. */
+export async function currentUserId(db: LocalDatabase): Promise<Uuid> {
+  const meta = await db.syncMeta.get('userId');
+  if (meta?.key !== 'userId') throw new NotSignedInError();
+  return meta.value;
+}
+
+/** The call's time, read once and used for every timestamp the call writes. */
+export function timestamp(): Timestamp {
+  return new Date().toISOString();
+}
+
+/**
+ * The sync fields of a row a call changes: `'pending'`, unless the row is in `'conflict'`,
+ * which it keeps, with its reason, until the user dismisses it (spec §6.3). Spread it after
+ * the row's other fields; call it with no argument for a new row.
+ */
+export function pending(row?: SyncFields): SyncFields {
+  if (row?.syncState === 'conflict') {
+    return row.conflictReason === undefined
+      ? { syncState: 'conflict' }
+      : { syncState: 'conflict', conflictReason: row.conflictReason };
+  }
+  return { syncState: 'pending' };
+}
+
+/** The outbox `entityId` of a grant entry. */
+export function grantEntityId(resourceId: Uuid, principalId: Uuid): string {
+  return `${resourceId}:${principalId}`;
+}
