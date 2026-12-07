@@ -93,7 +93,7 @@ At the start of a run the worker reads `syncMeta.userId`. If there is none, the 
 ### Triggers
 
 - `start()`, every `intervalMs` while `navigator.onLine` is not `false`, `focus`, and `online`.
-- **A local write.** The worker watches the outbox with Dexie's `liveQuery`, which also sees writes from other tabs. When the number of entries with `attempts === 0` rises, it schedules a run after a short delay (100 ms), so a burst of writes goes out as one batch. **(call)** Without this, a new document would wait up to 30 seconds to sync before the editor could connect (spec §7.2).
+- **A local write.** The worker watches the outbox with Dexie's `liveQuery`, which also sees writes from other tabs. When an entry with `attempts === 0` appears that the previous check did not see (compared by `mutationId`, so a write landing just after a batch is picked is not missed), it schedules a run after a short delay (100 ms), so a burst of writes goes out as one batch. **(call)** Without this, a new document would wait up to 30 seconds to sync before the editor could connect (spec §7.2).
 - **After a failed run**, the next run waits for the next trigger. There is no separate retry timer: the 30-second interval already is one. **(call)**
 
 ### Pausing on a missing session
