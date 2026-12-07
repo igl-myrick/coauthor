@@ -213,12 +213,13 @@ describe('pausing and errors', () => {
       push: (batch) =>
         authorized ? Promise.resolve(acceptAll(batch)) : Promise.reject(new SyncAuthError()),
     });
-    const w = worker(transport);
+    // No interval here, so nothing else runs while the pause is established.
+    const w = worker(transport, { intervalMs: NEVER });
     w.start();
     await vi.waitFor(() => expect(w.lastError).toBeInstanceOf(SyncAuthError));
     expect(transport.pushed).toHaveLength(1);
 
-    // Neither the interval nor an outbox write pushes while paused.
+    // An outbox write doesn't push while paused.
     await renameDocument(db, docId, 'Renamed again');
     await sleep(150);
     expect(transport.pushed).toHaveLength(1);
@@ -234,6 +235,62 @@ describe('pausing and errors', () => {
     // No longer paused: an outbox write pushes again.
     await renameDocument(db, docId, 'Renamed a third time');
     await vi.waitFor(() => expect(transport.pushed).toHaveLength(3));
+  });
+
+  it('the interval does not run while paused', async () => {
+    await renameDocument(db, docId, 'Renamed');
+    const transport = fakeTransport({ push: () => Promise.reject(new SyncAuthError()) });
+    const w = worker(transport, { intervalMs: 20 });
+    w.start();
+    await vi.waitFor(() => expect(w.lastError).toBeInstanceOf(SyncAuthError));
+
+    // Paused: ten intervals pass without a run.
+    const pushed = transport.pushed.length;
+    await sleep(200);
+    expect(transport.pushed).toHaveLength(pushed);
+    expect(transport.pulled).toEqual([]);
+  });
+
+  it('a follow-up the outbox trigger queued does not run after the run pauses', async () => {
+    await renameDocument(db, docId, 'Renamed');
+    const pushGate = gate();
+    const transport = fakeTransport({
+      push: async () => {
+        await pushGate.wait;
+        throw new SyncAuthError();
+      },
+    });
+    const w = worker(transport, { intervalMs: NEVER, debounceMs: 10 });
+    w.start();
+    await vi.waitFor(() => expect(transport.pushed).toHaveLength(1));
+
+    // A write during the run: its debounced trigger queues a follow-up.
+    await renameDocument(db, docId, 'Renamed again');
+    await sleep(100);
+    pushGate.open();
+    await vi.waitFor(() => expect(w.lastError).toBeInstanceOf(SyncAuthError));
+
+    await sleep(100);
+    expect(transport.pushed).toHaveLength(1);
+  });
+
+  it('a follow-up syncNow asked for still runs after the run pauses', async () => {
+    await renameDocument(db, docId, 'Renamed');
+    const pushGate = gate();
+    const transport = fakeTransport({
+      push: async () => {
+        await pushGate.wait;
+        throw new SyncAuthError();
+      },
+    });
+    const w = worker(transport, { intervalMs: NEVER, debounceMs: NEVER });
+    w.start();
+    await vi.waitFor(() => expect(transport.pushed).toHaveLength(1));
+
+    const next = w.syncNow();
+    pushGate.open();
+    await next;
+    expect(transport.pushed).toHaveLength(2);
   });
 
   it('errors are recorded, not thrown', async () => {

@@ -51,6 +51,12 @@ type Session = {
 
 type Deferred = { promise: Promise<void>; resolve: () => void; reject: (error: unknown) => void };
 
+/**
+ * What asks for a run. While paused, only `'try'` (start, `syncNow`, focus, online) runs;
+ * `'background'` (the interval, the outbox trigger) does not (design, "Pausing").
+ */
+type Trigger = 'try' | 'background';
+
 export function createSyncWorker(
   db: LocalDatabase,
   transport: SyncTransport,
@@ -66,8 +72,11 @@ export function createSyncWorker(
   let paused = false;
   let session: Session | null = null;
   let running: Promise<void> | null = null;
-  /** The one run that follows the run in progress, when a trigger asked for it. */
-  let followUp: Deferred | null = null;
+  /**
+   * The one run that follows the run in progress, when a trigger asked for it. `tries` is
+   * whether any of its triggers may run while paused.
+   */
+  let followUp: (Deferred & { tries: boolean }) | null = null;
 
   /** Push, then pull (and reset when the server asks). Throws only `DatabaseClosedError`. */
   async function runOnce(): Promise<void> {
@@ -96,33 +105,37 @@ export function createSyncWorker(
       const next = followUp;
       followUp = null;
       if (next === null) return;
-      if (session?.holding === true) beginRun().then(next.resolve, next.reject);
-      else next.resolve(); // stopped meanwhile
+      // Stopped meanwhile, or paused by this run with only the interval or the outbox asking.
+      if (session?.holding !== true || (paused && !next.tries)) next.resolve();
+      else beginRun().then(next.resolve, next.reject);
     });
     running = run;
     return run;
   }
 
   /** Runs now, or once after the run in progress. Does nothing without the lock. */
-  function requestRun(): Promise<void> {
+  function requestRun(trigger: Trigger): Promise<void> {
     if (session?.holding !== true) return Promise.resolve();
     if (running === null) return beginRun();
-    followUp ??= deferred();
+    followUp ??= { ...deferred(), tries: false };
+    if (trigger === 'try') followUp.tries = true;
     return followUp.promise;
   }
 
   /** A trigger's run: nobody awaits it, so a closed database is not reported. */
-  function runInBackground(): void {
-    requestRun().catch(() => undefined);
+  function runInBackground(trigger: Trigger): void {
+    requestRun(trigger).catch(() => undefined);
   }
+
+  const tryRun = () => runInBackground('try');
 
   function addTriggers(): () => void {
     const interval = setInterval(() => {
-      if (!paused && !offline()) runInBackground();
+      if (!paused && !offline()) runInBackground('background');
     }, intervalMs);
 
-    events?.addEventListener('focus', runInBackground);
-    events?.addEventListener('online', runInBackground);
+    events?.addEventListener('focus', tryRun);
+    events?.addEventListener('online', tryRun);
 
     // A local write, in this tab or another: the number of unsent entries rises.
     let unsent: number | undefined;
@@ -136,7 +149,7 @@ export function createSyncWorker(
         if (!rose || paused || debounce !== undefined) return;
         debounce = setTimeout(() => {
           debounce = undefined;
-          if (!paused) runInBackground();
+          if (!paused) runInBackground('background');
         }, debounceMs);
       },
       // The database closed; there is nothing left to watch.
@@ -145,8 +158,8 @@ export function createSyncWorker(
 
     return () => {
       clearInterval(interval);
-      events?.removeEventListener('focus', runInBackground);
-      events?.removeEventListener('online', runInBackground);
+      events?.removeEventListener('focus', tryRun);
+      events?.removeEventListener('online', tryRun);
       subscription.unsubscribe();
       clearTimeout(debounce);
     };
@@ -175,7 +188,7 @@ export function createSyncWorker(
         if (abort.signal.aborted) return undefined;
         s.holding = true;
         s.removeTriggers = addTriggers();
-        runInBackground();
+        tryRun();
         return held;
       });
       s.lock = granted.then(
@@ -203,7 +216,7 @@ export function createSyncWorker(
 
     syncNow() {
       paused = false;
-      return requestRun();
+      return requestRun('try');
     },
 
     get lastError() {
