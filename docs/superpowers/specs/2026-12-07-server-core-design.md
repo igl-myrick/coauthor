@@ -103,6 +103,7 @@ The token check runs first in the hook. A missing or invalid token is `unauthori
 It verifies the token and calls `checkAccess` with `requestParameters.get('schemaVersion')`.
 
 - **Refusal:** it throws an error whose `reason` is the refusal code. Hocuspocus sends it to the client as a permission-denied message (`writePermissionDenied(error.reason)`). **(call)**
+- **Unavailable:** if the access check itself fails (the database can't be reached), the server logs the error and refuses with `unavailable`. That isn't a decision about the user, so a client may retry later. 2.3 must treat it differently from the access refusals. **(added after the final review)**
 - **Admission:** it sets `connectionConfig.readOnly`, and returns `{ userId, documentId, kind, outdatedSchema }` as the connection's context.
 
 **The outdated-schema reason.** Hocuspocus's own messages say only "read-only" or "read-write", the same as for a role. So after authentication (the `connected` hook), a connection whose context has `outdatedSchema: true` gets a stateless message, `{"type":"outdated_schema","serverVersion":N}`. 2.3 handles it per ADR 0004. **(call: stateless messages are Hocuspocus's channel for app-defined signals, and a role-based read-only connection never gets one, so the two can't be confused.)**

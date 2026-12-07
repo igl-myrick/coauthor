@@ -263,6 +263,24 @@ describe('collaboration server', () => {
     expect(c.doc.getText('t').toJSON()).toBe(merged);
   });
 
+  it('a database failure refuses as unavailable, and is logged', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      server = createCollabServer({
+        databaseUrl: 'postgresql://collab_server:x@127.0.0.1:1/postgres',
+        supabaseUrl,
+        port: 0,
+      });
+      const { port } = await server.listen();
+      url = `ws://127.0.0.1:${port}`;
+      const client = connect(`doc:${await sharedDocument()}`, owner.token);
+      await vi.waitFor(() => expect(client.refusal).toBe('unavailable'));
+      expect(errors).toHaveBeenCalled();
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
   it('destroy flushes pending stores', async () => {
     await startServer({ debounce: 60_000, maxDebounce: 60_000 });
     const docId = await sharedDocument();

@@ -4,7 +4,7 @@ import { CONTENT_SCHEMA_VERSION } from '@coauthor/editor';
 import { Database } from '@hocuspocus/extension-database';
 import { Server, type Hocuspocus } from '@hocuspocus/server';
 import postgres from 'postgres';
-import { checkAccess, type Refusal } from './access';
+import { checkAccess, type Access, type Refusal } from './access';
 import type { ServerConfig } from './config';
 import type { DocumentKind } from './document-name';
 import { fetchState, storeState } from './storage';
@@ -26,9 +26,15 @@ export type CollabServer = {
   destroy(): Promise<void>;
 };
 
+/**
+ * Why a connection is refused: an access decision, or `unavailable` when the access check
+ * itself failed (the database could not be reached), which a client may retry.
+ */
+export type RefusalReason = Refusal | 'unavailable';
+
 /** Hocuspocus sends a thrown error's `reason` to the client it refuses. */
 class RefusedError extends Error {
-  constructor(readonly reason: Refusal) {
+  constructor(readonly reason: RefusalReason) {
     super(reason);
   }
 }
@@ -53,12 +59,19 @@ export function createCollabServer(config: ServerConfig): CollabServer {
     async onAuthenticate({ token, documentName, requestParameters, connectionConfig }) {
       const userId = await verifyToken(token, keys, config.supabaseUrl);
       if (!userId) throw new RefusedError('unauthorized');
-      const access = await checkAccess(
-        sql,
-        userId,
-        documentName,
-        requestParameters.get('schemaVersion'),
-      );
+      let access: Access;
+      try {
+        access = await checkAccess(
+          sql,
+          userId,
+          documentName,
+          requestParameters.get('schemaVersion'),
+        );
+      } catch (error) {
+        // Not a decision about the user: the client may try again later.
+        console.error('collab: access check failed', { documentName, error });
+        throw new RefusedError('unavailable');
+      }
       if (!access.ok) throw new RefusedError(access.reason);
       connectionConfig.readOnly = access.readOnly;
       const context: ConnectionContext = {
