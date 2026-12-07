@@ -1,0 +1,143 @@
+// Repository functions for documents (spec §6.2). Each call changes the local rows and
+// queues its outbox entry in one transaction; the UI never waits on the network.
+
+import { uuidv7, type Timestamp, type Uuid } from '@coauthor/shared';
+import { currentUserId, pending, timestamp } from './context';
+import type { LocalDatabase } from './database';
+import { DocumentNotFoundError } from './errors';
+import { enqueue } from './outbox';
+import type { DocumentRecord } from './records';
+
+/**
+ * The document, read inside the caller's transaction. Throws `DocumentNotFoundError` if
+ * it is not on this device. Internal to the package.
+ */
+export async function loadDocument(db: LocalDatabase, id: Uuid): Promise<DocumentRecord> {
+  const doc = await db.documents.get(id);
+  if (doc === undefined) throw new DocumentNotFoundError(id);
+  return doc;
+}
+
+/** Creates a document and its owner grant. Content initializes lazily. Returns the new ID. */
+export function createDocument(
+  db: LocalDatabase,
+  input: { title: string; allowCopies?: boolean },
+): Promise<Uuid> {
+  return db.transaction('rw', [db.documents, db.accessGrants, db.outbox, db.syncMeta], async () => {
+    const userId = await currentUserId(db);
+    const now = timestamp();
+    const id = uuidv7();
+    const ownerGrantId = uuidv7();
+    const allowCopies = input.allowCopies ?? true;
+
+    await db.documents.add({
+      id,
+      title: input.title,
+      allowCopies,
+      createdAt: now,
+      updatedAt: now,
+      contentEditedAt: null,
+      deletedAt: null,
+      deletedBy: null,
+      purgedAt: null,
+      version: 0,
+      changeSeq: null,
+      ...pending(),
+    });
+    // As `_m_document_create` writes it.
+    await db.accessGrants.add({
+      id: ownerGrantId,
+      resourceType: 'document',
+      resourceId: id,
+      principalType: 'user',
+      principalId: userId,
+      role: 'owner',
+      sourceLinkId: null,
+      grantedBy: userId,
+      createdAt: now,
+      updatedAt: now,
+      revokedAt: null,
+      version: 0,
+      changeSeq: null,
+      ...pending(),
+    });
+    await enqueue(
+      db,
+      {
+        op: 'document.create',
+        entityId: id,
+        payload: { id, title: input.title, allowCopies, ownerGrantId },
+        baseVersion: null,
+      },
+      now,
+    );
+    return id;
+  });
+}
+
+/** Renames a document. Combines with an unsent update. */
+export function renameDocument(db: LocalDatabase, id: Uuid, title: string): Promise<void> {
+  return updateDocument(db, id, { title });
+}
+
+/** Sets whether others may copy the document. Combines with an unsent update. */
+export function setAllowCopies(db: LocalDatabase, id: Uuid, allowCopies: boolean): Promise<void> {
+  return updateDocument(db, id, { allowCopies });
+}
+
+/** Moves a document to Trash. */
+export function trashDocument(db: LocalDatabase, id: Uuid): Promise<void> {
+  return changeDocument(db, id, (doc, now, userId) => ({
+    row: { ...doc, deletedAt: now, deletedBy: userId },
+    entry: { op: 'document.trash', entityId: id, payload: { id }, baseVersion: doc.version },
+  }));
+}
+
+/** Restores a document from Trash. */
+export function restoreDocument(db: LocalDatabase, id: Uuid): Promise<void> {
+  return changeDocument(db, id, (doc) => ({
+    row: { ...doc, deletedAt: null, deletedBy: null },
+    entry: { op: 'document.restore', entityId: id, payload: { id }, baseVersion: doc.version },
+  }));
+}
+
+function updateDocument(
+  db: LocalDatabase,
+  id: Uuid,
+  patch: { title?: string; allowCopies?: boolean },
+): Promise<void> {
+  return changeDocument(db, id, (doc) => ({
+    row: { ...doc, ...patch },
+    entry: {
+      op: 'document.update',
+      entityId: id,
+      payload: { id, patch },
+      baseVersion: doc.version,
+    },
+  }));
+}
+
+type DocumentEntry = Extract<
+  Parameters<typeof enqueue>[1],
+  { op: 'document.update' | 'document.trash' | 'document.restore' }
+>;
+
+/** Loads the document, writes its changed row (pending, `updatedAt` now) and queues the entry. */
+function changeDocument(
+  db: LocalDatabase,
+  id: Uuid,
+  change: (
+    doc: DocumentRecord,
+    now: Timestamp,
+    userId: Uuid,
+  ) => { row: DocumentRecord; entry: DocumentEntry },
+): Promise<void> {
+  return db.transaction('rw', [db.documents, db.outbox, db.syncMeta], async () => {
+    const userId = await currentUserId(db);
+    const now = timestamp();
+    const doc = await loadDocument(db, id);
+    const { row, entry } = change(doc, now, userId);
+    await db.documents.put({ ...row, updatedAt: now, ...pending(doc) });
+    await enqueue(db, entry, now);
+  });
+}
