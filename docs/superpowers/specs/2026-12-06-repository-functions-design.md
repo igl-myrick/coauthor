@@ -1,6 +1,6 @@
 # Repository functions and outbox (task 1.4): design
 
-Status: draft · 2026-12-06
+Status: approved by the maintainer · 2026-12-06
 
 This is task 1.4 of the V1 slice plan (`docs/superpowers/specs/2026-12-04-v1-slice-plan-design.md`). It adds one function per mutation op in `packages/sync`. Each function writes the local row and its outbox entry in one Dexie transaction, and combines unsent entries as spec §6.1 describes. "The spec" means `docs/superpowers/specs/2026-12-01-domain-model-and-database-design.md`.
 
