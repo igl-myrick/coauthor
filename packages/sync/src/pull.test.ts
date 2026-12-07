@@ -346,6 +346,69 @@ describe('cursor', () => {
     });
   });
 
+  it('a completed pull from cursor 0 drops restoreConflicts it did not settle', async () => {
+    const lost = uuidv7();
+    const returned = serverDocument();
+    await db.syncMeta.put({
+      key: 'restoreConflicts',
+      value: [
+        { documentId: lost, reason: 'owner_rule' },
+        { documentId: returned.id, reason: 'forbidden' },
+      ],
+    });
+    const restores = async () => {
+      const meta = await db.syncMeta.get('restoreConflicts');
+      return meta?.key === 'restoreConflicts' ? meta.value : undefined;
+    };
+
+    // A pull from a later cursor keeps the entry: only a full pull can settle it.
+    await setCursor(50);
+    await pullAll(db, pages(page({ cursor: 60 })), userId, 500);
+    expect(await restores()).toHaveLength(2);
+
+    await setCursor(0);
+    const responses = [
+      page({ documents: [returned], cursor: 10, has_more: true }),
+      page({ cursor: 20 }),
+    ];
+    let afterFirstPage: unknown;
+    const transport = fakeTransport({
+      pull: async (cursor) => {
+        if (cursor === 10) afterFirstPage = await restores();
+        return responses.shift()!;
+      },
+    });
+
+    expect(await pullAll(db, transport, userId, 500)).toBe('done');
+
+    // Kept while pages remain; dropped once the last page is applied.
+    expect(afterFirstPage).toEqual([{ documentId: lost, reason: 'owner_rule' }]);
+    expect(await restores()).toEqual([]);
+    expect(await db.documents.get(returned.id)).toMatchObject({
+      syncState: 'conflict',
+      conflictReason: 'forbidden',
+    });
+  });
+
+  it('a held pull from cursor 0 keeps restoreConflicts', async () => {
+    const doc = await localDocument();
+    await renameDocument(db, doc.id, 'Mine');
+    const lost = uuidv7();
+    await db.syncMeta.put({
+      key: 'restoreConflicts',
+      value: [{ documentId: lost, reason: 'owner_rule' }],
+    });
+    await setCursor(0);
+
+    const transport = pages(page({ documents: [serverDocument({ id: doc.id })], cursor: 10 }));
+    expect(await pullAll(db, transport, userId, 500)).toBe('held');
+
+    expect(await db.syncMeta.get('restoreConflicts')).toEqual({
+      key: 'restoreConflicts',
+      value: [{ documentId: lost, reason: 'owner_rule' }],
+    });
+  });
+
   it('pages until has_more is false', async () => {
     const transport = pages(
       page({ documents: [serverDocument()], cursor: 10, has_more: true }),

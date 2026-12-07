@@ -6,6 +6,7 @@ import type { Uuid } from '@coauthor/shared';
 import { grantEntityId } from './context';
 import type { LocalDatabase } from './database';
 import { UserChangedError } from './errors';
+import type { OutboxEntry } from './records';
 
 export type ProtectedRows = {
   /** Documents with a protecting entry. */
@@ -68,6 +69,11 @@ export async function protectedRows(
       case 'userState.touch':
         result.userStates.add(entry.payload.documentId);
         break;
+      default: {
+        // A new op fails to compile here until it says what it protects.
+        const unhandled: never = entry;
+        throw new Error(`Unknown outbox op: ${(unhandled as OutboxEntry).op}`);
+      }
     }
   }
   return result;

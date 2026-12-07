@@ -14,7 +14,7 @@ import { createDocument, purgeDocument, renameDocument, trashDocument } from './
 import { UserChangedError } from './errors';
 import { leaveDocument, shareDocument, transferOwnership } from './grants';
 import { isGrantProtected, protectedRows } from './protection';
-import { PushResultMismatchError, pushAll } from './push';
+import { PushResultMismatchError, pickBatch, pushAll } from './push';
 import {
   fakeTransport,
   outboxEntries,
@@ -106,6 +106,19 @@ describe('batching', () => {
     );
 
     expect(seen).toEqual([1, 1]);
+  });
+
+  it('picking a batch for a signed-out user sends nothing and changes nothing', async () => {
+    const { id } = await sharedDocument();
+    await renameDocument(db, id, 'Mine');
+    await db.syncMeta.delete('userId');
+    const transport = respond((batch) => batch.map((e) => applied(e, null)));
+
+    await expect(pickBatch(db, userId)).rejects.toBeInstanceOf(UserChangedError);
+    await expect(pushAll(db, transport, userId)).rejects.toBeInstanceOf(UserChangedError);
+
+    expect(transport.pushed).toEqual([]);
+    expect((await outboxEntries(db)).map((e) => e.attempts)).toEqual([0]);
   });
 
   it('sends 51 entries as two batches in order', async () => {

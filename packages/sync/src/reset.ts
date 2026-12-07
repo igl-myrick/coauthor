@@ -31,7 +31,10 @@ export async function resetAll(
     const response = await transport.pull(cursor, limit);
     if ('reset_required' in response)
       throw new Error('The server asked for a reset during a reset');
-    const applied = await applyPage(db, userId, response, { advanceCursor: false });
+    const applied = await applyPage(db, userId, response, {
+      advanceCursor: false,
+      endsFullPull: !response.has_more,
+    });
     if (applied.skipped) return 'held';
     for (const id of applied.documentIds) returned.add(id);
     for (const id of applied.removed) returned.delete(id);

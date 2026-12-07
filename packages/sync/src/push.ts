@@ -36,10 +36,16 @@ export class PushResultMismatchError extends Error {
 
 /**
  * The first `max` entries by `createdAt`, sent or not, with `attempts` incremented in the
- * same transaction, so combining never touches an entry that may be in flight.
+ * same transaction, so combining never touches an entry that may be in flight. Throws
+ * `UserChangedError`, picking nothing, unless the database still belongs to `userId`.
  */
-export function pickBatch(db: LocalDatabase, max = BATCH_SIZE): Promise<OutboxEntry[]> {
-  return db.transaction('rw', db.outbox, async () => {
+export function pickBatch(
+  db: LocalDatabase,
+  userId: Uuid,
+  max = BATCH_SIZE,
+): Promise<OutboxEntry[]> {
+  return db.transaction('rw', db.outbox, db.syncMeta, async () => {
+    await assertUser(db, userId);
     const batch = await db.outbox.orderBy('createdAt').limit(max).toArray();
     for (const entry of batch) {
       entry.attempts += 1;
@@ -59,7 +65,7 @@ export async function pushAll(
   userId: Uuid,
 ): Promise<void> {
   for (;;) {
-    const batch = await pickBatch(db);
+    const batch = await pickBatch(db, userId);
     if (batch.length === 0) return;
 
     let results: PushResults;
@@ -187,6 +193,12 @@ async function applyResult(
     case 'userState.set':
     case 'userState.touch':
       return writeUserState(db, userId, p, entry.payload.documentId, result, reason);
+
+    default: {
+      // A new op fails to compile here until its result has a rule.
+      const unhandled: never = entry;
+      throw new Error(`Unknown outbox op: ${(unhandled as OutboxEntry).op}`);
+    }
   }
 }
 

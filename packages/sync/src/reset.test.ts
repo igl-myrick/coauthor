@@ -168,4 +168,18 @@ describe('resetAll', () => {
     expect(await db.documents.get(stale.id)).toBeDefined();
     expect(await storedCursor()).toBe(7);
   });
+
+  it('a completed reset drops restoreConflicts it did not settle', async () => {
+    await db.syncMeta.put({
+      key: 'restoreConflicts',
+      value: [{ documentId: uuidv7(), reason: 'owner_rule' }],
+    });
+
+    await resetAll(db, pages(page({ cursor: 90 })), userId, 500);
+
+    expect(await db.syncMeta.get('restoreConflicts')).toEqual({
+      key: 'restoreConflicts',
+      value: [],
+    });
+  });
 });

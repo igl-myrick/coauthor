@@ -21,12 +21,16 @@ export type AppliedPage = {
  * Applies one page in one transaction: the puts, then `removed`, then the profiles, then
  * the profile cleanup, then the cursor. The cursor is written only when `advanceCursor` is
  * true and no protected row was skipped.
+ *
+ * `endsFullPull`: this is the last page of a pull from cursor 0. Unless it skipped a row,
+ * every document the user can see has now been returned, so a `restoreConflicts` entry
+ * still unsettled is dropped: its document is gone for the user.
  */
 export function applyPage(
   db: LocalDatabase,
   userId: Uuid,
   page: PullPage,
-  opts: { advanceCursor: boolean },
+  opts: { advanceCursor: boolean; endsFullPull?: boolean },
 ): Promise<AppliedPage> {
   return db.transaction('rw', [...removalTables(db), db.profiles], async () => {
     await assertUser(db, userId);
@@ -88,7 +92,9 @@ export function applyPage(
     for (const row of page.profiles) await db.profiles.put(toCamelKeys(row));
     await cleanUpProfiles(db, userId);
 
-    if (resolved.size > 0) {
+    if (opts.endsFullPull === true && !skipped && restores.length > 0) {
+      await db.syncMeta.put({ key: 'restoreConflicts', value: [] });
+    } else if (resolved.size > 0) {
       const value = restores.filter((r) => !resolved.has(r.documentId));
       await db.syncMeta.put({ key: 'restoreConflicts', value });
     }
@@ -118,10 +124,14 @@ export async function pullAll(
 ): Promise<'done' | 'held' | 'reset'> {
   const stored = await db.syncMeta.get('cursor');
   let cursor = stored?.key === 'cursor' ? stored.value : 0;
+  const full = cursor === 0;
   for (;;) {
     const response = await transport.pull(cursor, limit);
     if ('reset_required' in response) return 'reset';
-    const { skipped } = await applyPage(db, userId, response, { advanceCursor: true });
+    const { skipped } = await applyPage(db, userId, response, {
+      advanceCursor: true,
+      endsFullPull: full && !response.has_more,
+    });
     if (skipped) return 'held';
     if (!response.has_more) return 'done';
     cursor = response.cursor;
