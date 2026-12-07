@@ -313,6 +313,77 @@ describe('rejected results', () => {
     });
     expect(await db.contents.get(id)).toBeDefined();
   });
+
+  /** A rejected create, kept: its row, its owner grant and its content are all still here. */
+  async function expectKeptCreate(id: Uuid, reason: RejectionReason): Promise<void> {
+    expect(await db.documents.get(id)).toMatchObject({
+      syncState: 'conflict',
+      conflictReason: reason,
+      changeSeq: null,
+    });
+    expect(await db.accessGrants.get(['document', id, 'user', userId])).toMatchObject({
+      role: 'owner',
+      syncState: 'conflict',
+    });
+    expect(await db.contents.get(id)).toBeDefined();
+    expect(await db.contents.get(`${id}:comments`)).toBeDefined();
+  }
+
+  it('a later null rejection in the same batch keeps a rejected create', async () => {
+    const id = await createDocument(db, { title: 'Plan' });
+    await renameDocument(db, id, 'Renamed offline');
+    await db.contents.bulkAdd([{ key: id }, { key: `${id}:comments` }]);
+
+    const transport = respond((batch) =>
+      batch.map((e) =>
+        e.op === 'document.create' ? rejected(e, 'invalid', null) : rejected(e, 'not_found', null),
+      ),
+    );
+    await pushAll(db, transport, userId);
+
+    expect(transport.pushed[0]!.map((e) => e.op)).toEqual(['document.create', 'document.update']);
+    await expectKeptCreate(id, 'not_found');
+    expect(await db.documents.get(id)).toMatchObject({ title: 'Renamed offline' });
+  });
+
+  it('a null rejection in a later batch keeps a rejected create', async () => {
+    const id = await createDocument(db, { title: 'Plan' });
+    await db.contents.bulkAdd([{ key: id }, { key: `${id}:comments` }]);
+    await pushAll(
+      db,
+      respond((batch) => batch.map((e) => rejected(e, 'invalid', null))),
+      userId,
+    );
+    await expectKeptCreate(id, 'invalid');
+
+    await renameDocument(db, id, 'Renamed');
+    await pushAll(
+      db,
+      respond((batch) => batch.map((e) => rejected(e, 'not_found', null))),
+      userId,
+    );
+
+    await expectKeptCreate(id, 'not_found');
+  });
+
+  it('an applied null result keeps a rejected create and its reason', async () => {
+    const id = await createDocument(db, { title: 'Plan' });
+    await db.contents.bulkAdd([{ key: id }, { key: `${id}:comments` }]);
+    await pushAll(
+      db,
+      respond((batch) => batch.map((e) => rejected(e, 'invalid', null))),
+      userId,
+    );
+
+    await trashDocument(db, id);
+    await pushAll(
+      db,
+      respond((batch) => batch.map((e) => applied(e, null))),
+      userId,
+    );
+
+    await expectKeptCreate(id, 'invalid');
+  });
 });
 
 describe('protected rows and conflicts', () => {

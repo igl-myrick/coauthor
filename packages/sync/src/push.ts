@@ -15,7 +15,13 @@ import {
 import type { LocalDatabase } from './database';
 import { removalTables, removeDocumentLocally } from './documents';
 import { assertUser, isGrantProtected, protectedRows, type ProtectedRows } from './protection';
-import type { AccessGrantKey, OutboxEntry, RestoreConflict, SyncFields } from './records';
+import type {
+  AccessGrantKey,
+  DocumentRecord,
+  OutboxEntry,
+  RestoreConflict,
+  SyncFields,
+} from './records';
 import type { SyncTransport } from './transport';
 
 const BATCH_SIZE = 50;
@@ -151,8 +157,10 @@ async function applyResult(
       // Gone for the user (spec §2), except a rejected create, which the server never had.
       const gone = row === null && !(entry.op === 'document.create' && reason !== undefined);
       if (!gone) await writeDocument(db, p, id, row, reason);
-      else if (!p.documents.has(id)) await removeDocumentLocally(db, id, userId);
-      else if (reason !== undefined) await markConflict(db, { documentId: id }, reason);
+      // A protected document, or a rejected create kept for "Retry" and "Discard", stays.
+      else if (p.documents.has(id) || isRejectedCreate(await db.documents.get(id))) {
+        if (reason !== undefined) await markConflict(db, { documentId: id }, reason);
+      } else await removeDocumentLocally(db, id, userId);
       if (entry.op === 'document.create') await settleOwnerGrant(db, userId, p, id, reason);
       return;
     }
@@ -198,6 +206,11 @@ export function settled(
       : { syncState: 'conflict', conflictReason: local.conflictReason };
   }
   return { syncState: 'synced' };
+}
+
+/** A document whose create the server rejected: it never had it, so it has no `changeSeq`. */
+function isRejectedCreate(local: DocumentRecord | undefined): boolean {
+  return local?.syncState === 'conflict' && local.changeSeq === null;
 }
 
 type RowRef =
