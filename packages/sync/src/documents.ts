@@ -1,6 +1,7 @@
 // Repository functions for documents (spec §6.2). Each call changes the local rows and
 // queues its outbox entry in one transaction; the UI never waits on the network.
 
+import { clearPersistence, contentTables } from '@coauthor/editor/persistence';
 import { uuidv7, type Timestamp, type Uuid } from '@coauthor/shared';
 import { currentUserId, pending, timestamp } from './context';
 import type { LocalDatabase } from './database';
@@ -16,6 +17,49 @@ export async function loadDocument(db: LocalDatabase, id: Uuid): Promise<Documen
   const doc = await db.documents.get(id);
   if (doc === undefined) throw new DocumentNotFoundError(id);
   return doc;
+}
+
+/** The tables a transaction that calls `removeDocumentLocally` must include. */
+export function removalTables(db: LocalDatabase) {
+  return [
+    db.documents,
+    db.accessGrants,
+    db.documentUserState,
+    db.outbox,
+    db.syncMeta,
+    ...contentTables(db),
+  ];
+}
+
+/**
+ * Removes the document from this device: its row, every local grant on it, the user's
+ * state row and both of its content docs (spec §2; ADR 0005). Must run inside a
+ * transaction over `removalTables(db)`. Internal to the package.
+ */
+export async function removeDocumentLocally(
+  db: LocalDatabase,
+  id: Uuid,
+  userId: Uuid,
+): Promise<void> {
+  await db.documents.delete(id);
+  await db.accessGrants.where('[resourceType+resourceId]').equals(['document', id]).delete();
+  await db.documentUserState.delete([userId, id]);
+  await clearPersistence(db, id);
+}
+
+/** Deletes a document forever, and clears it from this device at once. */
+export function purgeDocument(db: LocalDatabase, id: Uuid): Promise<void> {
+  return db.transaction('rw', removalTables(db), async () => {
+    const userId = await currentUserId(db);
+    const now = timestamp();
+    const doc = await loadDocument(db, id);
+    await removeDocumentLocally(db, id, userId);
+    await enqueue(
+      db,
+      { op: 'document.purge', entityId: id, payload: { id }, baseVersion: doc.version },
+      now,
+    );
+  });
 }
 
 /** Creates a document and its owner grant. Content initializes lazily. Returns the new ID. */
