@@ -1,7 +1,7 @@
 // Before the server's tests: local Supabase must be up with every migration applied.
 // Turns on login for `collab_server` with a local-only password, and hands the local
 // project's URL and keys to the tests.
-import { execFileSync } from 'node:child_process';
+import { execSync } from 'node:child_process';
 import { readdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import postgres from 'postgres';
@@ -49,11 +49,10 @@ function localProject(): { supabaseUrl: string; anonKey: string; serviceRoleKey:
       serviceRoleKey: fromEnv.serviceRoleKey,
     };
   }
-  const out = execFileSync('pnpm', ['exec', 'supabase', 'status', '-o', 'env'], {
+  // Through a shell, since pnpm is a .cmd script on Windows. The command is a constant.
+  const out = execSync('pnpm exec supabase status -o env', {
     cwd: REPO_ROOT,
     encoding: 'utf8',
-    // pnpm is a .cmd script on Windows, which only runs through a shell.
-    shell: process.platform === 'win32',
     stdio: ['ignore', 'pipe', 'ignore'],
   });
   const vars = new Map([...out.matchAll(/^([A-Z_]+)="(.*)"$/gm)].map((m) => [m[1], m[2]]));
