@@ -1,2 +1,14 @@
 export * from './records';
 export * from './database';
+// Named, not `export *`: these modules also export helpers internal to the package.
+export {
+  createDocument,
+  renameDocument,
+  setAllowCopies,
+  trashDocument,
+  restoreDocument,
+  purgeDocument,
+} from './documents';
+export { shareDocument, revokeAccess, leaveDocument, transferOwnership } from './grants';
+export { setStarred, setArchived, recordOpened } from './userState';
+export { NotSignedInError, DocumentNotFoundError } from './errors';
