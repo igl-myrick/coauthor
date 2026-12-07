@@ -12,3 +12,5 @@ export {
 export { shareDocument, revokeAccess, leaveDocument, transferOwnership } from './grants';
 export { setStarred, setArchived, recordOpened } from './userState';
 export { NotSignedInError, DocumentNotFoundError } from './errors';
+export { createSyncWorker, type SyncWorker, type SyncWorkerOptions } from './worker';
+export { SyncAuthError, type SyncTransport } from './transport';
