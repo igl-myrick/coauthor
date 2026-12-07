@@ -1,0 +1,300 @@
+import { CONTENT_SCHEMA_VERSION } from '@coauthor/editor';
+import {
+  HocuspocusProvider,
+  HocuspocusProviderWebsocket,
+  type AuthorizedScope,
+} from '@hocuspocus/provider';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import * as Y from 'yjs';
+import { createCollabServer, type CollabServer } from './server';
+import {
+  adminSql,
+  createSignedInUser,
+  seedDocument,
+  seedGrant,
+  serverDatabaseUrl,
+  supabaseUrl,
+  trashDocument,
+} from './test/local';
+
+type User = { id: string; token: string };
+
+/** One client: its provider and doc, and what the server told it. */
+type Client = {
+  doc: Y.Doc;
+  provider: HocuspocusProvider;
+  scope?: AuthorizedScope;
+  refusal?: string;
+  stateless: string[];
+};
+
+const open: { destroy(): void }[] = [];
+let server: CollabServer | undefined;
+let url = '';
+
+async function startServer(opts: { debounce?: number; maxDebounce?: number } = {}) {
+  server = createCollabServer({
+    databaseUrl: serverDatabaseUrl,
+    supabaseUrl,
+    port: 0,
+    debounce: opts.debounce ?? 0,
+    maxDebounce: opts.maxDebounce ?? 0,
+  });
+  const { port } = await server.listen();
+  url = `ws://127.0.0.1:${port}`;
+}
+
+function connect(
+  name: string,
+  token: string,
+  opts: { schemaVersion?: string | null; socket?: HocuspocusProviderWebsocket } = {},
+): Client {
+  const version =
+    opts.schemaVersion === undefined ? String(CONTENT_SCHEMA_VERSION) : opts.schemaVersion;
+  const doc = new Y.Doc();
+  const client: Client = { doc, stateless: [], provider: undefined as never };
+  const socket =
+    opts.socket ??
+    new HocuspocusProviderWebsocket({
+      url: version === null ? url : `${url}?schemaVersion=${encodeURIComponent(version)}`,
+    });
+  client.provider = new HocuspocusProvider({
+    websocketProvider: socket,
+    name,
+    document: doc,
+    token: () => token,
+    onAuthenticated: ({ scope }) => (client.scope = scope),
+    onAuthenticationFailed: ({ reason }) => (client.refusal = reason),
+    onStateless: ({ payload }) => client.stateless.push(payload),
+  });
+  client.provider.attach();
+  open.push(client.provider);
+  if (!opts.socket) open.push(socket);
+  return client;
+}
+
+async function synced(client: Client): Promise<void> {
+  await vi.waitFor(() => expect(client.provider.isSynced).toBe(true));
+}
+
+/** The text stored for a document, as a fresh Y.Doc reads it ('' when nothing is stored). */
+async function storedText(docId: string, kind: 'content' | 'comments' = 'content') {
+  const [r] = await adminSql<{ s: Uint8Array | null }[]>`
+    select public.fetch_document_content(${docId}, ${kind}) as s`;
+  const doc = new Y.Doc();
+  if (r?.s) Y.applyUpdate(doc, r.s);
+  return doc.getText('t').toJSON();
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+let owner: User;
+let editor: User;
+let commenter: User;
+let viewer: User;
+let stranger: User;
+
+beforeAll(async () => {
+  owner = await createSignedInUser();
+  editor = await createSignedInUser();
+  commenter = await createSignedInUser();
+  viewer = await createSignedInUser();
+  stranger = await createSignedInUser();
+});
+
+afterEach(async () => {
+  for (const o of open.splice(0)) o.destroy();
+  await server?.destroy();
+  server = undefined;
+});
+
+/** A document of the owner's, shared with the editor, commenter and viewer. */
+async function sharedDocument(): Promise<string> {
+  const docId = await seedDocument(owner.id);
+  await seedGrant(docId, editor.id, 'editor');
+  await seedGrant(docId, commenter.id, 'commenter');
+  await seedGrant(docId, viewer.id, 'viewer');
+  return docId;
+}
+
+describe('collaboration server', () => {
+  it("an editor's edit is stored and read back by a new client", async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const first = connect(`doc:${docId}`, editor.token);
+    await synced(first);
+    expect(first.scope).toBe('read-write');
+    first.doc.getText('t').insert(0, 'hello');
+    await vi.waitFor(async () => expect(await storedText(docId)).toBe('hello'));
+    first.provider.destroy();
+
+    const second = connect(`doc:${docId}`, viewer.token);
+    await synced(second);
+    expect(second.doc.getText('t').toJSON()).toBe('hello');
+  });
+
+  it("a viewer's edit is not stored", async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const ownerClient = connect(`doc:${docId}`, owner.token);
+    const viewerClient = connect(`doc:${docId}`, viewer.token);
+    await Promise.all([synced(ownerClient), synced(viewerClient)]);
+    expect(viewerClient.scope).toBe('readonly');
+
+    viewerClient.doc.getText('t').insert(0, 'viewer');
+    // A later edit by the owner, stored after the viewer's would have been.
+    await sleep(100);
+    ownerClient.doc.getText('t').insert(0, 'owner');
+    await vi.waitFor(async () => expect(await storedText(docId)).toContain('owner'));
+    expect(await storedText(docId)).toBe('owner');
+    expect(ownerClient.doc.getText('t').toJSON()).toBe('owner');
+  });
+
+  it('a refused connection receives its reason', async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const outsider = connect(`doc:${docId}`, stranger.token);
+    const badToken = connect(`doc:${docId}:comments`, 'not-a-token');
+    await vi.waitFor(() => {
+      expect(outsider.refusal).toBe('forbidden');
+      expect(badToken.refusal).toBe('unauthorized');
+    });
+    expect(outsider.scope).toBeUndefined();
+  });
+
+  it('an edit after trash is not stored', async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const client = connect(`doc:${docId}`, owner.token);
+    await synced(client);
+    client.doc.getText('t').insert(0, 'before');
+    await vi.waitFor(async () => expect(await storedText(docId)).toBe('before'));
+
+    await trashDocument(docId);
+    client.doc.getText('t').insert(0, 'after ');
+    // store_document_content refuses a trashed document; nothing marks the refusal from
+    // outside, so give the store time to run.
+    await sleep(500);
+    expect(await storedText(docId)).toBe('before');
+  });
+
+  it('a content edit sets content_edited_at', async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const client = connect(`doc:${docId}`, editor.token);
+    await synced(client);
+    client.doc.getText('t').insert(0, 'x');
+    await vi.waitFor(async () => {
+      const [d] = await adminSql<{ at: Date | null }[]>`
+        select content_edited_at as at from public.documents where id = ${docId}`;
+      expect(d?.at).toBeInstanceOf(Date);
+    });
+  });
+
+  it("the owner reads a trashed document's content", async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const seed = new Y.Doc();
+    seed.getText('t').insert(0, 'kept');
+    await adminSql`select public.store_document_content(
+      ${docId}, 'content', ${Buffer.from(Y.encodeStateAsUpdate(seed))})`;
+    await trashDocument(docId);
+
+    const client = connect(`doc:${docId}`, owner.token);
+    await synced(client);
+    expect(client.scope).toBe('readonly');
+    expect(client.doc.getText('t').toJSON()).toBe('kept');
+  });
+
+  it('an outdated client gets outdated_schema and is read-only', async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const client = connect(`doc:${docId}`, editor.token, { schemaVersion: '0' });
+    await synced(client);
+    expect(client.scope).toBe('readonly');
+    await vi.waitFor(() => expect(client.stateless).toHaveLength(1));
+    expect(JSON.parse(client.stateless[0]!)).toEqual({
+      type: 'outdated_schema',
+      serverVersion: CONTENT_SCHEMA_VERSION,
+    });
+
+    const current = connect(`doc:${docId}`, editor.token);
+    await synced(current);
+    await sleep(100);
+    expect(current.stateless).toEqual([]);
+  });
+
+  it("a commenter's two connections get their own modes", async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const socket = new HocuspocusProviderWebsocket({
+      url: `${url}?schemaVersion=${CONTENT_SCHEMA_VERSION}`,
+    });
+    open.push(socket);
+    const content = connect(`doc:${docId}`, commenter.token, { socket });
+    const comments = connect(`doc:${docId}:comments`, commenter.token, { socket });
+    await Promise.all([synced(content), synced(comments)]);
+    expect(content.scope).toBe('readonly');
+    expect(comments.scope).toBe('read-write');
+
+    comments.doc.getText('t').insert(0, 'a comment');
+    await vi.waitFor(async () => expect(await storedText(docId, 'comments')).toBe('a comment'));
+  });
+
+  it('two clients converge through the server', async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const a = connect(`doc:${docId}`, owner.token);
+    const b = connect(`doc:${docId}`, editor.token);
+    await Promise.all([synced(a), synced(b)]);
+
+    // Same position, same tick: neither has seen the other's insert.
+    a.doc.getText('t').insert(0, 'AAA');
+    b.doc.getText('t').insert(0, 'BBB');
+    await vi.waitFor(() => {
+      expect(a.doc.getText('t').length).toBe(6);
+      expect(b.doc.getText('t').toJSON()).toEqual(a.doc.getText('t').toJSON());
+    });
+
+    const merged = a.doc.getText('t').toJSON();
+    await vi.waitFor(async () => expect(await storedText(docId)).toBe(merged));
+    const c = connect(`doc:${docId}`, viewer.token);
+    await synced(c);
+    expect(c.doc.getText('t').toJSON()).toBe(merged);
+  });
+
+  it('a database failure refuses as unavailable, and is logged', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      server = createCollabServer({
+        databaseUrl: 'postgresql://collab_server:x@127.0.0.1:1/postgres',
+        supabaseUrl,
+        port: 0,
+      });
+      const { port } = await server.listen();
+      url = `ws://127.0.0.1:${port}`;
+      const client = connect(`doc:${await sharedDocument()}`, owner.token);
+      await vi.waitFor(() => expect(client.refusal).toBe('unavailable'));
+      expect(errors).toHaveBeenCalled();
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it('destroy flushes pending stores', async () => {
+    await startServer({ debounce: 60_000, maxDebounce: 60_000 });
+    const docId = await sharedDocument();
+    const client = connect(`doc:${docId}`, editor.token);
+    await synced(client);
+    client.doc.getText('t').insert(0, 'unsaved');
+    const name = `doc:${docId}`;
+    await vi.waitFor(() =>
+      expect(server!.hocuspocus.documents.get(name)?.getText('t').toJSON()).toBe('unsaved'),
+    );
+    expect(await storedText(docId)).toBe('');
+
+    await server!.destroy();
+    server = undefined;
+    expect(await storedText(docId)).toBe('unsaved');
+  });
+});

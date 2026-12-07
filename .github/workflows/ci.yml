@@ -34,12 +34,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       # The db tests need Postgres, plus the `supabase_auth_admin` role that GoTrue's
-      # migrations create, so GoTrue stays; every other service is skipped. A fresh start
+      # migrations create, so GoTrue stays. The server tests sign users in through the API
+      # gateway (kong), so it stays too; every other service is skipped. A fresh start
       # applies the migrations, so no `db reset` is needed.
       - name: Start local Supabase
         run: >-
           pnpm supabase start
-          -x realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+          -x realtime,storage-api,imgproxy,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
 
       - run: pnpm format:check
       - run: pnpm typecheck
