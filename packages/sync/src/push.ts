@@ -185,8 +185,12 @@ async function applyResult(
 /**
  * The sync fields of a row a result writes: `'conflict'` with the rejection's reason, else
  * `'synced'` unless the row is already in `'conflict'`, which it keeps with its reason.
+ * Internal to the package: pulls write rows the same way.
  */
-function settled(local: SyncFields | undefined, reason: RejectionReason | undefined): SyncFields {
+export function settled(
+  local: SyncFields | undefined,
+  reason: RejectionReason | undefined,
+): SyncFields {
   if (reason !== undefined) return { syncState: 'conflict', conflictReason: reason };
   if (local?.syncState === 'conflict') {
     return local.conflictReason === undefined
