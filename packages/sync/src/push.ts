@@ -167,7 +167,13 @@ async function applyResult(
           : entry.op === 'grant.transferOwnership'
             ? [entry.payload.resourceId, entry.payload.toPrincipalId]
             : [entry.payload.resourceId, entry.payload.principalId];
-      return writeGrant(db, p, resourceId, principalId, row, reason);
+      await writeGrant(db, p, resourceId, principalId, row, reason);
+      // A rejected transfer leaves the user's own grant demoted locally, and its server row
+      // didn't change, so only a full pull brings it back.
+      if (entry.op === 'grant.transferOwnership' && reason !== undefined) {
+        await db.syncMeta.put({ key: 'cursor', value: 0 });
+      }
+      return;
     }
 
     case 'userState.set':
@@ -211,13 +217,14 @@ async function writeDocument(
   reason: RejectionReason | undefined,
 ): Promise<void> {
   const local = await db.documents.get(id);
-  // No row (a rejected create, kept with its content), a protected row, or a stale row
-  // (a replayed result older than the local copy): keep the local values.
-  if (row === null || p.documents.has(id) || (local !== undefined && row.version < local.version)) {
+  // No row (a rejected create, kept with its content) or a protected row: keep the local row.
+  if (row === null || p.documents.has(id)) {
     if (reason !== undefined) await markConflict(db, { documentId: id }, reason);
     return;
   }
-  await db.documents.put({ ...toCamelKeys(row), ...settled(local, reason) });
+  // A stale row (a replayed result older than the local copy): keep the local values.
+  const values = local !== undefined && row.version < local.version ? local : toCamelKeys(row);
+  await db.documents.put({ ...values, ...settled(local, reason) });
 }
 
 async function writeGrant(
@@ -238,12 +245,11 @@ async function writeGrant(
     await db.accessGrants.delete(key);
     return;
   }
-  if (local !== undefined && row.version < local.version) {
-    if (reason !== undefined) await markConflict(db, { grant: key }, reason);
-    return;
-  }
-  // Keyed by (resource, principal), so the put adopts the server's `id` (spec §5).
-  await db.accessGrants.put({ ...toCamelKeys(row), ...settled(local, reason) });
+  // A stale row (a replayed result older than the local copy): keep the local values.
+  // Otherwise the put is keyed by (resource, principal), so it adopts the server's `id`
+  // (spec §5).
+  const values = local !== undefined && row.version < local.version ? local : toCamelKeys(row);
+  await db.accessGrants.put({ ...values, ...settled(local, reason) });
 }
 
 async function writeUserState(

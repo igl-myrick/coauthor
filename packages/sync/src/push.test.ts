@@ -352,7 +352,7 @@ describe('protected rows and conflicts', () => {
     });
   });
 
-  it('a lower version is not written', async () => {
+  it('a lower version is not written, but the row is marked synced', async () => {
     const doc = await seedDocument(db, { version: 6 });
     await renameDocument(db, doc.id, 'Mine');
     const before = await db.documents.get(doc.id);
@@ -365,7 +365,38 @@ describe('protected rows and conflicts', () => {
       userId,
     );
 
-    expect(await db.documents.get(doc.id)).toEqual(before);
+    expect(await db.documents.get(doc.id)).toEqual({ ...before, syncState: 'synced' });
+  });
+
+  it('a stale grant keeps its values and its conflict', async () => {
+    const { id } = await sharedDocument();
+    const third = uuidv7();
+    await seedGrant(db, {
+      resourceId: id,
+      principalId: third,
+      role: 'viewer',
+      version: 6,
+      syncState: 'conflict',
+      conflictReason: 'forbidden',
+    });
+    await shareDocument(db, id, third, 'editor');
+    const before = await db.accessGrants.get(['document', id, 'user', third]);
+
+    await pushAll(
+      db,
+      respond((batch) =>
+        batch.map((e) =>
+          applied(
+            e,
+            serverGrant({ resource_id: id, principal_id: third, role: 'commenter', version: 5 }),
+          ),
+        ),
+      ),
+      userId,
+    );
+
+    expect(await db.accessGrants.get(['document', id, 'user', third])).toEqual(before);
+    expect(before).toMatchObject({ role: 'editor', syncState: 'conflict' });
   });
 
   it('conflict survives an applied result', async () => {
@@ -405,6 +436,30 @@ describe('follow-on rows', () => {
     expect(await db.accessGrants.get(['document', id, 'user', userId])).toMatchObject({
       role: 'owner',
       syncState: 'synced',
+    });
+  });
+
+  it('transfer rejected: cursor set to 0', async () => {
+    const { id, other } = await sharedDocument();
+    await db.syncMeta.put({ key: 'cursor', value: 50 });
+    await transferOwnership(db, id, other);
+
+    await pushAll(
+      db,
+      respond((batch) =>
+        batch.map((e) =>
+          rejected(e, 'forbidden', serverGrant({ resource_id: id, principal_id: other })),
+        ),
+      ),
+      userId,
+    );
+
+    expect(await db.syncMeta.get('cursor')).toEqual({ key: 'cursor', value: 0 });
+    expect(await db.syncMeta.get('restoreConflicts')).toBeUndefined();
+    expect(await db.accessGrants.get(['document', id, 'user', other])).toMatchObject({
+      role: 'editor',
+      syncState: 'conflict',
+      conflictReason: 'forbidden',
     });
   });
 
