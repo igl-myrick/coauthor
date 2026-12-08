@@ -5,7 +5,8 @@ import { uuidv7 } from '@coauthor/shared';
 import { createLocalDatabase, type LocalDatabase } from './database';
 import { createDocument } from './documents';
 import { UnsyncedChangesError } from './errors';
-import { bindUser, clearLocalData, signedInUserId } from './session';
+import { signedInUserId } from './context';
+import { bindUser, clearLocalData } from './session';
 import { seedDocument, seedGrant, seedUserState, signIn } from './testing';
 
 let db: LocalDatabase;
@@ -84,6 +85,23 @@ describe('clearLocalData', () => {
 
     await expectEmpty();
     expect(await signedInUserId(db)).toBeUndefined();
+  });
+
+  // Every table the database has, so a table added in a later version that sign-out
+  // forgets fails here.
+  it('leaves every table in the database empty', async () => {
+    const userId = await signIn(db);
+    await seedUserData(userId);
+    await createDocument(db, { title: 'Draft' });
+    const filled = await Promise.all(db.tables.map((table) => table.count()));
+    expect(filled.every((count) => count > 0)).toBe(true);
+
+    await clearLocalData(db, { discardUnsynced: true });
+
+    const left = await Promise.all(
+      db.tables.map(async (table) => [table.name, await table.count()] as const),
+    );
+    expect(left.filter(([, count]) => count > 0)).toEqual([]);
   });
 
   it('refuses while changes are unsynced, and clears nothing', async () => {

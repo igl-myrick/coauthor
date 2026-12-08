@@ -3,7 +3,7 @@
 // own entry's result.
 
 import type { Uuid } from '@coauthor/shared';
-import { grantEntityId } from './context';
+import { grantEntityId, signedInUserId } from './context';
 import type { LocalDatabase } from './database';
 import { UserChangedError } from './errors';
 import type { OutboxEntry } from './records';
@@ -85,6 +85,5 @@ export function isGrantProtected(p: ProtectedRows, resourceId: Uuid, principalId
 
 /** Throws `UserChangedError` unless the database still belongs to `userId`. */
 export async function assertUser(db: LocalDatabase, userId: Uuid): Promise<void> {
-  const meta = await db.syncMeta.get('userId');
-  if (meta?.key !== 'userId' || meta.value !== userId) throw new UserChangedError();
+  if ((await signedInUserId(db)) !== userId) throw new UserChangedError();
 }

@@ -6,11 +6,20 @@ import type { LocalDatabase } from './database';
 import { NotSignedInError } from './errors';
 import type { SyncFields } from './records';
 
+/**
+ * The signed-in user on this device (`syncMeta.userId`), or `undefined`. Reads only the
+ * local database. The one place that reads it: every other check goes through this.
+ */
+export async function signedInUserId(db: LocalDatabase): Promise<Uuid | undefined> {
+  const meta = await db.syncMeta.get('userId');
+  return meta?.key === 'userId' ? meta.value : undefined;
+}
+
 /** The signed-in user. Call it inside the transaction, which must include `syncMeta`. */
 export async function currentUserId(db: LocalDatabase): Promise<Uuid> {
-  const meta = await db.syncMeta.get('userId');
-  if (meta?.key !== 'userId') throw new NotSignedInError();
-  return meta.value;
+  const userId = await signedInUserId(db);
+  if (userId === undefined) throw new NotSignedInError();
+  return userId;
 }
 
 /** The call's time, read once and used for every timestamp the call writes. */

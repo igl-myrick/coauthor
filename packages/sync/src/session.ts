@@ -4,6 +4,7 @@
 
 import { clearAllPersistence, contentTables } from '@coauthor/editor/persistence';
 import type { Uuid } from '@coauthor/shared';
+import { signedInUserId } from './context';
 import type { LocalDatabase } from './database';
 import { UnsyncedChangesError } from './errors';
 
@@ -15,32 +16,22 @@ export type ClearOptions = {
   discardUnsynced?: boolean;
 };
 
-/** Every table, metadata and content; used inside the caller's transaction. */
-function allTables(db: LocalDatabase) {
-  return [
-    db.documents,
-    db.accessGrants,
-    db.documentUserState,
-    db.profiles,
-    db.outbox,
-    db.syncMeta,
-    ...contentTables(db),
-  ];
+/**
+ * The tables that hold a user's data, other than content: every table the database has,
+ * so one added in a later version is cleared on sign-out without an edit here.
+ */
+function metadataTables(db: LocalDatabase) {
+  const content = new Set(contentTables(db).map((table) => table.name));
+  return db.tables.filter((table) => !content.has(table.name));
 }
 
+/** Clears every table. Content goes through `clearAllPersistence` (`CLAUDE.md`). */
 async function clearAll(db: LocalDatabase, options: ClearOptions): Promise<void> {
   const unsynced = await db.outbox.count();
   if (unsynced > 0 && options.discardUnsynced !== true) {
     throw new UnsyncedChangesError(unsynced);
   }
-  await Promise.all([
-    db.documents.clear(),
-    db.accessGrants.clear(),
-    db.documentUserState.clear(),
-    db.profiles.clear(),
-    db.outbox.clear(),
-    db.syncMeta.clear(),
-  ]);
+  await Promise.all(metadataTables(db).map((table) => table.clear()));
   await clearAllPersistence(db);
 }
 
@@ -51,7 +42,7 @@ async function clearAll(db: LocalDatabase, options: ClearOptions): Promise<void>
  * `discardUnsynced` is set.
  */
 export async function clearLocalData(db: LocalDatabase, options: ClearOptions = {}): Promise<void> {
-  await db.transaction('rw', allTables(db), () => clearAll(db, options));
+  await db.transaction('rw', db.tables, () => clearAll(db, options));
 }
 
 export type BindResult =
@@ -72,9 +63,8 @@ export async function bindUser(
   userId: Uuid,
   options: ClearOptions = {},
 ): Promise<BindResult> {
-  return db.transaction('rw', allTables(db), async () => {
-    const meta = await db.syncMeta.get('userId');
-    const current = meta?.key === 'userId' ? meta.value : undefined;
+  return db.transaction('rw', db.tables, async () => {
+    const current = await signedInUserId(db);
     if (current === userId) return 'unchanged';
 
     let result: BindResult = 'bound';
@@ -85,10 +75,4 @@ export async function bindUser(
     await db.syncMeta.put({ key: 'userId', value: userId });
     return result;
   });
-}
-
-/** The signed-in user on this device, or `undefined`. Reads only the local database. */
-export async function signedInUserId(db: LocalDatabase): Promise<Uuid | undefined> {
-  const meta = await db.syncMeta.get('userId');
-  return meta?.key === 'userId' ? meta.value : undefined;
 }

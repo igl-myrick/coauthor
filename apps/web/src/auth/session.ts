@@ -1,10 +1,17 @@
+import type { Uuid } from '@coauthor/shared';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { bindUser, clearLocalData, UnsyncedChangesError, type LocalDatabase } from '@coauthor/sync';
+import {
+  bindUser,
+  clearLocalData,
+  UnsyncedChangesError,
+  type BindResult,
+  type LocalDatabase,
+} from '@coauthor/sync';
 import type { SignInProblem } from './sign-in-problem';
 
 export type AuthSessionEvents = {
   /** The local database now belongs to `userId`: the signed-in routes can open. */
-  onSignedIn: (userId: string) => void;
+  onSignedIn: (userId: Uuid) => void;
   /**
    * A session arrived but the app could not open for it; the user must be told. When a
    * different account signed in while the previous one's changes were unsynced, the new
@@ -29,11 +36,14 @@ export function startAuthSession(
   db: LocalDatabase,
   events: AuthSessionEvents,
 ): () => void {
-  // Accepting is idempotent; once per user per page load is enough, plus each new sign-in.
-  const invitesAccepted = new Set<string>();
+  // Accepting is idempotent. It runs on sign-in, when the database takes a user it didn't
+  // have, and once per page load for a user it already had, since invites may have
+  // arrived while the app was closed. Supabase re-sending SIGNED_IN (on a tab regaining
+  // focus, say) binds nothing new, so it doesn't call again.
+  const invitesAccepted = new Set<Uuid>();
 
-  const acceptInvites = async (userId: string, force: boolean) => {
-    if (!force && invitesAccepted.has(userId)) return;
+  const acceptInvites = async (userId: Uuid, bound: BindResult) => {
+    if (bound === 'unchanged' && invitesAccepted.has(userId)) return;
     invitesAccepted.add(userId);
     const { error } = await supabase.rpc('accept_pending_invites');
     if (error) {
@@ -43,9 +53,10 @@ export function startAuthSession(
     }
   };
 
-  const onSession = async (userId: string, isNewSignIn: boolean) => {
+  const onSession = async (userId: Uuid) => {
+    let bound: BindResult;
     try {
-      await bindUser(db, userId);
+      bound = await bindUser(db, userId);
     } catch (error) {
       if (error instanceof UnsyncedChangesError) {
         await supabase.auth.signOut({ scope: 'local' });
@@ -56,7 +67,7 @@ export function startAuthSession(
       return;
     }
     events.onSignedIn(userId);
-    await acceptInvites(userId, isNewSignIn);
+    await acceptInvites(userId, bound);
   };
 
   const { data } = supabase.auth.onAuthStateChange((event, session) => {
@@ -65,7 +76,7 @@ export function startAuthSession(
     const userId = session.user.id;
     // Supabase calls made inside this callback can deadlock its auth lock; run after it.
     setTimeout(() => {
-      void onSession(userId, event === 'SIGNED_IN');
+      void onSession(userId);
     }, 0);
   });
 
