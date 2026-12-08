@@ -12,6 +12,7 @@ import { createSignInProblemStore } from './auth/sign-in-problem';
 import { createQueryClient } from './query-client';
 import { createAppRouter } from './router';
 import { createSupabase, readSupabaseConfig } from './supabase';
+import { startSync } from './sync/start-sync';
 
 const root = document.getElementById('root');
 if (root === null) {
@@ -24,11 +25,16 @@ const supabase = createSupabase(readSupabaseConfig(import.meta.env));
 const signInProblems = createSignInProblemStore();
 const sessionStatus = createSessionStatusStore();
 const router = createAppRouter({ db, supabase, signInProblems, sessionStatus });
+// Pushes the outbox and pulls changes while a user is signed in; null where Web Locks are
+// missing (plain-HTTP LAN testing), so the app runs there without syncing.
+const syncWorker = startSync(db, supabase);
 
 startAuthSession(supabase, db, {
   onSignedIn: () => {
     signInProblems.setState({ problem: null });
     sessionStatus.setState({ hasSession: true });
+    // A run now, which also ends a pause from an expired session.
+    void syncWorker?.syncNow();
     // Re-run the route guards: the sign-in page sends a now signed-in user home.
     void router.invalidate();
   },
