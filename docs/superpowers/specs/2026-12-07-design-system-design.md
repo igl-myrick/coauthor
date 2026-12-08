@@ -61,21 +61,22 @@ coauthor should look sleek, dark and modern, with usability first **(maintainer)
 
 ### 3.2 Color
 
-Values for the dark theme first, light after. All text pairs are checked to at least 4.5:1 against the surface they sit on; borders and focus rings to at least 3:1 where they carry meaning.
+Values for the dark theme first, light after. All text pairs are checked to at least 4.5:1 against the surface they sit on; borders and focus rings to at least 3:1 where they carry meaning. An input's fill is close to the surface around it, so its border is what shows where the field is: `--co-border-input` meets 3:1 against the surface, the app background, the muted surface and the input fill. The plain and strong borders only divide areas, so they stay soft.
 
 **Surfaces and text**
 
-| Role                                     | Variable               | Dark      | Light     |
-| ---------------------------------------- | ---------------------- | --------- | --------- |
-| App background                           | `--ply-bg-body`        | `#0b0c0f` | `#f6f7f9` |
-| Surface (cards, toolbar, menus, dialogs) | `--ply-bg-surface`     | `#17191e` | `#ffffff` |
-| Muted surface (hover, selected row)      | `--ply-bg-muted`       | `#1d1f25` | `#eef0f3` |
-| Border                                   | `--ply-border-color`   | `#1f2127` | `#e3e5e9` |
-| Strong border (inputs, menu edges)       | `--co-border-strong`   | `#2c2f37` | `#cfd2d8` |
-| Body text                                | `--ply-color-body`     | `#eceef2` | `#16181d` |
-| Headings                                 | `--ply-color-headings` | `#f2f3f6` | `#0f1014` |
-| Secondary text (`text-secondary`)        | —                      | `#a1a4ad` | `#4f535c` |
-| Tertiary text (`text-tertiary`)          | —                      | `#81858f` | `#6b6f78` |
+| Role                                            | Variable               | Dark      | Light     |
+| ----------------------------------------------- | ---------------------- | --------- | --------- |
+| App background                                  | `--ply-bg-body`        | `#0b0c0f` | `#f6f7f9` |
+| Surface (cards, toolbar, menus, dialogs)        | `--ply-bg-surface`     | `#17191e` | `#ffffff` |
+| Muted surface (hover, selected row)             | `--ply-bg-muted`       | `#1d1f25` | `#eef0f3` |
+| Border                                          | `--ply-border-color`   | `#1f2127` | `#e3e5e9` |
+| Strong border (menu edges)                      | `--co-border-strong`   | `#2c2f37` | `#cfd2d8` |
+| Input border (text fields, selects, checkboxes) | `--co-border-input`    | `#6a6e79` | `#7c818b` |
+| Body text                                       | `--ply-color-body`     | `#eceef2` | `#16181d` |
+| Headings                                        | `--ply-color-headings` | `#f2f3f6` | `#0f1014` |
+| Secondary text (`text-secondary`)               | —                      | `#a1a4ad` | `#4f535c` |
+| Tertiary text (`text-tertiary`)                 | —                      | `#81858f` | `#6b6f78` |
 
 The secondary and tertiary rows map to whatever variables ply's `text-secondary` and `text-tertiary` classes read; task 1.10 finds their names in `ply-classes.json`.
 
