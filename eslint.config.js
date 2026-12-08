@@ -44,5 +44,12 @@ export default tseslint.config(
       globals: globals.browser,
     },
   },
+  {
+    files: ['apps/web/public/**/*.js'],
+    languageOptions: {
+      sourceType: 'script',
+      globals: globals.browser,
+    },
+  },
   prettier,
 );

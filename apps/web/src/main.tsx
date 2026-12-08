@@ -1,4 +1,7 @@
+import '@fontsource-variable/inter';
 import 'ply-css/dist/css/ply.min.css';
+// After ply: same specificity as ply's :root, so order decides.
+import './theme/theme.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';

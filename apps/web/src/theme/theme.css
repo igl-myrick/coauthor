@@ -1,0 +1,427 @@
+/*
+ * coauthor's theme layer on ply (design system spec §3).
+ *
+ * A custom data-theme turns off ply's automatic dark values, so each block
+ * sets every color variable ply defines, including the ones its
+ * ply-classes.json leaves out (palette -2/-3, button hover/active, mark,
+ * backdrop, nav-active). theme.test.ts checks both blocks set the same list.
+ * --co-* variables cover what ply has no variable for.
+ *
+ * Load after ply-css: these selectors have the same specificity as ply's
+ * :root, so source order decides.
+ */
+
+/* Shared by both themes: type, shape. */
+[data-theme='coauthor-dark'],
+[data-theme='coauthor-light'] {
+  --ply-font-body:
+    'Inter Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue',
+    Arial, 'Noto Sans', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji';
+  --ply-font-heading: var(--ply-font-body);
+
+  /* 12 px for large controls and surfaces, 8 px for toolbar buttons and badges (§3.6). */
+  --ply-border-radius: var(--ply-radius-lg);
+  --ply-input-radius: var(--ply-radius-lg);
+  --ply-btn-border-radius: var(--ply-radius-lg);
+  --ply-label-radius: var(--ply-radius-md);
+  --ply-badge-radius: var(--ply-radius-md);
+  --ply-nav-stacked-radius: var(--ply-radius-lg);
+}
+
+[data-theme='coauthor-dark'] {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --ply-bg-body: #0b0c0f;
+  --ply-bg-surface: #17191e;
+  --ply-bg-surface-alt: #13151a;
+  --ply-bg-muted: #1d1f25;
+  --ply-bg-glass: rgba(23, 25, 30, 0.55);
+  --ply-bg-inverse: #eceef2;
+  --ply-layer-0: #0b0c0f;
+  --ply-layer-1: #17191e;
+  --ply-layer-2: #1d1f25;
+  --ply-layer-3: #262930;
+  --ply-layer-inverse-0: #eceef2;
+  --ply-layer-inverse-1: #a1a4ad;
+  --ply-shadow-1: 0 1px 3px rgba(0, 0, 0, 0.4);
+  --ply-shadow-2: 0 2px 8px rgba(0, 0, 0, 0.5);
+  --ply-shadow-3: 0 4px 24px rgba(0, 0, 0, 0.6);
+  --ply-backdrop: rgba(0, 0, 0, 0.6);
+  --ply-backdrop-nested: rgba(0, 0, 0, 0.4);
+
+  /* Text */
+  --ply-color-body: #eceef2;
+  --ply-color-headings: #f2f3f6;
+  --ply-color-secondary: #a1a4ad;
+  --ply-color-muted: #81858f;
+  --ply-color-placeholder: #81858f;
+  --ply-color-text-inverse: #06201c;
+  --ply-color-black: #000000;
+  --ply-color-mark-bg: #5e5016;
+  --ply-color-mark: #eceef2;
+
+  /* Borders */
+  --co-border-strong: #2c2f37;
+  --ply-border-color: #1f2127;
+  --ply-border-strong: var(--co-border-strong);
+
+  /* Accent, links, focus */
+  --co-on-accent: #06201c;
+  --ply-color-accent: #3ec7b5;
+  --ply-color-link: #5fd8c6;
+  --ply-color-link-hover: #82e0d2;
+  --ply-color-link-hover: color-mix(in oklch, #5fd8c6, white 15%);
+  --ply-color-focus: #3ec7b5;
+
+  /* Buttons */
+  --ply-btn-default-bg: #3ec7b5;
+  --ply-btn-default-bg-hover: #5bcfbf;
+  --ply-btn-default-bg-hover: color-mix(in oklch, var(--ply-btn-default-bg), white 15%);
+  --ply-btn-default-bg-active: #6ed5c7;
+  --ply-btn-default-bg-active: color-mix(in oklch, var(--ply-btn-default-bg), white 25%);
+  --ply-btn-default-color: var(--co-on-accent);
+  --ply-btn-secondary-bg: #262930;
+  --ply-btn-secondary-bg-hover: #31353d;
+  --ply-btn-secondary-bg-hover: color-mix(in oklch, var(--ply-btn-secondary-bg), white 8%);
+  --ply-btn-secondary-bg-active: #3a3e47;
+  --ply-btn-secondary-bg-active: color-mix(in oklch, var(--ply-btn-secondary-bg), white 14%);
+  --ply-btn-secondary-color: #eceef2;
+  --ply-btn-ghost-color: #5fd8c6;
+
+  /* Forms */
+  --ply-color-field-bg: #13151a;
+  --ply-color-input-bg: #13151a;
+  --ply-color-input-border: var(--co-border-strong);
+  --ply-color-error: #ff9b9b;
+  --ply-color-success: #5ee0a0;
+
+  /* Code and tables */
+  --ply-color-code-bg: #1d1f25;
+  --ply-color-code-border: #1f2127;
+  --ply-color-table-border: #1f2127;
+  --ply-color-table-striped: #111317;
+  --ply-color-table-stripped: var(--ply-color-table-striped);
+  --ply-color-table-hovered: #1d1f25;
+
+  /* Navigation */
+  --ply-nav-bg: #0b0c0f;
+  --ply-nav-color: #a1a4ad;
+  --ply-nav-border: #1f2127;
+  --ply-nav-hover: #1d1f25;
+  --ply-nav-active-color: #eceef2;
+  --ply-nav-active-bg: #1d1f25;
+
+  /* ply's palette, surfaces and brand fills: its own dark values. */
+  --ply-blue-1: #4589ff;
+  --ply-blue-2: #78a9ff;
+  --ply-blue-3: #a6c8ff;
+  --ply-red-1: #ff8389;
+  --ply-red-2: #fa4d56;
+  --ply-red-3: #da1e28;
+  --ply-green-1: #42be65;
+  --ply-green-2: #6fdc8c;
+  --ply-green-3: #a7f0ba;
+  --ply-yellow-1: #f1c21b;
+  --ply-yellow-2: #d2a106;
+  --ply-yellow-3: #b28600;
+  --ply-indigo-1: #818cf8;
+  --ply-indigo-2: #a5b4fc;
+  --ply-indigo-3: #c7d2fe;
+  --ply-purple-1: #a78bfa;
+  --ply-purple-2: #c4b5fd;
+  --ply-purple-3: #ddd6fe;
+  --ply-pink-1: #f472b6;
+  --ply-pink-2: #f9a8d4;
+  --ply-pink-3: #fbcfe8;
+  --ply-orange-1: #fb923c;
+  --ply-orange-2: #fdba74;
+  --ply-orange-3: #fed7aa;
+  --ply-teal-1: #2dd4bf;
+  --ply-teal-2: #5eead4;
+  --ply-teal-3: #99f6e4;
+  --ply-cyan-1: #22d3ee;
+  --ply-cyan-2: #67e8f9;
+  --ply-cyan-3: #a5f3fc;
+  --ply-blue-surface: #1a2744;
+  --ply-red-surface: #3b1c1e;
+  --ply-green-surface: #1a2e1e;
+  --ply-yellow-surface: #332b10;
+  --ply-indigo-surface: #1e1b4b;
+  --ply-purple-surface: #2e1065;
+  --ply-pink-surface: #3b0a2a;
+  --ply-orange-surface: #331a08;
+  --ply-teal-surface: #132f2e;
+  --ply-cyan-surface: #133040;
+  --ply-blue-border: #1a52a5;
+  --ply-red-border: #b2232f;
+  --ply-green-border: #237f35;
+  --ply-yellow-border: #cca000;
+  --ply-indigo-border: #3730a3;
+  --ply-purple-border: #5b21b6;
+  --ply-pink-border: #9d174d;
+  --ply-orange-border: #c2410c;
+  --ply-teal-border: #0f766e;
+  --ply-cyan-border: #0e7490;
+  --ply-bg-blue: #0f62fe;
+  --ply-bg-blue-hover: #0043ce;
+  --ply-bg-blue-active: #002d9c;
+  --ply-bg-red: #da1e28;
+  --ply-bg-red-hover: #a2191f;
+  --ply-bg-red-active: #750e13;
+  --ply-bg-green: #198038;
+  --ply-bg-green-hover: #0e6027;
+  --ply-bg-green-active: #044317;
+  --ply-bg-yellow: #f1c21b;
+  --ply-bg-yellow-hover: #d2a106;
+  --ply-bg-yellow-active: #b28600;
+
+  /* Rail (§3.2) */
+  --co-rail-bg: #0f1716;
+  --co-rail-border: #1c2826;
+  --co-rail-selected: #1a2624;
+  --co-rail-color: #a9b3b1;
+
+  /* Status (§3.2): only ever next to words that say the same thing. */
+  --co-success: #5ee0a0;
+  --co-warning: #ffcf7a;
+  --co-danger: #ff9b9b;
+
+  /* Document page (§3.3) */
+  --co-page-bg: #16181c;
+  --co-page-color: #e2e4e9;
+  --co-page-border: #24272e;
+
+  /* Preset colors (§3.8) */
+  --co-text-red: #ff8a80;
+  --co-text-orange: #ffab5e;
+  --co-text-yellow: #f2d45c;
+  --co-text-green: #7fd68a;
+  --co-text-blue: #7fb2ff;
+  --co-text-purple: #c4a3ff;
+  --co-text-pink: #ff8fc0;
+  --co-text-gray: #a8adb5;
+  --co-highlight-red: #6b2a27;
+  --co-highlight-orange: #6b4119;
+  --co-highlight-yellow: #5e5016;
+  --co-highlight-green: #24502b;
+  --co-highlight-blue: #1f3f6b;
+  --co-highlight-purple: #43306b;
+  --co-highlight-pink: #64284a;
+  --co-highlight-gray: #3a3d44;
+}
+
+[data-theme='coauthor-light'] {
+  color-scheme: light;
+
+  /* Surfaces */
+  --ply-bg-body: #f6f7f9;
+  --ply-bg-surface: #ffffff;
+  --ply-bg-surface-alt: #f1f2f5;
+  --ply-bg-muted: #eef0f3;
+  --ply-bg-glass: rgba(255, 255, 255, 0.55);
+  --ply-bg-inverse: #16181d;
+  --ply-layer-0: #f6f7f9;
+  --ply-layer-1: #ffffff;
+  --ply-layer-2: #eef0f3;
+  --ply-layer-3: #e3e5e9;
+  --ply-layer-inverse-0: #16181d;
+  --ply-layer-inverse-1: #4f535c;
+  --ply-shadow-1: 0 1px 3px rgba(15, 16, 20, 0.08);
+  --ply-shadow-2: 0 2px 8px rgba(15, 16, 20, 0.1);
+  --ply-shadow-3: 0 4px 24px rgba(15, 16, 20, 0.12);
+  --ply-backdrop: rgba(15, 16, 20, 0.4);
+  --ply-backdrop-nested: rgba(15, 16, 20, 0.25);
+
+  /* Text */
+  --ply-color-body: #16181d;
+  --ply-color-headings: #0f1014;
+  --ply-color-secondary: #4f535c;
+  --ply-color-muted: #6b6f78;
+  --ply-color-placeholder: #6b6f78;
+  --ply-color-text-inverse: #ffffff;
+  --ply-color-black: #000000;
+  --ply-color-mark-bg: #fff1a8;
+  --ply-color-mark: #16181d;
+
+  /* Borders */
+  --co-border-strong: #cfd2d8;
+  --ply-border-color: #e3e5e9;
+  --ply-border-strong: var(--co-border-strong);
+
+  /* Accent, links, focus */
+  --co-on-accent: #ffffff;
+  --ply-color-accent: #0b7a6d;
+  --ply-color-link: #0b7a6d;
+  --ply-color-link-hover: #09685d;
+  --ply-color-link-hover: color-mix(in oklch, #0b7a6d, black 15%);
+  --ply-color-focus: #0b7a6d;
+
+  /* Buttons */
+  --ply-btn-default-bg: #0b7a6d;
+  --ply-btn-default-bg-hover: #09685d;
+  --ply-btn-default-bg-hover: color-mix(in oklch, var(--ply-btn-default-bg), black 15%);
+  --ply-btn-default-bg-active: #085b52;
+  --ply-btn-default-bg-active: color-mix(in oklch, var(--ply-btn-default-bg), black 25%);
+  --ply-btn-default-color: var(--co-on-accent);
+  --ply-btn-secondary-bg: #e8eaee;
+  --ply-btn-secondary-bg-hover: #dcdfe4;
+  --ply-btn-secondary-bg-hover: color-mix(in oklch, var(--ply-btn-secondary-bg), black 5%);
+  --ply-btn-secondary-bg-active: #d2d5db;
+  --ply-btn-secondary-bg-active: color-mix(in oklch, var(--ply-btn-secondary-bg), black 9%);
+  --ply-btn-secondary-color: #16181d;
+  --ply-btn-ghost-color: #0b7a6d;
+
+  /* Forms */
+  --ply-color-field-bg: #ffffff;
+  --ply-color-input-bg: #ffffff;
+  --ply-color-input-border: var(--co-border-strong);
+  --ply-color-error: #b42318;
+  --ply-color-success: #1d7a46;
+
+  /* Code and tables */
+  --ply-color-code-bg: #eef0f3;
+  --ply-color-code-border: #e3e5e9;
+  --ply-color-table-border: #e3e5e9;
+  --ply-color-table-striped: #fafbfc;
+  --ply-color-table-stripped: var(--ply-color-table-striped);
+  --ply-color-table-hovered: #eef0f3;
+
+  /* Navigation */
+  --ply-nav-bg: #f6f7f9;
+  --ply-nav-color: #4f535c;
+  --ply-nav-border: #e3e5e9;
+  --ply-nav-hover: #eef0f3;
+  --ply-nav-active-color: #16181d;
+  --ply-nav-active-bg: #eef0f3;
+
+  /* ply's palette, surfaces and brand fills: its own light values. */
+  --ply-blue-1: #0f62fe;
+  --ply-blue-2: #0043ce;
+  --ply-blue-3: #002d9c;
+  --ply-red-1: #da1e28;
+  --ply-red-2: #a2191f;
+  --ply-red-3: #750e13;
+  --ply-green-1: #198038;
+  --ply-green-2: #0e6027;
+  --ply-green-3: #044317;
+  --ply-yellow-1: #f1c21b;
+  --ply-yellow-2: #d2a106;
+  --ply-yellow-3: #b28600;
+  --ply-indigo-1: #4f46e5;
+  --ply-indigo-2: #3730a3;
+  --ply-indigo-3: #312e81;
+  --ply-purple-1: #7c3aed;
+  --ply-purple-2: #6d28d9;
+  --ply-purple-3: #5b21b6;
+  --ply-pink-1: #be185d;
+  --ply-pink-2: #9d174d;
+  --ply-pink-3: #831843;
+  --ply-orange-1: #c2410c;
+  --ply-orange-2: #9a3412;
+  --ply-orange-3: #7c2d12;
+  --ply-teal-1: #0f766e;
+  --ply-teal-2: #115e59;
+  --ply-teal-3: #134e4a;
+  --ply-cyan-1: #0e7490;
+  --ply-cyan-2: #155e75;
+  --ply-cyan-3: #164e63;
+  --ply-blue-surface: #d3e3fb;
+  --ply-red-surface: #f8d5d8;
+  --ply-green-surface: #d5ecd9;
+  --ply-yellow-surface: #fff4cc;
+  --ply-indigo-surface: #e0e7ff;
+  --ply-purple-surface: #ede9fe;
+  --ply-pink-surface: #fce7f3;
+  --ply-orange-surface: #ffedd5;
+  --ply-teal-surface: #ccfbf1;
+  --ply-cyan-surface: #cffafe;
+  --ply-blue-border: #92baf6;
+  --ply-red-border: #ef969d;
+  --ply-green-border: #96cfa1;
+  --ply-yellow-border: #ffe480;
+  --ply-indigo-border: #a5b4fc;
+  --ply-purple-border: #c4b5fd;
+  --ply-pink-border: #f9a8d4;
+  --ply-orange-border: #fdba74;
+  --ply-teal-border: #5eead4;
+  --ply-cyan-border: #67e8f9;
+  --ply-bg-blue: #0f62fe;
+  --ply-bg-blue-hover: #0043ce;
+  --ply-bg-blue-active: #002d9c;
+  --ply-bg-red: #da1e28;
+  --ply-bg-red-hover: #a2191f;
+  --ply-bg-red-active: #750e13;
+  --ply-bg-green: #198038;
+  --ply-bg-green-hover: #0e6027;
+  --ply-bg-green-active: #044317;
+  --ply-bg-yellow: #f1c21b;
+  --ply-bg-yellow-hover: #d2a106;
+  --ply-bg-yellow-active: #b28600;
+
+  /* Rail (§3.2) */
+  --co-rail-bg: #eef5f4;
+  --co-rail-border: #d6e6e3;
+  --co-rail-selected: #dcefeb;
+  --co-rail-color: #46514f;
+
+  /* Status (§3.2): only ever next to words that say the same thing. */
+  --co-success: #1d7a46;
+  --co-warning: #8a5a00;
+  --co-danger: #b42318;
+
+  /* Document page (§3.3) */
+  --co-page-bg: #ffffff;
+  --co-page-color: #1d1e22;
+  --co-page-border: transparent;
+
+  /* Preset colors (§3.8) */
+  --co-text-red: #c62828;
+  --co-text-orange: #b45309;
+  --co-text-yellow: #8d6a00;
+  --co-text-green: #2e7d32;
+  --co-text-blue: #1d5fc7;
+  --co-text-purple: #7b3fc4;
+  --co-text-pink: #c2185b;
+  --co-text-gray: #5f6368;
+  --co-highlight-red: #ffd6d1;
+  --co-highlight-orange: #ffe0bf;
+  --co-highlight-yellow: #fff1a8;
+  --co-highlight-green: #d3f2d0;
+  --co-highlight-blue: #d4e5ff;
+  --co-highlight-purple: #e8dcff;
+  --co-highlight-pink: #ffd9ea;
+  --co-highlight-gray: #e6e7ea;
+}
+
+/*
+ * ply's high-contrast values target :root and its own dark theme, which these
+ * blocks override; restate them for coauthor's themes.
+ */
+@media (prefers-contrast: more) {
+  [data-theme='coauthor-dark'] {
+    --ply-color-body: #ffffff;
+    --ply-color-headings: #ffffff;
+    --ply-color-secondary: #e5e5e5;
+    --ply-color-muted: #cccccc;
+    --ply-border-color: #ffffff;
+    --co-border-strong: #ffffff;
+    --ply-color-focus: #ffffff;
+    --ply-shadow-1: none;
+    --ply-shadow-2: none;
+    --ply-shadow-3: none;
+  }
+
+  [data-theme='coauthor-light'] {
+    --ply-color-body: #000000;
+    --ply-color-headings: #000000;
+    --ply-color-secondary: #1a1a1a;
+    --ply-color-muted: #333333;
+    --ply-border-color: #000000;
+    --co-border-strong: #000000;
+    --ply-color-focus: #000000;
+    --ply-shadow-1: none;
+    --ply-shadow-2: none;
+    --ply-shadow-3: none;
+  }
+}
