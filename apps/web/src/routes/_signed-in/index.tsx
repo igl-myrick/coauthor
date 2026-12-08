@@ -1,10 +1,33 @@
-import { createFileRoute } from '@tanstack/react-router';
+import { createFileRoute, useRouteContext } from '@tanstack/react-router';
+import { useState } from 'react';
+import { useAllDocuments } from '../../documents/all-documents';
+import { DocumentList } from '../../documents/DocumentList';
+import { NewDocumentButton } from '../../documents/NewDocumentButton';
+import { ListHeading } from '../../list/ListHeading';
+import { useLayout } from '../../shell/layout';
 
 export const Route = createFileRoute('/_signed-in/')({
   component: AllDocuments,
 });
 
-// The All documents list (task 2.2) is built here.
+/** The All documents list (design system §4.3), read live from the local database. */
 function AllDocuments() {
-  return <h1>All documents</h1>;
+  const { db, userId } = useRouteContext({ from: '/_signed-in' });
+  const items = useAllDocuments(db, userId);
+  const [query, setQuery] = useState('');
+  // On phones New document is the list header's "+"; elsewhere it is in the rail.
+  const phone = useLayout() === 'phone';
+
+  return (
+    <>
+      <ListHeading
+        title="All documents"
+        searchLabel="Search documents"
+        query={query}
+        onQueryChange={setQuery}
+        action={phone ? <NewDocumentButton iconOnly appearance="ghost" /> : undefined}
+      />
+      <DocumentList items={items} query={query} emptyAction={<NewDocumentButton />} />
+    </>
+  );
 }

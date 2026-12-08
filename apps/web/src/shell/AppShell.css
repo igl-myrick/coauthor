@@ -6,9 +6,14 @@
   background: var(--ply-bg-body);
 }
 
+/*
+ * z-index: rows in <main> are positioned, and the rail comes first, so without it they would
+ * paint over the rail's tooltips and the account menu. Below the phone drawer (30, 31).
+ */
 .app-shell > .rail {
   position: sticky;
   top: 0;
+  z-index: 20;
   flex: none;
   height: 100vh;
   height: 100dvh;

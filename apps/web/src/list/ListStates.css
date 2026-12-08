@@ -1,0 +1,49 @@
+/* A list's empty and loading states (design system §5). Nothing animates. */
+.list-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ply-space-sm);
+  padding: var(--ply-space-xl) var(--ply-space-md);
+}
+
+.list-empty h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.list-empty p {
+  margin: 0;
+  font-size: 14px;
+}
+
+.list-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ply-space-sm);
+  min-height: 44px;
+  padding: var(--ply-space-xs) var(--ply-space-md);
+}
+
+.list-skeleton-icon,
+.list-skeleton-bar {
+  display: block;
+  height: 14px;
+  border-radius: var(--ply-radius-md);
+  background: var(--ply-bg-muted);
+}
+
+.list-skeleton-icon {
+  width: 18px;
+}
+
+.list-skeleton-bar {
+  width: min(24rem, 60%);
+}
+
+@media (max-width: 767px) {
+  .list-skeleton-row {
+    min-height: 56px;
+  }
+}

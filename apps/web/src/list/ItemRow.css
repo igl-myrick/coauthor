@@ -1,0 +1,94 @@
+/*
+ * One list row (design system §6). Wide: one line in the list's columns (`--item-row-columns`,
+ * shared with the column labels). Phone: two lines, at least 56 px tall.
+ */
+.item-row {
+  --item-row-columns: 18px minmax(0, 1fr) minmax(0, 12rem) 9rem;
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--item-row-columns);
+  align-items: center;
+  gap: var(--ply-space-sm);
+  min-height: 44px;
+  padding: var(--ply-space-xs) var(--ply-space-md);
+  border-radius: var(--ply-radius-lg);
+  font-size: 14px;
+}
+
+.item-row:hover {
+  background: var(--ply-bg-muted);
+}
+
+.item-row-icon {
+  display: inline-flex;
+  color: var(--ply-color-body);
+}
+
+.item-row-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.item-row-link {
+  color: var(--ply-color-headings);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+/* The link covers the row, so the whole row opens the item. */
+.item-row-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.item-row-link:focus-visible {
+  outline: none;
+}
+
+.item-row-link:focus-visible::after {
+  outline: 2px solid var(--ply-color-accent);
+  outline-offset: -2px;
+}
+
+/* Wide: owner and last edited are columns of their own. */
+.item-row[data-layout='wide'] .item-row-meta {
+  display: contents;
+}
+
+.item-row-owner,
+.item-row-edited {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--ply-color-body);
+}
+
+.item-row[data-layout='wide'] .item-row-badge {
+  grid-column: 2 / -1;
+}
+
+.item-row[data-layout='phone'] {
+  grid-template-columns: 18px minmax(0, 1fr);
+  row-gap: 2px;
+  min-height: 56px;
+}
+
+.item-row[data-layout='phone'] .item-row-icon {
+  grid-row: 1 / span 2;
+}
+
+.item-row[data-layout='phone'] .item-row-meta,
+.item-row[data-layout='phone'] .item-row-badge {
+  grid-column: 2;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}

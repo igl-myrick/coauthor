@@ -1,6 +1,7 @@
 import { Outlet } from '@tanstack/react-router';
 import { SignInProblemAlert } from '../auth/SignInProblemAlert';
 import { usePreferences } from '../preferences-store';
+import { NewDocumentButton } from '../documents/NewDocumentButton';
 import { AccountMenu } from './AccountMenu';
 import { useLayout } from './layout';
 import { PhoneNavigation } from './PhoneNavigation';
@@ -38,6 +39,7 @@ export function AppShell() {
       <Rail
         collapsed={collapsed}
         onCollapsedChange={setRailCollapsed}
+        newDocument={<NewDocumentButton iconOnly={collapsed} />}
         account={<AccountMenu collapsed={collapsed} />}
       />
       {main}
