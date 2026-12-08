@@ -13,6 +13,13 @@
   border-radius: 2px;
 }
 
+/* Each block takes its direction from its own text, so an Arabic or Hebrew paragraph reads
+   right to left beside an English one. Nothing is stored in the document. */
+.content-editor .ProseMirror :is(p, h1, h2, h3, li, blockquote, pre) {
+  unicode-bidi: plaintext;
+  text-align: start;
+}
+
 .content-editor .ProseMirror > * + * {
   margin-top: 0.75em;
 }
@@ -37,12 +44,12 @@
 
 .content-editor ul,
 .content-editor ol {
-  padding-left: 1.5em;
+  padding-inline-start: 1.5em;
 }
 
 .content-editor ul[data-type='taskList'] {
   list-style: none;
-  padding-left: 0;
+  padding-inline-start: 0;
 }
 
 .content-editor ul[data-type='taskList'] li {
@@ -61,8 +68,8 @@
 }
 
 .content-editor blockquote {
-  border-left: 3px solid var(--co-border-strong);
-  padding-left: 1em;
+  border-inline-start: 3px solid var(--co-border-strong);
+  padding-inline-start: 1em;
   color: var(--ply-color-secondary);
 }
 

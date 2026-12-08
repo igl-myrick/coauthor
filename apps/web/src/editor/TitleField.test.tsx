@@ -165,3 +165,38 @@ test('losing edit rights while typing drops the waiting rename', async () => {
   rerender(<TitleField db={db} documentId={documentId} title="Pulled" editable />);
   expect((input() as HTMLInputElement).value).toBe('Pulled');
 });
+
+// Right-to-left text and characters that could be read as markup.
+const ARABIC = 'تقرير الربع الرابع';
+const MIXED = 'تقرير Q4 2026';
+// U+202E (right-to-left override) and U+2066–U+2069 (isolates) are invisible controls.
+const CONTROLS = 'abc‮def⁦ghi⁩jkl';
+const MARKUP = '<script>alert(1)</script> & <b>bold</b>';
+
+test('the input and the heading take their direction from the title', () => {
+  const { rerender } = renderField({ title: ARABIC });
+  expect(input().getAttribute('dir')).toBe('auto');
+  rerender(<TitleField db={db} documentId={documentId} title={ARABIC} editable={false} />);
+  expect(screen.getByRole('heading', { level: 1 }).getAttribute('dir')).toBe('auto');
+});
+
+test.each([
+  ['Arabic', ARABIC],
+  ['Arabic mixed with Latin and digits', MIXED],
+  ['direction control characters', CONTROLS],
+  ['markup', MARKUP],
+])('a title with %s is stored exactly as typed', async (_label, title) => {
+  renderField();
+  input().focus();
+  fireEvent.change(input(), { target: { value: title } });
+  fireEvent.blur(input());
+  await waitFor(async () => {
+    expect(await storedTitle()).toBe(title);
+  });
+});
+
+test('a title that looks like markup is shown as text', () => {
+  const { container } = renderField({ title: MARKUP, editable: false });
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(MARKUP);
+  expect(container.querySelector('script, b')).toBeNull();
+});

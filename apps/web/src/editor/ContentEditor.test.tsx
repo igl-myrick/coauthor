@@ -134,3 +134,22 @@ test('the undo shortcut is the Yjs one', async () => {
   });
   expect(doc.getXmlFragment(CONTENT_FIELD).toJSON()).not.toContain('Typed');
 });
+
+test('right-to-left and mixed text, and markup-like text, round-trip unchanged', async () => {
+  const doc = new Y.Doc();
+  const { getEditor, textbox } = renderEditor(doc);
+  await waitFor(() => {
+    getEditor();
+  });
+  const text = 'تقرير Q4 ‮abc <script>alert(1)</script>';
+  act(() => {
+    getEditor().commands.insertContent({ type: 'paragraph', content: [{ type: 'text', text }] });
+  });
+  expect(textbox().textContent).toBe(text);
+  expect(textbox().querySelector('script')).toBeNull();
+  expect(getEditor().getText()).toBe(text);
+  const copy = new Y.Doc();
+  Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc));
+  const stored = copy.getXmlFragment(CONTENT_FIELD).toDOM().textContent;
+  expect(stored).toBe(text);
+});

@@ -181,6 +181,8 @@ No migration, no Dexie version block, no `packages/shared` change, no schema cha
 - **Removal while open**: deleting the document's metadata and content (as a pull would) replaces the editor with the missing-document message without an error.
 - **Phone layout** at a phone width: no page border, full width; one top bar holding the menu button and the title, with the drawer behaving as on other routes.
 
+- **Right-to-left and escaping (maintainer, 2026-12-08):** Arabic, mixed-direction, bidi-control and markup-like titles and content round-trip unchanged and show as text, never markup. The title field and heading use `dir="auto"`; each content block takes its direction from its own text (`unicode-bidi: plaintext`, `text-align: start`), and content CSS uses logical properties only. Nothing about direction is stored in the document; a thorough pass belongs to 4.12.
+
 No Playwright in 2.3a: no flow it covers changes until 2.3b and 2.5.
 
 ## Left to the builder

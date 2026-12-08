@@ -85,7 +85,12 @@ export function TitleField({
     }
   }
 
-  if (!editable) return <h1 className="title-field title-field-heading">{displayTitle(title)}</h1>;
+  if (!editable)
+    return (
+      <h1 className="title-field title-field-heading" dir="auto">
+        {displayTitle(title)}
+      </h1>
+    );
 
   // While a draft exists, what was typed stays put even if a pulled rename arrives.
   const value = draft ?? title;
@@ -109,6 +114,8 @@ export function TitleField({
     <input
       className="title-field title-field-input"
       aria-label="Title"
+      // Right-to-left titles (Arabic, Hebrew) take their direction from their own text.
+      dir="auto"
       placeholder="Untitled document"
       maxLength={MAX_TITLE_LENGTH}
       value={value}
