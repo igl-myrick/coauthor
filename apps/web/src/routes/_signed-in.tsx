@@ -1,5 +1,6 @@
 import { signedInUserId } from '@coauthor/sync';
 import { createFileRoute, Outlet, redirect } from '@tanstack/react-router';
+import { SignInAgainNotice } from '../auth/SignInAgainNotice';
 import { SignInProblemAlert } from '../auth/SignInProblemAlert';
 
 // Every route under this layout needs a signed-in user. "Signed in" is the local database's
@@ -17,11 +18,12 @@ export const Route = createFileRoute('/_signed-in')({
 });
 
 // A sign-in can fail while another user is signed in here (spec §5), so its problem shows
-// on the signed-in screens too. The app shell (task 2.1) gives it a proper place.
+// on the signed-in screens too, as does a session that ended. The app shell (task 2.1) gives it a proper place.
 function SignedInLayout() {
   return (
     <>
       <SignInProblemAlert />
+      <SignInAgainNotice />
       <Outlet />
     </>
   );

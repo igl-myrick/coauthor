@@ -20,7 +20,12 @@ let stop: () => void;
 beforeEach(() => {
   db = testDatabase();
   supabase = fakeSupabase();
-  events = { onSignedIn: vi.fn(), onSignInFailed: vi.fn(), onError: vi.fn() };
+  events = {
+    onSignedIn: vi.fn(),
+    onSignInFailed: vi.fn(),
+    onSessionEnded: vi.fn(),
+    onError: vi.fn(),
+  };
   stop = startAuthSession(supabase.client, db, events);
 });
 
@@ -130,6 +135,16 @@ describe('startAuthSession', () => {
     expect(await db.documents.count()).toBe(1);
     expect(supabase.auth.signOut).not.toHaveBeenCalled();
   });
+
+  test.each(['SIGNED_OUT', 'INITIAL_SESSION'] as const)(
+    '%s with no session reports that the session ended',
+    (event) => {
+      supabase.emit(event, null);
+
+      expect(events.onSessionEnded).toHaveBeenCalledTimes(1);
+      expect(events.onSignedIn).not.toHaveBeenCalled();
+    },
+  );
 
   test("another account's sign-in is undone while this device has unsynced changes", async () => {
     const previous = uuidv7();

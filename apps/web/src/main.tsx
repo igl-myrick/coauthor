@@ -7,6 +7,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { startAuthSession } from './auth/session';
+import { createSessionStatusStore } from './auth/session-status';
 import { createSignInProblemStore } from './auth/sign-in-problem';
 import { createQueryClient } from './query-client';
 import { createAppRouter } from './router';
@@ -21,17 +22,22 @@ if (root === null) {
 const db = createLocalDatabase('coauthor');
 const supabase = createSupabase(readSupabaseConfig(import.meta.env));
 const signInProblems = createSignInProblemStore();
-const router = createAppRouter({ db, supabase, signInProblems });
+const sessionStatus = createSessionStatusStore();
+const router = createAppRouter({ db, supabase, signInProblems, sessionStatus });
 
 startAuthSession(supabase, db, {
   onSignedIn: () => {
     signInProblems.setState({ problem: null });
+    sessionStatus.setState({ hasSession: true });
     // Re-run the route guards: the sign-in page sends a now signed-in user home.
     void router.invalidate();
   },
   onSignInFailed: (problem, cause) => {
     signInProblems.setState({ problem });
     console.warn('Sign-in did not open the app', cause);
+  },
+  onSessionEnded: () => {
+    sessionStatus.setState({ hasSession: false });
   },
   onError: (error) => {
     console.warn('Sign-in follow-up failed', error);
