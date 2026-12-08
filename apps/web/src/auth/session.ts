@@ -18,6 +18,12 @@ export type AuthSessionEvents = {
    * sign-in was undone, so nothing was lost (spec §5); the count-and-confirm is task 5.4.
    */
   onSignInFailed: (problem: SignInProblem, cause: unknown) => void;
+  /**
+   * Supabase has no session: none was restored on load, or it ended (signed out, or a refresh
+   * that Supabase rejected). The local database keeps its user, so editing goes on and only
+   * syncing waits for the user to sign in again.
+   */
+  onSessionEnded: () => void;
   /** A follow-up after sign-in failed (accepting invites); the app is open regardless. */
   onError: (error: unknown) => void;
 };
@@ -71,7 +77,10 @@ export function startAuthSession(
   };
 
   const { data } = supabase.auth.onAuthStateChange((event, session) => {
-    if (session === null) return;
+    if (session === null) {
+      if (event === 'SIGNED_OUT' || event === 'INITIAL_SESSION') events.onSessionEnded();
+      return;
+    }
     if (event !== 'SIGNED_IN' && event !== 'INITIAL_SESSION') return;
     const userId = session.user.id;
     // Supabase calls made inside this callback can deadlock its auth lock; run after it.

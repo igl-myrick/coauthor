@@ -1,6 +1,7 @@
 import type { LocalDatabase } from '@coauthor/sync';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createRouter, type RouterHistory } from '@tanstack/react-router';
+import type { SessionStatusStore } from './auth/session-status';
 import type { SignInProblemStore } from './auth/sign-in-problem';
 import { routeTree } from './routeTree.gen';
 
@@ -9,6 +10,7 @@ export type RouterContext = {
   db: LocalDatabase;
   supabase: SupabaseClient;
   signInProblems: SignInProblemStore;
+  sessionStatus: SessionStatusStore;
 };
 
 export function createAppRouter(context: RouterContext, options: { history?: RouterHistory } = {}) {
