@@ -63,6 +63,8 @@
 
   /* Borders */
   --co-border-strong: #2c2f37;
+  /* Inputs: at least 3:1 on every surface a field sits on (WCAG 1.4.11) */
+  --co-border-input: #6a6e79;
   --ply-border-color: #1f2127;
   --ply-border-strong: var(--co-border-strong);
 
@@ -92,7 +94,7 @@
   /* Forms */
   --ply-color-field-bg: #13151a;
   --ply-color-input-bg: #13151a;
-  --ply-color-input-border: var(--co-border-strong);
+  --ply-color-input-border: var(--co-border-input);
   --ply-color-error: #ff9b9b;
   --ply-color-success: #5ee0a0;
 
@@ -246,6 +248,8 @@
 
   /* Borders */
   --co-border-strong: #cfd2d8;
+  /* Inputs: at least 3:1 on every surface a field sits on (WCAG 1.4.11) */
+  --co-border-input: #7c818b;
   --ply-border-color: #e3e5e9;
   --ply-border-strong: var(--co-border-strong);
 
@@ -275,7 +279,7 @@
   /* Forms */
   --ply-color-field-bg: #ffffff;
   --ply-color-input-bg: #ffffff;
-  --ply-color-input-border: var(--co-border-strong);
+  --ply-color-input-border: var(--co-border-input);
   --ply-color-error: #b42318;
   --ply-color-success: #1d7a46;
 
@@ -406,6 +410,7 @@
     --ply-color-muted: #cccccc;
     --ply-border-color: #ffffff;
     --co-border-strong: #ffffff;
+    --co-border-input: #ffffff;
     --ply-color-focus: #ffffff;
     --ply-shadow-1: none;
     --ply-shadow-2: none;
@@ -419,6 +424,7 @@
     --ply-color-muted: #333333;
     --ply-border-color: #000000;
     --co-border-strong: #000000;
+    --co-border-input: #000000;
     --ply-color-focus: #000000;
     --ply-shadow-1: none;
     --ply-shadow-2: none;
