@@ -6,3 +6,4 @@ supabase/.temp
 .superpowers
 PLY.md
 supabase/config.jsonc
+apps/web/src/routeTree.gen.ts
