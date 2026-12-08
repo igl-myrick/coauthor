@@ -1,0 +1,103 @@
+/* The content's own styles, inside the page (DocumentScreen.css). Theme properties only. */
+
+.content-editor .ProseMirror {
+  min-height: 60vh;
+  outline: none;
+  line-height: 1.6;
+  overflow-wrap: break-word;
+}
+
+.content-editor .ProseMirror:focus-visible {
+  outline: 2px solid var(--ply-color-focus, currentColor);
+  outline-offset: 8px;
+  border-radius: 2px;
+}
+
+.content-editor .ProseMirror > * + * {
+  margin-top: 0.75em;
+}
+
+.content-editor h1 {
+  font-size: 1.75rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.content-editor h2 {
+  font-size: 1.375rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.content-editor h3 {
+  font-size: 1.125rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.content-editor ul,
+.content-editor ol {
+  padding-left: 1.5em;
+}
+
+.content-editor ul[data-type='taskList'] {
+  list-style: none;
+  padding-left: 0;
+}
+
+.content-editor ul[data-type='taskList'] li {
+  display: flex;
+  gap: 0.5em;
+  align-items: flex-start;
+}
+
+.content-editor ul[data-type='taskList'] li > label {
+  flex: none;
+  margin-top: 0.3em;
+}
+
+.content-editor ul[data-type='taskList'] li > div {
+  flex: 1;
+}
+
+.content-editor blockquote {
+  border-left: 3px solid var(--co-border-strong);
+  padding-left: 1em;
+  color: var(--ply-color-secondary);
+}
+
+.content-editor code {
+  font-family: var(--ply-font-mono, monospace);
+  font-size: 0.9em;
+  background: var(--ply-bg-muted);
+  border-radius: var(--ply-radius-sm, 4px);
+  padding: 0.1em 0.3em;
+}
+
+.content-editor pre {
+  font-family: var(--ply-font-mono, monospace);
+  background: var(--ply-bg-muted);
+  border-radius: var(--ply-radius-md, 8px);
+  padding: 0.75em 1em;
+  overflow-x: auto;
+}
+
+.content-editor pre code {
+  background: none;
+  padding: 0;
+}
+
+.content-editor hr {
+  border: none;
+  border-top: 1px solid var(--co-border-strong);
+  margin: 1.5em 0;
+}
+
+.content-editor a {
+  color: var(--ply-color-link, inherit);
+  text-decoration: underline;
+}
+
+.content-editor .ProseMirror[contenteditable='false'] {
+  cursor: default;
+}
