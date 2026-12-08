@@ -72,6 +72,6 @@ test('close destroys the doc and keeps what was written', async () => {
 
   const next = openContentSession(db, documentId);
   await next.loaded;
-  expect(next.doc.getXmlFragment(CONTENT_FIELD).toString()).toContain('Kept');
+  expect(next.doc.getXmlFragment(CONTENT_FIELD).toJSON()).toContain('Kept');
   next.close();
 });
