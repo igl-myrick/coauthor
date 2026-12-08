@@ -11,6 +11,13 @@ export {
 } from './documents';
 export { shareDocument, revokeAccess, leaveDocument, transferOwnership } from './grants';
 export { setStarred, setArchived, recordOpened } from './userState';
-export { NotSignedInError, DocumentNotFoundError } from './errors';
+export { NotSignedInError, DocumentNotFoundError, UnsyncedChangesError } from './errors';
+export {
+  bindUser,
+  clearLocalData,
+  signedInUserId,
+  type BindResult,
+  type ClearOptions,
+} from './session';
 export { createSyncWorker, type SyncWorker, type SyncWorkerOptions } from './worker';
 export { SyncAuthError, type SyncTransport } from './transport';

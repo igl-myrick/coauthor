@@ -1,0 +1,144 @@
+import 'fake-indexeddb/auto';
+import {
+  bindUser,
+  createDocument,
+  signedInUserId,
+  UnsyncedChangesError,
+  type LocalDatabase,
+} from '@coauthor/sync';
+import { uuidv7 } from '@coauthor/shared';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { fakeSupabase } from '../test/fake-supabase';
+import { testDatabase } from '../test/render-app';
+import { signOut, startAuthSession, type AuthSessionEvents } from './session';
+
+let db: LocalDatabase;
+let supabase: ReturnType<typeof fakeSupabase>;
+let events: { [K in keyof AuthSessionEvents]: ReturnType<typeof vi.fn<AuthSessionEvents[K]>> };
+let stop: () => void;
+
+beforeEach(() => {
+  db = testDatabase();
+  supabase = fakeSupabase();
+  events = { onSignedIn: vi.fn(), onSwitchRefused: vi.fn(), onError: vi.fn() };
+  stop = startAuthSession(supabase.client, db, events);
+});
+
+afterEach(async () => {
+  stop();
+  await db.delete();
+});
+
+describe('startAuthSession', () => {
+  test('a sign-in binds the user and accepts their pending invites', async () => {
+    const userId = uuidv7();
+
+    supabase.emit('SIGNED_IN', userId);
+
+    await vi.waitFor(() => {
+      expect(events.onSignedIn).toHaveBeenCalledWith(userId);
+    });
+    expect(await signedInUserId(db)).toBe(userId);
+    await vi.waitFor(() => {
+      expect(supabase.rpc).toHaveBeenCalledWith('accept_pending_invites');
+    });
+  });
+
+  test('a restored session binds the user and accepts invites once per load', async () => {
+    const userId = uuidv7();
+
+    supabase.emit('INITIAL_SESSION', userId);
+    await vi.waitFor(() => {
+      expect(supabase.rpc).toHaveBeenCalledTimes(1);
+    });
+    supabase.emit('INITIAL_SESSION', userId);
+    await vi.waitFor(() => {
+      expect(events.onSignedIn).toHaveBeenCalledTimes(2);
+    });
+
+    expect(supabase.rpc).toHaveBeenCalledTimes(1);
+    expect(await signedInUserId(db)).toBe(userId);
+  });
+
+  test('a new sign-in accepts invites again', async () => {
+    const userId = uuidv7();
+    supabase.emit('INITIAL_SESSION', userId);
+    await vi.waitFor(() => {
+      expect(supabase.rpc).toHaveBeenCalledTimes(1);
+    });
+
+    supabase.emit('SIGNED_IN', userId);
+
+    await vi.waitFor(() => {
+      expect(supabase.rpc).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  test('a failed invite call is reported and retried on the next session event', async () => {
+    const userId = uuidv7();
+    const failure = new Error('offline');
+    supabase.rpc.mockResolvedValueOnce({ data: 0, error: failure });
+
+    supabase.emit('INITIAL_SESSION', userId);
+    await vi.waitFor(() => {
+      expect(events.onError).toHaveBeenCalledWith(failure);
+    });
+    supabase.emit('INITIAL_SESSION', userId);
+
+    await vi.waitFor(() => {
+      expect(supabase.rpc).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  test('a session that ends on its own keeps the signed-in user and their data', async () => {
+    const userId = uuidv7();
+    await bindUser(db, userId);
+    await createDocument(db, { title: 'Draft' });
+
+    supabase.emit('SIGNED_OUT', null);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(await signedInUserId(db)).toBe(userId);
+    expect(await db.documents.count()).toBe(1);
+    expect(supabase.auth.signOut).not.toHaveBeenCalled();
+  });
+
+  test("another account's sign-in is undone while this device has unsynced changes", async () => {
+    const previous = uuidv7();
+    await bindUser(db, previous);
+    await createDocument(db, { title: 'Draft' });
+
+    supabase.emit('SIGNED_IN', uuidv7());
+
+    await vi.waitFor(() => {
+      expect(events.onSwitchRefused).toHaveBeenCalledWith(1);
+    });
+    expect(supabase.auth.signOut).toHaveBeenCalledWith({ scope: 'local' });
+    expect(await signedInUserId(db)).toBe(previous);
+    expect(await db.documents.count()).toBe(1);
+    expect(events.onSignedIn).not.toHaveBeenCalled();
+  });
+});
+
+describe('signOut', () => {
+  test('clears local data, then ends the session on this device', async () => {
+    await bindUser(db, uuidv7());
+
+    await signOut(supabase.client, db);
+
+    expect(await signedInUserId(db)).toBeUndefined();
+    expect(supabase.auth.signOut).toHaveBeenCalledWith({ scope: 'local' });
+  });
+
+  test('refuses while changes are unsynced, keeping the data and the session', async () => {
+    const userId = uuidv7();
+    await bindUser(db, userId);
+    await createDocument(db, { title: 'Draft' });
+
+    await expect(signOut(supabase.client, db)).rejects.toBeInstanceOf(UnsyncedChangesError);
+
+    expect(await signedInUserId(db)).toBe(userId);
+    expect(await db.documents.count()).toBe(1);
+    expect(supabase.auth.signOut).not.toHaveBeenCalled();
+  });
+});
