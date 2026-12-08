@@ -1,6 +1,8 @@
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { RouterProvider } from '@tanstack/react-router';
+import { PreferencesStoreProvider } from './PreferencesStoreProvider';
 import type { createAppRouter } from './router';
+import { ThemeController } from './theme/ThemeController';
 import { UiStoreProvider } from './UiStoreProvider';
 
 export function App({
@@ -12,9 +14,12 @@ export function App({
 }) {
   return (
     <QueryClientProvider client={queryClient}>
-      <UiStoreProvider>
-        <RouterProvider router={router} />
-      </UiStoreProvider>
+      <PreferencesStoreProvider>
+        <ThemeController />
+        <UiStoreProvider>
+          <RouterProvider router={router} />
+        </UiStoreProvider>
+      </PreferencesStoreProvider>
     </QueryClientProvider>
   );
 }

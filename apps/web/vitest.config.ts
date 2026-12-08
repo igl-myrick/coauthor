@@ -8,5 +8,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
+    // Vitest blanks CSS by default; the theme tests read CSS as text (?raw).
+    css: { include: [/\.css\?raw$/] },
   },
 });
