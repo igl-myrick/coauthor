@@ -185,6 +185,17 @@
   text-align: center;
 }
 
+/*
+ * The collapsed rail shows its tooltips outside its 68 px (overflow: visible). On a short
+ * window that would push the Account button off screen, so there it scrolls instead; the
+ * tooltips are clipped, and every control keeps its accessible name.
+ */
+@media (max-height: 519px) {
+  .rail[data-collapsed='true'] {
+    overflow-y: auto;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .rail {
     transition: none;

@@ -1,0 +1,76 @@
+/* New document: the rail's primary button, the phone's "+", and the empty state's action. */
+.new-document-wrap {
+  position: relative;
+}
+
+.new-document {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ply-space-sm);
+  min-width: 44px;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.new-document[aria-disabled='true'] {
+  cursor: progress;
+}
+
+.rail .new-document {
+  width: 100%;
+}
+
+/* Icon-only: the words stay as the button's name, visually hidden, and show as a tooltip. */
+.new-document-wrap[data-icon-only='true'] .new-document-label {
+  position: absolute;
+  z-index: 10;
+  inset-inline-start: calc(100% + var(--ply-space-sm));
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The phone's "+" sits at the end of the header: its tooltip opens below, toward the start. */
+.list-heading .new-document-wrap[data-icon-only='true'] .new-document-label {
+  inset-inline-start: auto;
+  inset-inline-end: 0;
+  inset-block-start: calc(100% + var(--ply-space-xs));
+}
+
+.new-document-wrap[data-icon-only='true'] .new-document:hover .new-document-label,
+.new-document-wrap[data-icon-only='true'] .new-document:focus-visible .new-document-label {
+  width: auto;
+  height: auto;
+  clip-path: none;
+  padding: var(--ply-space-xs) var(--ply-space-sm);
+  border: 1px solid var(--co-border-strong);
+  border-radius: var(--ply-radius-md);
+  background: var(--ply-bg-surface);
+  color: var(--ply-color-body);
+  box-shadow: var(--ply-shadow-2);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.new-document-alert {
+  margin: var(--ply-space-xs) 0 0;
+  font-size: 13px;
+}
+
+/* In the 68 px collapsed rail, the alert sits beside the rail, solid. */
+.rail[data-collapsed='true'] .new-document-alert {
+  position: absolute;
+  z-index: 10;
+  inset-block-start: 0;
+  inset-inline-start: calc(100% + var(--ply-space-sm));
+  width: 16rem;
+  padding: var(--ply-space-xs) var(--ply-space-sm);
+  border: 1px solid var(--co-border-strong);
+  border-radius: var(--ply-radius-md);
+  background: var(--ply-bg-surface);
+  box-shadow: var(--ply-shadow-2);
+}

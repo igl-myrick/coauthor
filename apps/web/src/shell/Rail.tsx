@@ -15,6 +15,7 @@ export function Rail({
   collapsed,
   onCollapsedChange,
   onNavigate,
+  newDocument,
   account,
 }: {
   collapsed: boolean;
@@ -22,6 +23,8 @@ export function Rail({
   onCollapsedChange?: ((collapsed: boolean) => void) | undefined;
   /** Runs when a link is chosen (the phone drawer closes). */
   onNavigate?: (() => void) | undefined;
+  /** New document; absent in the phone drawer, where it is the list header's "+". */
+  newDocument?: ReactNode;
   account: ReactNode;
 }) {
   return (
@@ -29,6 +32,7 @@ export function Rail({
       <p className="rail-brand">
         <span className="rail-label">coauthor</span>
       </p>
+      {newDocument}
       <ul className="rail-links">
         <li>
           <Link to="/" className="rail-link" onClick={onNavigate}>

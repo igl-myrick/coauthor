@@ -2,7 +2,9 @@ import { createFileRoute, useRouteContext } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useAllDocuments } from '../../documents/all-documents';
 import { DocumentList } from '../../documents/DocumentList';
+import { NewDocumentButton } from '../../documents/NewDocumentButton';
 import { ListHeading } from '../../list/ListHeading';
+import { useLayout } from '../../shell/layout';
 
 export const Route = createFileRoute('/_signed-in/')({
   component: AllDocuments,
@@ -13,6 +15,8 @@ function AllDocuments() {
   const { db, userId } = useRouteContext({ from: '/_signed-in' });
   const items = useAllDocuments(db, userId);
   const [query, setQuery] = useState('');
+  // On phones New document is the list header's "+"; elsewhere it is in the rail.
+  const phone = useLayout() === 'phone';
 
   return (
     <>
@@ -21,8 +25,9 @@ function AllDocuments() {
         searchLabel="Search documents"
         query={query}
         onQueryChange={setQuery}
+        action={phone ? <NewDocumentButton iconOnly appearance="ghost" /> : undefined}
       />
-      <DocumentList items={items} query={query} />
+      <DocumentList items={items} query={query} emptyAction={<NewDocumentButton />} />
     </>
   );
 }
