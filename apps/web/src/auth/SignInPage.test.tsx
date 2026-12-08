@@ -110,7 +110,7 @@ test('starting another sign-in clears the last problem', async () => {
 test("a refused switch shows on the signed-in user's screen, and can be dismissed", async () => {
   await bindUser(db, uuidv7());
   const { signInProblems } = renderApp(db, '/');
-  await screen.findByRole('button', { name: 'Account' });
+  await screen.findByRole('button', { name: /, Account$/ });
 
   act(() => {
     signInProblems.setState({ problem: { kind: 'unsynced-changes', count: 2 } });

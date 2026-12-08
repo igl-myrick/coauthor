@@ -29,6 +29,7 @@ function selectables(entries: MenuEntry[]): Selectable[] {
 export function Menu({
   label,
   button,
+  buttonLabel,
   buttonClassName,
   header,
   entries,
@@ -37,6 +38,8 @@ export function Menu({
   label: string;
   /** The button's visible content. */
   button: ReactNode;
+  /** The button's accessible name when it must say more than the menu's (default: `label`). */
+  buttonLabel?: string;
   buttonClassName?: string;
   /** Shown above the items, outside `role="menu"`. */
   header?: ReactNode;
@@ -84,7 +87,7 @@ export function Menu({
   };
 
   const onButtonKeyDown = (event: KeyboardEvent) => {
-    if (event.key === 'ArrowDown') {
+    if (event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       focusAt(0);
     } else if (event.key === 'ArrowUp') {
@@ -171,7 +174,7 @@ export function Menu({
         ref={buttonRef}
         type="button"
         className={buttonClassName}
-        aria-label={label}
+        aria-label={buttonLabel ?? label}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
@@ -180,6 +183,11 @@ export function Menu({
           else focusAt(0);
         }}
         onKeyDown={onButtonKeyDown}
+        onKeyUp={(event) => {
+          // Choosing with Space moves focus here before the keyup, and Firefox would then
+          // click this button and reopen the menu.
+          if (event.key === ' ') event.preventDefault();
+        }}
       >
         {button}
       </button>

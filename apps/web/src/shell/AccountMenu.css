@@ -31,3 +31,22 @@
   padding: 0 var(--ply-space-sm);
   font-size: 13px;
 }
+
+/* The collapsed rail is 68 px: the alert sits beside it, solid, until the next sign-out try. */
+.rail[data-collapsed='true'] .account-menu {
+  position: relative;
+}
+
+.rail[data-collapsed='true'] .account-menu-alert {
+  position: absolute;
+  z-index: 10;
+  bottom: 0;
+  inset-inline-start: calc(100% + var(--ply-space-sm));
+  width: 16rem;
+  margin: 0;
+  padding: var(--ply-space-sm);
+  border: 1px solid var(--co-border-strong);
+  border-radius: var(--ply-radius-md);
+  background: var(--ply-bg-surface);
+  box-shadow: var(--ply-shadow-2);
+}

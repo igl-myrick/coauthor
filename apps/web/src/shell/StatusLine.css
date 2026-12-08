@@ -1,8 +1,5 @@
+/* Never hidden while empty: hiding it would take the live region out of the accessibility tree. */
 .status-line {
   font-size: 13px;
   color: var(--ply-color-secondary);
-}
-
-.status-line:empty {
-  display: none;
 }

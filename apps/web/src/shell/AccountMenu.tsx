@@ -56,6 +56,8 @@ export function AccountMenu({ collapsed }: { collapsed: boolean }) {
     <div className="account-menu">
       <Menu
         label="Account"
+        // The name includes the words the button shows (WCAG 2.5.3), so voice control finds it.
+        buttonLabel={collapsed ? 'Account' : `${name}, Account`}
         buttonClassName="rail-link"
         button={
           <>

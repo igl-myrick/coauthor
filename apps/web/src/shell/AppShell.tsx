@@ -26,8 +26,7 @@ export function AppShell() {
   if (layout === 'phone') {
     return (
       <div className="app-shell" data-layout="phone">
-        <PhoneNavigation account={<AccountMenu collapsed={false} />} />
-        {main}
+        <PhoneNavigation account={<AccountMenu collapsed={false} />}>{main}</PhoneNavigation>
       </div>
     );
   }

@@ -40,7 +40,7 @@ function profile(overrides: Partial<ProfileRecord> = {}): ProfileRecord {
   };
 }
 
-const accountButton = () => screen.getByRole('button', { name: 'Account' });
+const accountButton = () => screen.getByRole('button', { name: /, Account$/ });
 const popover = () => {
   const element = document.querySelector('.menu-popover');
   if (!(element instanceof HTMLElement)) throw new Error('menu is closed');
@@ -63,7 +63,7 @@ test("shows the user's name and email", async () => {
 test('falls back to "Your account" before the profile is pulled', async () => {
   renderApp(db, '/');
 
-  expect((await screen.findByRole('button', { name: 'Account' })).textContent).toContain(
+  expect((await screen.findByRole('button', { name: /, Account$/ })).textContent).toContain(
     'Your account',
   );
   fireEvent.click(accountButton());
@@ -77,7 +77,7 @@ test('a deleted profile shows the fallback', async () => {
   await db.profiles.put(profile({ deletedAt: new Date().toISOString() }));
   renderApp(db, '/');
 
-  await screen.findByRole('button', { name: 'Account' });
+  await screen.findByRole('button', { name: /, Account$/ });
   // Give the live query time to answer; the name must still not show.
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(accountButton().textContent).toContain('Your account');
@@ -86,7 +86,7 @@ test('a deleted profile shows the fallback', async () => {
 
 test('the profile updates live', async () => {
   renderApp(db, '/');
-  await screen.findByRole('button', { name: 'Account' });
+  await screen.findByRole('button', { name: /, Account$/ });
 
   await act(() => db.profiles.put(profile()));
 
@@ -97,7 +97,7 @@ test('the profile updates live', async () => {
 
 test('Theme shows and changes the setting', async () => {
   renderApp(db, '/');
-  fireEvent.click(await screen.findByRole('button', { name: 'Account' }));
+  fireEvent.click(await screen.findByRole('button', { name: /, Account$/ }));
 
   expect(screen.getByRole('group', { name: 'Theme' })).toBeDefined();
   expect(screen.getByRole('menuitemradio', { name: 'Dark' }).getAttribute('aria-checked')).toBe(
@@ -116,7 +116,7 @@ test('Theme shows and changes the setting', async () => {
 test('signs out, clears the device and shows sign-in', async () => {
   const { router, supabase } = renderApp(db, '/');
 
-  fireEvent.click(await screen.findByRole('button', { name: 'Account' }));
+  fireEvent.click(await screen.findByRole('button', { name: /, Account$/ }));
   fireEvent.click(screen.getByRole('menuitem', { name: 'Sign out' }));
 
   expect(await screen.findByRole('button', { name: 'Continue with Google' })).toBeDefined();
@@ -129,7 +129,7 @@ test('a refused sign-out says how many changes wait', async () => {
   await createDocument(db, { title: 'Draft' });
   const { router, supabase } = renderApp(db, '/');
 
-  fireEvent.click(await screen.findByRole('button', { name: 'Account' }));
+  fireEvent.click(await screen.findByRole('button', { name: /, Account$/ }));
   fireEvent.click(screen.getByRole('menuitem', { name: 'Sign out' }));
 
   expect((await screen.findByRole('alert')).textContent).toBe(
@@ -162,4 +162,21 @@ test('Escape in the account menu closes the menu, not the drawer', async () => {
 
   expect(screen.queryByRole('menu')).toBeNull();
   expect(screen.getByRole('navigation', { name: 'Main' })).toBeDefined();
+});
+
+test("the account button's name includes the words it shows", async () => {
+  await db.profiles.put(profile());
+  renderApp(db, '/');
+
+  // WCAG 2.5.3: a voice-control user can say what they see.
+  expect(await screen.findByRole('button', { name: 'Ada Lovelace, Account' })).toBeDefined();
+});
+
+test('collapsed, the account button is named Account', async () => {
+  installMatchMedia(false, 900);
+  await db.profiles.put(profile());
+  renderApp(db, '/');
+  await screen.findByRole('link', { name: 'All documents' });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(screen.getByRole('button', { name: 'Account' })).toBeDefined();
 });

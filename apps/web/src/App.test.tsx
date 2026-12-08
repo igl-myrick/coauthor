@@ -36,14 +36,14 @@ test('a signed-in device is sent from sign-in to home', async () => {
 
   const { router } = renderApp(db, '/sign-in');
 
-  expect(await screen.findByRole('button', { name: 'Account' })).toBeDefined();
+  expect(await screen.findByRole('button', { name: /, Account$/ })).toBeDefined();
   expect(router.state.location.pathname).toBe('/');
 });
 
 test('a signed-in user whose session ended is told, and can sign in again', async () => {
   await bindUser(db, uuidv7());
   const { router, sessionStatus } = renderApp(db, '/');
-  await screen.findByRole('button', { name: 'Account' });
+  await screen.findByRole('button', { name: /, Account$/ });
   expect(screen.queryByText(/Your sign-in has ended/)).toBeNull();
 
   act(() => {
@@ -67,6 +67,6 @@ test('back from the provider, a signed-in user stays on sign-in until the sessio
   sessionStatus.setState({ hasSession: true });
   await act(() => router.invalidate());
 
-  expect(await screen.findByRole('button', { name: 'Account' })).toBeDefined();
+  expect(await screen.findByRole('button', { name: /, Account$/ })).toBeDefined();
   expect(router.state.location.pathname).toBe('/');
 });

@@ -134,3 +134,16 @@ test('the status line holds the sign-in-ended notice', async () => {
   );
   expect(within(status).getByRole('link', { name: 'Sign in again' })).toBeDefined();
 });
+
+test('while the drawer is open, the page behind it is inert', async () => {
+  installMatchMedia(false, 375);
+  renderApp(db, '/');
+  await screen.findByRole('heading', { level: 1, name: 'All documents' });
+  expect(screen.getByRole('main').closest('[inert]')).toBeNull();
+
+  fireEvent.click(openNavigation());
+
+  expect(screen.getByRole('main').closest('[inert]')).not.toBeNull();
+  expect(screen.getByRole('banner', { hidden: true }).closest('[inert]')).not.toBeNull();
+  expect(rail().closest('[inert]')).toBeNull();
+});

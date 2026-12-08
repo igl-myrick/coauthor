@@ -165,3 +165,26 @@ test('shows its header outside the menu', () => {
   fireEvent.click(menuButton());
   expect(screen.getByText('Heading text').closest('[role="menu"]')).toBeNull();
 });
+
+test('Enter or Space on the button opens at the first item', () => {
+  renderMenu();
+  fireEvent.keyDown(menuButton(), { key: ' ' });
+  expect(document.activeElement).toBe(item('One'));
+  key('Escape');
+  fireEvent.keyDown(menuButton(), { key: 'Enter' });
+  expect(document.activeElement).toBe(item('One'));
+});
+
+test("a Space keyup on the button doesn't click it", () => {
+  // Choosing with Space moves focus to the button before the keyup; Firefox would click it.
+  renderMenu();
+  expect(fireEvent.keyUp(menuButton(), { key: ' ' })).toBe(false);
+});
+
+test('the button can carry a longer name than the menu', () => {
+  render(
+    <Menu label="Account" buttonLabel="Ada Lovelace, Account" button="Ada Lovelace" entries={[]} />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Ada Lovelace, Account' }));
+  expect(screen.getByRole('menu', { name: 'Account' })).toBeDefined();
+});
