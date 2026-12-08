@@ -34,11 +34,22 @@ function fakeClient() {
         : { data: { kind: 'page', cursor: 0, rows: [], more: false }, error: null },
     ),
   );
-  const getSession = vi.fn(() =>
-    Promise.resolve({ data: { session: { access_token: 't' } }, error: null }),
-  );
-  // Only `rpc` and `auth.getSession` are used.
-  return { client: { rpc, auth: { getSession } } as unknown as SupabaseClient, rpc };
+  let session: object | null = { access_token: 't' };
+  const setSession = (next: object | null) => {
+    session = next;
+  };
+  const getSession = vi.fn(() => Promise.resolve({ data: { session }, error: null }));
+  let listener: ((event: string) => void) | undefined;
+  const onAuthStateChange = vi.fn((callback: (event: string) => void) => {
+    listener = callback;
+    return { data: { subscription: { unsubscribe: vi.fn() } } };
+  });
+  const emit = (event: string) => {
+    listener?.(event);
+  };
+  // Only `rpc`, `auth.getSession` and `auth.onAuthStateChange` are used.
+  const client = { rpc, auth: { getSession, onAuthStateChange } } as unknown as SupabaseClient;
+  return { client, rpc, emit, setSession };
 }
 
 test('without Web Locks syncing is off', () => {
@@ -64,4 +75,23 @@ test('with Web Locks the worker starts and runs', async () => {
   await worker?.stop();
 
   expect(rpc.mock.calls.map(([name]) => name)).toContain('apply_mutations');
+});
+
+test('a token refresh runs the worker again, ending a pause', async () => {
+  await bindUser(db, uuidv7());
+  const { client, rpc, emit, setSession } = fakeClient();
+  setSession(null);
+  const worker = startSync(db, client, { locks });
+  // No session: the run stops with SyncAuthError, and the worker pauses.
+  await worker?.syncNow();
+  expect(worker?.lastError?.name).toBe('SyncAuthError');
+  expect(rpc).not.toHaveBeenCalled();
+
+  setSession({ access_token: 'new' });
+  emit('TOKEN_REFRESHED');
+
+  await vi.waitFor(() => {
+    expect(rpc).toHaveBeenCalledWith('pull_changes', { p_cursor: 0, p_limit: 500 });
+  });
+  await worker?.stop();
 });

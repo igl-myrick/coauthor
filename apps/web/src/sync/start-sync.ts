@@ -5,7 +5,8 @@ import { createSupabaseTransport } from './supabase-transport';
 /**
  * Starts this tab's sync worker; one tab per origin runs at a time (Web Locks). Returns
  * `null`, with a warning, where Web Locks are missing: they need a secure context, so a
- * plain-HTTP LAN address (phone testing) runs the app without syncing.
+ * plain-HTTP LAN address (phone testing) runs the app without syncing. Lives as long as the
+ * page: the worker itself handles sign-out and a change of user.
  */
 export function startSync(
   db: LocalDatabase,
@@ -20,5 +21,10 @@ export function startSync(
   }
   const worker = createSyncWorker(db, createSupabaseTransport(supabase), { locks });
   worker.start();
+  // An expired session pauses the worker until `syncNow`. A refreshed token ends the pause;
+  // sign-in does too, through `onSignedIn` in main.tsx once the device is bound to the user.
+  supabase.auth.onAuthStateChange((event) => {
+    if (event === 'TOKEN_REFRESHED') void worker.syncNow();
+  });
   return worker;
 }
