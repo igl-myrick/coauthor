@@ -43,7 +43,9 @@ test("the rail's New document creates and opens the document", async () => {
   expect(outbox.map((entry) => entry.op)).toEqual(['document.create']);
   const grants = await db.accessGrants.toArray();
   expect(grants.map((grant) => [grant.principalId, grant.role])).toEqual([[userId, 'owner']]);
-  expect(await screen.findByRole('heading', { level: 1, name: 'Untitled document' })).toBeTruthy();
+  // The owner gets the document screen: the title field and the editor.
+  expect(await screen.findByRole('textbox', { name: 'Title' })).toBeTruthy();
+  expect(await screen.findByRole('textbox', { name: 'Untitled document' })).toBeTruthy();
 });
 
 test('the new document is first in the list', async () => {
