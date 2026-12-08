@@ -60,17 +60,45 @@ describe('startAuthSession', () => {
     expect(await signedInUserId(db)).toBe(userId);
   });
 
-  test('a new sign-in accepts invites again', async () => {
+  test('signing in again after signing out accepts invites again', async () => {
     const userId = uuidv7();
-    supabase.emit('INITIAL_SESSION', userId);
+    supabase.emit('SIGNED_IN', userId);
     await vi.waitFor(() => {
       expect(supabase.rpc).toHaveBeenCalledTimes(1);
     });
+    await signOut(supabase.client, db);
 
     supabase.emit('SIGNED_IN', userId);
 
     await vi.waitFor(() => {
       expect(supabase.rpc).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  // Supabase re-sends SIGNED_IN for a session it already has, e.g. when a tab regains focus.
+  test('SIGNED_IN again for the signed-in user does not accept invites again', async () => {
+    const userId = uuidv7();
+    supabase.emit('SIGNED_IN', userId);
+    await vi.waitFor(() => {
+      expect(supabase.rpc).toHaveBeenCalledTimes(1);
+    });
+
+    supabase.emit('SIGNED_IN', userId);
+    await vi.waitFor(() => {
+      expect(events.onSignedIn).toHaveBeenCalledTimes(2);
+    });
+
+    expect(supabase.rpc).toHaveBeenCalledTimes(1);
+  });
+
+  test('a restored session for a user already on this device accepts invites once per load', async () => {
+    const userId = uuidv7();
+    await bindUser(db, userId);
+
+    supabase.emit('INITIAL_SESSION', userId);
+
+    await vi.waitFor(() => {
+      expect(supabase.rpc).toHaveBeenCalledTimes(1);
     });
   });
 

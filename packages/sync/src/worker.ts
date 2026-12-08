@@ -3,6 +3,7 @@
 // and state").
 
 import { Dexie, liveQuery } from 'dexie';
+import { signedInUserId } from './context';
 import type { LocalDatabase } from './database';
 import { UserChangedError } from './errors';
 import { pullAll } from './pull';
@@ -81,9 +82,8 @@ export function createSyncWorker(
   /** Push, then pull (and reset when the server asks). Throws only `DatabaseClosedError`. */
   async function runOnce(): Promise<void> {
     try {
-      const meta = await db.syncMeta.get('userId');
-      if (meta?.key !== 'userId') return;
-      const userId = meta.value;
+      const userId = await signedInUserId(db);
+      if (userId === undefined) return;
       await pushAll(db, transport, userId);
       // `'held'`: a protected row stopped the pull; the next trigger pulls again.
       if ((await pullAll(db, transport, userId, pullLimit)) === 'reset') {
