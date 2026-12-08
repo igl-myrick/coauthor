@@ -3,14 +3,18 @@ import { createStore, useStore, type StoreApi } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { DEFAULT_THEME_SETTING, isThemeSetting, type ThemeSetting } from './theme/theme';
 
-// This device's UI preferences, persisted in localStorage. public/theme-init.js
-// reads the theme from this key before the app renders, so the key and the
-// stored shape ({ state: { theme }, version }) must not change without it.
+// This device's UI preferences, persisted in localStorage as
+// { state: { theme, railCollapsed }, version }. public/theme-init.js reads only
+// state.theme from this key before the app renders, so the key and that field
+// must not change without it.
 export const PREFERENCES_STORAGE_KEY = 'coauthor:preferences';
 
 export interface PreferencesState {
   theme: ThemeSetting;
   setTheme: (theme: ThemeSetting) => void;
+  /** The user's choice to collapse the rail; `null` until they make one, so the layout decides. */
+  railCollapsed: boolean | null;
+  setRailCollapsed: (collapsed: boolean) => void;
 }
 
 export type PreferencesStore = StoreApi<PreferencesState>;
@@ -23,18 +27,25 @@ export function createPreferencesStore(): PreferencesStore {
         setTheme: (theme) => {
           set({ theme });
         },
+        railCollapsed: null,
+        setRailCollapsed: (railCollapsed) => {
+          set({ railCollapsed });
+        },
       }),
       {
         name: PREFERENCES_STORAGE_KEY,
         storage: createJSONStorage(() => localStorage),
-        partialize: (state) => ({ theme: state.theme }),
-        // Stored data is untrusted: keep only a known theme value.
+        partialize: (state) => ({ theme: state.theme, railCollapsed: state.railCollapsed }),
+        // Stored data is untrusted: keep only known values.
         merge: (persisted, current) => {
-          const theme: unknown =
-            typeof persisted === 'object' && persisted !== null && 'theme' in persisted
-              ? persisted.theme
-              : undefined;
-          return { ...current, theme: isThemeSetting(theme) ? theme : current.theme };
+          const stored = typeof persisted === 'object' && persisted !== null ? persisted : {};
+          const theme: unknown = 'theme' in stored ? stored.theme : undefined;
+          const railCollapsed: unknown = 'railCollapsed' in stored ? stored.railCollapsed : null;
+          return {
+            ...current,
+            theme: isThemeSetting(theme) ? theme : current.theme,
+            railCollapsed: typeof railCollapsed === 'boolean' ? railCollapsed : null,
+          };
         },
       },
     ),
