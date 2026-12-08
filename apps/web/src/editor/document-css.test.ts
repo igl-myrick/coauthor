@@ -23,3 +23,10 @@ test('on a phone the page fills the width with 20 px padding and no border', () 
 test('no hard-coded colors', () => {
   expect(css).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i);
 });
+
+test("the screen cancels the shell's main padding, so header and page reach the edges", () => {
+  const screen = /\n\.document-screen\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+  expect(screen).toMatch(/margin:\s*calc\(-1 \* var\(--ply-space-lg\)\)/);
+  const phoneScreen = /\.document-screen\s*\{([^}]*)\}/.exec(phone)?.[1] ?? '';
+  expect(phoneScreen).toMatch(/margin:\s*calc\(-1 \* var\(--ply-space-md\)\)/);
+});

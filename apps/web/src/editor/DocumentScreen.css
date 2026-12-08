@@ -1,7 +1,9 @@
+/* Edge to edge: the shell's main area pads every page; this screen draws its own margins. */
 .document-screen {
   display: flex;
   flex-direction: column;
   min-height: 100%;
+  margin: calc(-1 * var(--ply-space-lg));
 }
 
 .document-body {
@@ -44,6 +46,10 @@
 }
 
 @media (max-width: 767px) {
+  .document-screen {
+    margin: calc(-1 * var(--ply-space-md));
+  }
+
   .document-body {
     padding: 0 0 4rem;
     gap: 0;
