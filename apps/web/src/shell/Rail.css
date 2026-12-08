@@ -1,0 +1,192 @@
+/* The rail (design system §4.2): 248 px, or 68 px collapsed to icons. */
+.rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ply-space-sm);
+  box-sizing: border-box;
+  width: 248px;
+  height: 100%;
+  padding: var(--ply-space-md) var(--ply-space-sm);
+  overflow-y: auto;
+  background: var(--co-rail-bg);
+  color: var(--co-rail-color);
+  border-inline-end: 1px solid var(--co-rail-border);
+  transition: width 160ms ease;
+}
+
+.rail[data-collapsed='true'] {
+  width: 68px;
+  overflow: visible;
+}
+
+.rail-brand {
+  margin: 0;
+  padding: 0 var(--ply-space-sm);
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ply-color-headings);
+}
+
+.rail-links {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ply-space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rail-bottom {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ply-space-xs);
+  margin-top: auto;
+}
+
+/* A link or button in the rail: at least 44 px tall, icon then words. */
+.rail-link {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--ply-space-sm);
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 var(--ply-space-md);
+  border: 0;
+  border-radius: var(--ply-radius-lg);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.rail-link svg {
+  flex: none;
+}
+
+.rail-link:hover {
+  background: var(--ply-bg-muted);
+  color: var(--ply-color-body);
+}
+
+/* The current list: a tint and a 2 px accent bar, so selection doesn't rely on the tint. */
+.rail-link[aria-current='page'] {
+  background: var(--co-rail-selected);
+  color: var(--ply-color-body);
+}
+
+.rail-link[aria-current='page']::before {
+  content: '';
+  position: absolute;
+  inset-block: 10px;
+  inset-inline-start: 0;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--ply-color-accent);
+}
+
+/*
+ * Collapsed: icons only. Words stay in the DOM as the accessible name, visually hidden,
+ * and show as a tooltip on hover and keyboard focus.
+ */
+.rail[data-collapsed='true'] .rail-link {
+  justify-content: center;
+  padding: 0;
+}
+
+.rail[data-collapsed='true'] .rail-brand .rail-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.rail[data-collapsed='true'] .rail-link .rail-label,
+.rail[data-collapsed='true'] .sign-in-again-text {
+  position: absolute;
+  z-index: 10;
+  inset-inline-start: calc(100% + var(--ply-space-sm));
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.rail[data-collapsed='true'] .rail-link:hover .rail-label,
+.rail[data-collapsed='true'] .rail-link:focus-visible .rail-label,
+.rail[data-collapsed='true'] .sign-in-again:hover .sign-in-again-text,
+.rail[data-collapsed='true'] .sign-in-again:focus-within .sign-in-again-text {
+  width: auto;
+  height: auto;
+  clip-path: none;
+  padding: var(--ply-space-xs) var(--ply-space-sm);
+  border: 1px solid var(--co-border-strong);
+  border-radius: var(--ply-radius-md);
+  background: var(--ply-bg-surface);
+  color: var(--ply-color-body);
+  box-shadow: var(--ply-shadow-2);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.rail[data-collapsed='true'] .sign-in-again-text {
+  white-space: normal;
+}
+
+.rail[data-collapsed='true'] .sign-in-again:hover .sign-in-again-text,
+.rail[data-collapsed='true'] .sign-in-again:focus-within .sign-in-again-text {
+  width: 16rem;
+}
+
+/* The sign-in-ended notice in the status line: a warning icon, words, and the link. */
+.sign-in-again {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--ply-space-xs) var(--ply-space-sm);
+  padding: var(--ply-space-sm);
+}
+
+.sign-in-again-icon {
+  color: var(--co-warning);
+}
+
+.sign-in-again-text {
+  margin: 0;
+}
+
+.sign-in-again a {
+  grid-column: 2;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.rail[data-collapsed='true'] .sign-in-again {
+  grid-template-columns: 1fr;
+  justify-items: center;
+  padding: var(--ply-space-xs) 0;
+}
+
+.rail[data-collapsed='true'] .sign-in-again a {
+  grid-column: 1;
+  font-size: 12px;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rail {
+    transition: none;
+  }
+}

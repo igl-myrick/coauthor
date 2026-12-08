@@ -1,0 +1,90 @@
+/* The signed-in layout: rail and main area side by side; on phones, a top bar and a drawer. */
+.app-shell {
+  display: flex;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--ply-bg-body);
+}
+
+.app-shell > .rail {
+  position: sticky;
+  top: 0;
+  flex: none;
+  height: 100vh;
+  height: 100dvh;
+}
+
+.app-main {
+  flex: 1;
+  min-width: 0;
+  padding: var(--ply-space-lg);
+}
+
+.app-shell[data-layout='phone'] {
+  flex-direction: column;
+}
+
+.app-shell[data-layout='phone'] .app-main {
+  padding: var(--ply-space-md);
+}
+
+.app-top-bar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: var(--ply-space-xs);
+  padding: 0 var(--ply-space-xs);
+  min-height: 56px;
+  background: var(--ply-bg-body);
+  border-bottom: 1px solid var(--ply-border-color);
+}
+
+.app-top-bar-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: var(--ply-radius-lg);
+  background: transparent;
+  color: var(--ply-color-body);
+  cursor: pointer;
+}
+
+.app-top-bar-button:hover {
+  background: var(--ply-bg-muted);
+}
+
+.app-top-bar-brand {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ply-color-headings);
+}
+
+.app-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  border: 0;
+  padding: 0;
+  background: var(--ply-backdrop);
+  cursor: default;
+}
+
+.app-drawer {
+  position: fixed;
+  inset-block: 0;
+  inset-inline-start: 0;
+  z-index: 31;
+  max-width: calc(100vw - 56px);
+}
+
+.app-phone-page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}

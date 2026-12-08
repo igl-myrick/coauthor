@@ -1,0 +1,93 @@
+/* Menu (design system §6): a solid popover above its button, a bottom sheet on phones. */
+.menu {
+  position: relative;
+}
+
+.menu-popover {
+  z-index: 20;
+  min-width: 14rem;
+  padding: var(--ply-space-xs);
+  background: var(--ply-bg-surface);
+  color: var(--ply-color-body);
+  border: 1px solid var(--co-border-strong);
+  border-radius: var(--ply-radius-lg);
+  box-shadow: var(--ply-shadow-2);
+  animation: menu-fade 120ms ease-out;
+}
+
+.menu-popover[data-variant='popover'] {
+  position: absolute;
+  bottom: calc(100% + var(--ply-space-xs));
+  left: 0;
+}
+
+.menu-popover[data-variant='sheet'] {
+  position: fixed;
+  inset: auto 0 0;
+  max-height: 80vh;
+  overflow-y: auto;
+  border-width: 1px 0 0;
+  border-radius: var(--ply-radius-lg) var(--ply-radius-lg) 0 0;
+  /* The backdrop behind the sheet. */
+  box-shadow: 0 0 0 100vmax var(--ply-backdrop);
+  padding-bottom: max(var(--ply-space-sm), env(safe-area-inset-bottom));
+}
+
+.menu-group-label {
+  margin: 0;
+  padding: var(--ply-space-sm) var(--ply-space-md) var(--ply-space-xs);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ply-color-secondary);
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--ply-space-sm);
+  width: 100%;
+  min-height: 44px;
+  padding: 0 var(--ply-space-md);
+  border: 0;
+  border-radius: var(--ply-radius-md);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  text-align: start;
+  cursor: pointer;
+}
+
+.menu-item:hover,
+.menu-item:focus-visible {
+  background: var(--ply-bg-muted);
+}
+
+.menu-item[aria-disabled='true'] {
+  color: var(--ply-color-muted);
+  cursor: default;
+}
+
+/* A check before the chosen radio; aria-checked carries the state for screen readers. */
+.menu-item[role='menuitemradio']::before {
+  content: '';
+  flex: none;
+  width: 1rem;
+}
+
+.menu-item[role='menuitemradio'][aria-checked='true']::before {
+  content: '\2713';
+  color: var(--ply-color-accent);
+}
+
+@keyframes menu-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .menu-popover {
+    animation: none;
+  }
+}

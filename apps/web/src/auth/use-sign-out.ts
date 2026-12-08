@@ -1,7 +1,7 @@
 import { UnsyncedChangesError } from '@coauthor/sync';
 import { useRouteContext, useRouter } from '@tanstack/react-router';
 import { useState } from 'react';
-import { signOut } from './session';
+import { signOut as signOutDevice } from './session';
 
 function unsyncedMessage(count: number): string {
   return count === 1
@@ -9,17 +9,25 @@ function unsyncedMessage(count: number): string {
     : `${count} changes haven't synced yet. You can sign out once they have.`;
 }
 
-export function SignOutButton() {
+/**
+ * Signs this device out (`signOut` in `session.ts`), then lets the signed-in guard send the
+ * tab to sign-in. `message` says why it didn't, when it didn't.
+ */
+export function useSignOut(): {
+  signOut: () => Promise<void>;
+  pending: boolean;
+  message: string | null;
+} {
   const { supabase, db } = useRouteContext({ from: '__root__' });
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
-  const onClick = async () => {
+  const signOut = async () => {
     setMessage(null);
     setPending(true);
     try {
-      await signOut(supabase, db);
+      await signOutDevice(supabase, db);
       // The signed-in guard now finds no user and sends this tab to sign-in.
       await router.invalidate();
     } catch (error) {
@@ -32,23 +40,5 @@ export function SignOutButton() {
     }
   };
 
-  return (
-    <>
-      <button
-        type="button"
-        className="btn btn-secondary"
-        disabled={pending}
-        onClick={() => {
-          void onClick();
-        }}
-      >
-        Sign out
-      </button>
-      {message !== null && (
-        <p role="alert" className="error">
-          {message}
-        </p>
-      )}
-    </>
-  );
+  return { signOut, pending, message };
 }

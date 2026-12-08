@@ -22,13 +22,13 @@ test('a signed-out device is sent from / to sign-in', async () => {
   expect(router.state.location.pathname).toBe('/sign-in');
 });
 
-test('a signed-in device opens the placeholder home at /', async () => {
+test('a signed-in device opens the app shell at /', async () => {
   await bindUser(db, uuidv7());
 
   renderApp(db, '/');
 
-  expect(await screen.findByRole('heading', { level: 1, name: 'coauthor' })).toBeDefined();
-  expect(screen.getByRole('button', { name: 'Sign out' })).toBeDefined();
+  expect(await screen.findByRole('heading', { level: 1, name: 'All documents' })).toBeDefined();
+  expect(screen.getByRole('navigation', { name: 'Main' })).toBeDefined();
 });
 
 test('a signed-in device is sent from sign-in to home', async () => {
@@ -36,14 +36,14 @@ test('a signed-in device is sent from sign-in to home', async () => {
 
   const { router } = renderApp(db, '/sign-in');
 
-  expect(await screen.findByRole('button', { name: 'Sign out' })).toBeDefined();
+  expect(await screen.findByRole('button', { name: /, Account$/ })).toBeDefined();
   expect(router.state.location.pathname).toBe('/');
 });
 
 test('a signed-in user whose session ended is told, and can sign in again', async () => {
   await bindUser(db, uuidv7());
   const { router, sessionStatus } = renderApp(db, '/');
-  await screen.findByRole('button', { name: 'Sign out' });
+  await screen.findByRole('button', { name: /, Account$/ });
   expect(screen.queryByText(/Your sign-in has ended/)).toBeNull();
 
   act(() => {
@@ -67,6 +67,6 @@ test('back from the provider, a signed-in user stays on sign-in until the sessio
   sessionStatus.setState({ hasSession: true });
   await act(() => router.invalidate());
 
-  expect(await screen.findByRole('button', { name: 'Sign out' })).toBeDefined();
+  expect(await screen.findByRole('button', { name: /, Account$/ })).toBeDefined();
   expect(router.state.location.pathname).toBe('/');
 });
