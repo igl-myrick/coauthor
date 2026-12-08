@@ -20,7 +20,7 @@ let stop: () => void;
 beforeEach(() => {
   db = testDatabase();
   supabase = fakeSupabase();
-  events = { onSignedIn: vi.fn(), onSwitchRefused: vi.fn(), onError: vi.fn() };
+  events = { onSignedIn: vi.fn(), onSignInFailed: vi.fn(), onError: vi.fn() };
   stop = startAuthSession(supabase.client, db, events);
 });
 
@@ -111,12 +111,27 @@ describe('startAuthSession', () => {
     supabase.emit('SIGNED_IN', uuidv7());
 
     await vi.waitFor(() => {
-      expect(events.onSwitchRefused).toHaveBeenCalledWith(1);
+      expect(events.onSignInFailed).toHaveBeenCalledWith(
+        { kind: 'unsynced-changes', count: 1 },
+        expect.any(UnsyncedChangesError),
+      );
     });
     expect(supabase.auth.signOut).toHaveBeenCalledWith({ scope: 'local' });
     expect(await signedInUserId(db)).toBe(previous);
     expect(await db.documents.count()).toBe(1);
     expect(events.onSignedIn).not.toHaveBeenCalled();
+  });
+
+  test('a session the local database cannot take is reported as a failed sign-in', async () => {
+    db.close();
+
+    supabase.emit('SIGNED_IN', uuidv7());
+
+    await vi.waitFor(() => {
+      expect(events.onSignInFailed).toHaveBeenCalledWith({ kind: 'failed' }, expect.anything());
+    });
+    expect(events.onSignedIn).not.toHaveBeenCalled();
+    expect(supabase.rpc).not.toHaveBeenCalled();
   });
 });
 

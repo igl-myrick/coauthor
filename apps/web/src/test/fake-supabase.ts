@@ -22,7 +22,9 @@ export function fakeSupabase() {
         },
       };
     }),
-    getSession: vi.fn(() => Promise.resolve({ data: { session: null }, error: null })),
+    getSession: vi.fn(() =>
+      Promise.resolve({ data: { session: null as Session | null }, error: null }),
+    ),
     signInWithOAuth: vi.fn(() => Promise.resolve({ data: {}, error: null as Error | null })),
     signInWithPassword: vi.fn(() => Promise.resolve({ data: {}, error: null as Error | null })),
     signUp: vi.fn(() => Promise.resolve({ data: {}, error: null as Error | null })),

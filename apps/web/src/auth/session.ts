@@ -1,15 +1,17 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { bindUser, clearLocalData, UnsyncedChangesError, type LocalDatabase } from '@coauthor/sync';
+import type { SignInProblem } from './sign-in-problem';
 
 export type AuthSessionEvents = {
   /** The local database now belongs to `userId`: the signed-in routes can open. */
   onSignedIn: (userId: string) => void;
   /**
-   * A different account signed in while the previous one's changes were unsynced. The new
+   * A session arrived but the app could not open for it; the user must be told. When a
+   * different account signed in while the previous one's changes were unsynced, the new
    * sign-in was undone, so nothing was lost (spec §5); the count-and-confirm is task 5.4.
    */
-  onSwitchRefused: (unsyncedCount: number) => void;
-  /** Anything else that failed; nothing the user did is lost. */
+  onSignInFailed: (problem: SignInProblem, cause: unknown) => void;
+  /** A follow-up after sign-in failed (accepting invites); the app is open regardless. */
   onError: (error: unknown) => void;
 };
 
@@ -47,9 +49,9 @@ export function startAuthSession(
     } catch (error) {
       if (error instanceof UnsyncedChangesError) {
         await supabase.auth.signOut({ scope: 'local' });
-        events.onSwitchRefused(error.count);
+        events.onSignInFailed({ kind: 'unsynced-changes', count: error.count }, error);
       } else {
-        events.onError(error);
+        events.onSignInFailed({ kind: 'failed' }, error);
       }
       return;
     }

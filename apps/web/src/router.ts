@@ -1,12 +1,14 @@
 import type { LocalDatabase } from '@coauthor/sync';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createRouter, type RouterHistory } from '@tanstack/react-router';
+import type { SignInProblemStore } from './auth/sign-in-problem';
 import { routeTree } from './routeTree.gen';
 
 /** What every route can reach. Loaders and guards read the local database, never the network. */
 export type RouterContext = {
   db: LocalDatabase;
   supabase: SupabaseClient;
+  signInProblems: SignInProblemStore;
 };
 
 export function createAppRouter(context: RouterContext, options: { history?: RouterHistory } = {}) {

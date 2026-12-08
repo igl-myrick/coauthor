@@ -1,5 +1,6 @@
 import { useRouteContext } from '@tanstack/react-router';
 import { useState, type FormEvent } from 'react';
+import { useSignInProblem } from './sign-in-problem';
 
 // Local development and tests only (slice plan 1.8). Email sign-in is enabled only in local
 // Supabase's config, and this file is loaded only when `import.meta.env.DEV` is true, so a
@@ -10,9 +11,11 @@ export function DevEmailSignIn() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const { clear: clearProblem } = useSignInProblem();
 
   const submit = async (mode: 'sign-in' | 'create') => {
     setError(null);
+    clearProblem();
     setPending(true);
     const credentials = { email, password };
     const { error: authError } =
