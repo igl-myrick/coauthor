@@ -1,7 +1,10 @@
 import 'fake-indexeddb/auto';
-import type { LocalDatabase } from '@coauthor/sync';
-import { fireEvent, screen } from '@testing-library/react';
+import { bindUser, type LocalDatabase } from '@coauthor/sync';
+import { uuidv7 } from '@coauthor/shared';
+import type { Session } from '@supabase/supabase-js';
+import { act, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test } from 'vitest';
+import { fakeSupabase } from '../test/fake-supabase';
 import { renderApp, testDatabase } from '../test/render-app';
 
 let db: LocalDatabase;
@@ -69,4 +72,53 @@ test('the development build offers email sign-in', async () => {
     email: 'sam@example.com',
     password: 'local-only',
   });
+});
+
+test('a session that came back but could not open the app ends the wait with the reason', async () => {
+  const supabase = fakeSupabase();
+  supabase.auth.getSession.mockResolvedValue({
+    data: { session: { user: { id: uuidv7() } } as Session },
+    error: null,
+  });
+  const { signInProblems } = renderApp(db, '/sign-in?code=abc', supabase);
+  expect(await screen.findByText('Signing you in…')).toBeDefined();
+
+  act(() => {
+    signInProblems.setState({ problem: { kind: 'failed' } });
+  });
+
+  expect((await screen.findByRole('alert')).textContent).toContain(
+    "Sign-in didn't finish. Try again.",
+  );
+  expect(screen.queryByText('Signing you in…')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Continue with Google' })).toBeDefined();
+});
+
+test('starting another sign-in clears the last problem', async () => {
+  const { signInProblems } = renderApp(db, '/sign-in');
+  act(() => {
+    signInProblems.setState({ problem: { kind: 'failed' } });
+  });
+  await screen.findByRole('alert');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Continue with Google' }));
+
+  expect(signInProblems.getState().problem).toBeNull();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test("a refused switch shows on the signed-in user's screen, and can be dismissed", async () => {
+  await bindUser(db, uuidv7());
+  const { signInProblems } = renderApp(db, '/');
+  await screen.findByRole('button', { name: 'Sign out' });
+
+  act(() => {
+    signInProblems.setState({ problem: { kind: 'unsynced-changes', count: 2 } });
+  });
+
+  expect((await screen.findByRole('alert')).textContent).toContain(
+    "The other account wasn't signed in: 2 changes from the account already on this device haven't synced yet.",
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+  expect(screen.queryByRole('alert')).toBeNull();
 });

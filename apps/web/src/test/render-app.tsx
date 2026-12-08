@@ -3,6 +3,7 @@ import { uuidv7 } from '@coauthor/shared';
 import { createMemoryHistory } from '@tanstack/react-router';
 import { render } from '@testing-library/react';
 import { App } from '../App';
+import { createSignInProblemStore } from '../auth/sign-in-problem';
 import { createQueryClient } from '../query-client';
 import { createAppRouter } from '../router';
 import { fakeSupabase } from './fake-supabase';
@@ -13,12 +14,12 @@ export function testDatabase(): LocalDatabase {
 }
 
 /** Renders the whole app at `path` against `db` and a fake Supabase client. */
-export function renderApp(db: LocalDatabase, path: string) {
-  const supabase = fakeSupabase();
+export function renderApp(db: LocalDatabase, path: string, supabase = fakeSupabase()) {
+  const signInProblems = createSignInProblemStore();
   const router = createAppRouter(
-    { db, supabase: supabase.client },
+    { db, supabase: supabase.client, signInProblems },
     { history: createMemoryHistory({ initialEntries: [path] }) },
   );
   render(<App router={router} queryClient={createQueryClient()} />);
-  return { router, supabase };
+  return { router, supabase, signInProblems };
 }

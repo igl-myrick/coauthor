@@ -1,6 +1,8 @@
 import type { Provider } from '@supabase/supabase-js';
 import { useRouteContext, useSearch } from '@tanstack/react-router';
 import { lazy, Suspense, useEffect, useState } from 'react';
+import { useSignInProblem } from './sign-in-problem';
+import { SignInProblemAlert } from './SignInProblemAlert';
 import './SignInPage.css';
 
 // Email and password sign-in exists for local development and tests only (slice plan 1.8).
@@ -28,6 +30,8 @@ export function SignInPage() {
   // Back from the provider with a code: the Supabase client exchanges it on load, and the
   // signed-in user's routes open once the local database is theirs.
   const [finishing, setFinishing] = useState(search.code !== undefined);
+  // A session that came back but couldn't open the app ends the wait too.
+  const { problem, clear: clearProblem } = useSignInProblem();
 
   useEffect(() => {
     if (search.code === undefined) return;
@@ -44,6 +48,7 @@ export function SignInPage() {
 
   const continueWith = async (provider: Provider, label: string) => {
     setError(null);
+    clearProblem();
     setStarting(provider);
     const { error: oauthError } = await supabase.auth.signInWithOAuth({
       provider,
@@ -59,7 +64,7 @@ export function SignInPage() {
     <main className="sign-in">
       <section className="sign-in-card" aria-labelledby="sign-in-title">
         <h1 id="sign-in-title">coauthor</h1>
-        {finishing ? (
+        {finishing && problem === null ? (
           <p role="status">Signing you in…</p>
         ) : (
           <>
@@ -79,6 +84,7 @@ export function SignInPage() {
                 </button>
               ))}
             </div>
+            <SignInProblemAlert />
             {error !== null && (
               <p role="alert" className="error">
                 {error}
