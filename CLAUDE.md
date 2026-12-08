@@ -58,6 +58,7 @@ Versions are pinned in each `package.json` and `pnpm-lock.yaml`; those files are
 | Language                  | TypeScript (`strict`, `noUncheckedIndexedAccess`)                                                                                    |
 | UI                        | React, Vite                                                                                                                          |
 | Styling                   | ply (`ply-css`); see "Styling"                                                                                                       |
+| Icons and font            | Lucide (`lucide-react`); Inter, bundled with the app (never loaded from a font CDN)                                                  |
 | Editor                    | Tiptap (ProseMirror)                                                                                                                 |
 | CRDT / collaboration      | Yjs, Hocuspocus (server + `@hocuspocus/provider`)                                                                                    |
 | Local content persistence | `y-dexie`, in the Dexie metadata database (behind an interface; `docs/adr/0005-content-persistence-on-y-dexie.md`)                   |
@@ -204,7 +205,7 @@ Changing anything in this section requires asking first. Never weaken these sett
 - **Prefer semantic HTML** (`<button>`, `<nav>`, `<dialog>`, `<table>`, headings, labels). ply styles semantic elements automatically; add classes only when semantic HTML isn't enough.
 - Custom CSS uses ply's CSS custom properties, never hard-coded colors, so dark mode and contrast guarantees still hold.
 - Do not disable focus outlines, override `prefers-reduced-motion`, or remove `sr-only` labels.
-- Theme follows `prefers-color-scheme`; manual override uses `data-theme`.
+- Dark by default. The Theme setting (Dark, Light, Match system) sets `data-theme` to `coauthor-dark` or `coauthor-light`; see the design system spec (`docs/superpowers/specs/2026-12-07-design-system-design.md`).
 
 ## Routing
 
