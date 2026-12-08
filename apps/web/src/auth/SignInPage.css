@@ -1,0 +1,48 @@
+/* The signed-out shell (design system spec §4.1): a centered solid card on the plain app
+   background. Reads only theme variables. */
+
+.sign-in {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--ply-space-lg);
+}
+
+.sign-in-card {
+  width: 100%;
+  max-width: 24rem;
+  padding: var(--ply-space-xl);
+  background: var(--ply-bg-surface);
+  border: 1px solid var(--ply-border-color);
+  border-radius: var(--ply-radius-lg);
+  box-shadow: var(--ply-shadow-2);
+}
+
+.sign-in-card h1 {
+  margin-top: 0;
+  font-size: 1.625rem;
+  font-weight: 600;
+}
+
+.sign-in-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ply-space-sm);
+}
+
+.sign-in-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--ply-space-sm);
+  margin: var(--ply-space-lg) 0 var(--ply-space-md);
+  font-size: 0.8125rem;
+  color: var(--ply-color-muted);
+}
+
+.sign-in-divider::before,
+.sign-in-divider::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--ply-border-color);
+}

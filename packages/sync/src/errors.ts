@@ -9,6 +9,20 @@ export class NotSignedInError extends Error {
 }
 
 /**
+ * Clearing the local data would lose changes still waiting in the outbox. Nothing was
+ * cleared. `count` is how many, for the "changes would be lost" confirmation (spec §5).
+ */
+export class UnsyncedChangesError extends Error {
+  readonly count: number;
+
+  constructor(count: number) {
+    super(`${count} change(s) on this device have not synced yet`);
+    this.name = 'UnsyncedChangesError';
+    this.count = count;
+  }
+}
+
+/**
  * The document, or a grant the call needs, is not in the local database. The UI offers
  * actions only on rows it shows, so this means a bug or a race with a pull.
  */

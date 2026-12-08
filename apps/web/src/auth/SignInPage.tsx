@@ -1,0 +1,97 @@
+import type { Provider } from '@supabase/supabase-js';
+import { useRouteContext, useSearch } from '@tanstack/react-router';
+import { lazy, Suspense, useEffect, useState } from 'react';
+import './SignInPage.css';
+
+// Email and password sign-in exists for local development and tests only (slice plan 1.8).
+// In a production build `import.meta.env.DEV` is `false`, so the import below is dead code
+// and its chunk is never emitted; production-build.test.ts proves it.
+const DevEmailSignIn = import.meta.env.DEV
+  ? lazy(() => import('./DevEmailSignIn').then((module) => ({ default: module.DevEmailSignIn })))
+  : null;
+
+const PROVIDERS: { provider: Provider; label: string; className: string }[] = [
+  { provider: 'google', label: 'Google', className: 'btn btn-primary width-100' },
+  { provider: 'github', label: 'GitHub', className: 'btn btn-secondary width-100' },
+];
+
+/** The signed-out shell (design system spec §4.1). */
+export function SignInPage() {
+  const { supabase } = useRouteContext({ from: '__root__' });
+  const search = useSearch({ from: '/sign-in' });
+  const [starting, setStarting] = useState<Provider | null>(null);
+  const [error, setError] = useState<string | null>(
+    search.error_description === undefined
+      ? null
+      : `Sign-in didn't finish: ${search.error_description}`,
+  );
+  // Back from the provider with a code: the Supabase client exchanges it on load, and the
+  // signed-in user's routes open once the local database is theirs.
+  const [finishing, setFinishing] = useState(search.code !== undefined);
+
+  useEffect(() => {
+    if (search.code === undefined) return;
+    let cancelled = false;
+    void supabase.auth.getSession().then(({ data }) => {
+      if (cancelled || data.session !== null) return;
+      setFinishing(false);
+      setError("Sign-in didn't finish. Try again.");
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [search.code, supabase]);
+
+  const continueWith = async (provider: Provider, label: string) => {
+    setError(null);
+    setStarting(provider);
+    const { error: oauthError } = await supabase.auth.signInWithOAuth({
+      provider,
+      options: { redirectTo: `${window.location.origin}/sign-in` },
+    });
+    if (oauthError) {
+      setStarting(null);
+      setError(`Couldn't start signing in with ${label}. Check your connection and try again.`);
+    }
+  };
+
+  return (
+    <main className="sign-in">
+      <section className="sign-in-card" aria-labelledby="sign-in-title">
+        <h1 id="sign-in-title">coauthor</h1>
+        {finishing ? (
+          <p role="status">Signing you in…</p>
+        ) : (
+          <>
+            <p className="text-secondary">Sign in to open your documents.</p>
+            <div className="sign-in-actions">
+              {PROVIDERS.map(({ provider, label, className }) => (
+                <button
+                  key={provider}
+                  type="button"
+                  className={className}
+                  disabled={starting !== null}
+                  onClick={() => {
+                    void continueWith(provider, label);
+                  }}
+                >
+                  Continue with {label}
+                </button>
+              ))}
+            </div>
+            {error !== null && (
+              <p role="alert" className="error">
+                {error}
+              </p>
+            )}
+            {DevEmailSignIn !== null && (
+              <Suspense fallback={null}>
+                <DevEmailSignIn />
+              </Suspense>
+            )}
+          </>
+        )}
+      </section>
+    </main>
+  );
+}

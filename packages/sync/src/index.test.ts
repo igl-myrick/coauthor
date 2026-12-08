@@ -17,6 +17,10 @@ const FUNCTIONS = [
   'recordOpened',
   'NotSignedInError',
   'DocumentNotFoundError',
+  'UnsyncedChangesError',
+  'bindUser',
+  'clearLocalData',
+  'signedInUserId',
   'createSyncWorker',
   'SyncAuthError',
 ];
