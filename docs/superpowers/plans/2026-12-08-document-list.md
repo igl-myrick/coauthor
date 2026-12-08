@@ -15,19 +15,19 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-07-design-system-design.md` (§3.6, §3.7, §4.2, §4.3, §4.5, §5, §6), slice task 2.2 in `docs/superpowers/specs/2026-12-04-v1-slice-plan-design.md` §4, list rules in `docs/superpowers/specs/2026-12-01-domain-model-and-database-design.md` §4.3 and §5, and the transport in `docs/superpowers/specs/2026-12-07-sync-worker-design.md` ("Approach").
 
-## Questions for the maintainer
+## Maintainer decisions for this task (2026-12-08)
 
-The plan assumes the recommended answer to each question. Under each one is what changes if you pick something else.
+The maintainer accepted answer A to all three questions below. The other options are kept for the record.
 
 1. **Who starts the sync worker in the app?** `createSyncWorker` is in `packages/sync`, but `apps/web` never starts it. Until something starts it, a document created here stays on the device, and 2.3 can't connect to the server until the create has synced (spec §7.2).
-   - **A (recommended): 2.2, as Task 6.** The sync worker design already says "the web app adds the transport in the task that first runs the worker (2.2)". Task 6 adds a Supabase transport and starts one worker in `main.tsx`. When `navigator.locks` is missing it doesn't start the worker and logs a warning, so the app still runs on plain `http://192.168.0.172:5173` for LAN phone testing, with syncing off there. Phone testing that includes syncing needs HTTPS on the LAN. That is a separate decision, because it needs a dev certificate or a new Vite plugin.
+   - **A (chosen): 2.2, as Task 6.** The sync worker design already says "the web app adds the transport in the task that first runs the worker (2.2)". Task 6 adds a Supabase transport and starts one worker in `main.tsx`. When `navigator.locks` is missing it doesn't start the worker and logs a warning, so the app still runs on plain `http://192.168.0.172:5173` for LAN phone testing, with syncing off there. Phone testing that includes syncing needs HTTPS on the LAN. That is a separate decision, because it needs a dev certificate or a new Vite plugin.
    - B: a separate task (2.2a) before 2.3. Drop Task 6.
    - C: task 2.3. Drop Task 6. 2.3 then grows by a transport and the worker's wiring.
 2. **Where does New document go?** The document route belongs to task 2.3, so today there is nothing to navigate to.
-   - **A (recommended): 2.2 adds the route file `routes/_signed-in/documents.$documentId.tsx` with a placeholder component.** The placeholder shows the title as `<h1>` and nothing else. 2.3 replaces the component and keeps the path. This lets New document and the row links work end to end now.
+   - **A (chosen): 2.2 adds the route file `routes/_signed-in/documents.$documentId.tsx` with a placeholder component.** The placeholder shows the title as `<h1>` and nothing else. 2.3 replaces the component and keeps the path. This lets New document and the row links work end to end now.
    - B: no navigation in 2.2. The new document appears at the top of the list and its row link is focused. Rows have no link until 2.3. Drop Task 4's route placeholder and Task 5's navigation.
 3. **Where does New document go on desktop?** Design §4.2 puts it in the rail as a primary button, icon-only when collapsed. Task 2.1 left it out.
-   - **A (recommended): in the rail on desktop and tablet, as designed.** On phones it is the "+" in the list header (§4.5), and the drawer's rail doesn't show it. It is also the empty state's action.
+   - **A (chosen): in the rail on desktop and tablet, as designed.** On phones it is the "+" in the list header (§4.5), and the drawer's rail doesn't show it. It is also the empty state's action.
    - B: in the list header on every layout, and the rail stays as it is. Simpler, but differs from §4.2.
 
 **The collapsed-rail issue from 2.1's review: 2.2 fixes it (Task 5).** This task adds both things that trigger it: a New document button in the rail (more rail content) and positioned content in `<main>` (each row's stretched link uses `position: relative`). The fix is to give the sticky rail `z-index: 20`, so its tooltips and the account popover paint above `<main>`, and below the phone drawer (30/31). Below 520 px of window height, the collapsed rail also scrolls (`overflow-y: auto`), so the Account button can't be pushed off screen. On those short windows, tooltips are clipped by the scrolling rail, but each control keeps its accessible name.
@@ -358,7 +358,7 @@ The plan assumes the recommended answer to each question. Under each one is what
 
 ---
 
-### Task 6: Start the sync worker (question 1, answer A)
+### Task 6: Start the sync worker (decision 1)
 
 **Files:**
 
