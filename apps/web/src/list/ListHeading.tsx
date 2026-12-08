@@ -48,7 +48,7 @@ export function ListHeading({
   };
 
   return (
-    <header className="list-heading" data-search-open={phone && searchOpen}>
+    <div className="list-heading" data-search-open={phone && searchOpen}>
       {!(phone && searchOpen) && <h1>{title}</h1>}
       {showField ? (
         <form
@@ -103,6 +103,6 @@ export function ListHeading({
         </button>
       )}
       {!(phone && searchOpen) && action}
-    </header>
+    </div>
   );
 }
