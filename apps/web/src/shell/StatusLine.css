@@ -1,0 +1,8 @@
+.status-line {
+  font-size: 13px;
+  color: var(--ply-color-secondary);
+}
+
+.status-line:empty {
+  display: none;
+}

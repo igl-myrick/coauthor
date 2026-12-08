@@ -22,13 +22,13 @@ test('a signed-out device is sent from / to sign-in', async () => {
   expect(router.state.location.pathname).toBe('/sign-in');
 });
 
-test('a signed-in device opens the placeholder home at /', async () => {
+test('a signed-in device opens the app shell at /', async () => {
   await bindUser(db, uuidv7());
 
   renderApp(db, '/');
 
-  expect(await screen.findByRole('heading', { level: 1, name: 'coauthor' })).toBeDefined();
-  expect(screen.getByRole('button', { name: 'Sign out' })).toBeDefined();
+  expect(await screen.findByRole('heading', { level: 1, name: 'All documents' })).toBeDefined();
+  expect(screen.getByRole('navigation', { name: 'Main' })).toBeDefined();
 });
 
 test('a signed-in device is sent from sign-in to home', async () => {
