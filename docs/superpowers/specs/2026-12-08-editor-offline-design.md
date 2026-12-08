@@ -1,6 +1,6 @@
 # Editor, offline (task 2.3a): design
 
-Status: draft for maintainer approval · 2026-12-08
+Status: approved by the maintainer · 2026-12-08
 
 This is task 2.3a of the V1 slice plan (`docs/superpowers/specs/2026-12-04-v1-slice-plan-design.md`). The maintainer split task 2.3 (Editor) in two on 2026-12-08: **2.3a**, the document screen working entirely on the device, and **2.3b**, its live connection to the Hocuspocus server. This design covers 2.3a. "The spec" means `docs/superpowers/specs/2026-12-01-domain-model-and-database-design.md`. "The design system" means `docs/superpowers/specs/2026-12-07-design-system-design.md`.
 
