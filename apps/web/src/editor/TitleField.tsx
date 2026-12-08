@@ -33,33 +33,56 @@ export function TitleField({
   const [draft, setDraft] = useState<string | null>(null);
   const [focused, setFocused] = useState(false);
   const [seenTitle, setSeenTitle] = useState(title);
+  const [seenEditable, setSeenEditable] = useState(editable);
   const pending = useRef<{ value: string; timer: ReturnType<typeof setTimeout> } | null>(null);
   const latest = useRef({ db, documentId, title });
   useEffect(() => {
     latest.current = { db, documentId, title };
   }, [db, documentId, title]);
 
-  const flush = () => {
+  /** Writes what is waiting; returns whether a rename was sent. */
+  const flush = (): boolean => {
     const write = pending.current;
-    if (write === null) return;
+    if (write === null) return false;
     clearTimeout(write.timer);
     pending.current = null;
     const { db: database, documentId: id, title: stored } = latest.current;
-    if (write.value === stored) return;
+    if (write.value === stored) return false;
     renameDocument(database, id, write.value).catch((error: unknown) => {
       // Signed out in another tab: the signed-in guard takes over. The typed value stays.
       console.warn('Renaming the document failed', error);
     });
+    return true;
   };
 
   // Leaving the page writes what is still waiting.
-  useEffect(() => flush, []);
+  useEffect(
+    () => () => {
+      flush();
+    },
+    [],
+  );
+
+  // Losing edit rights drops what is waiting: the server would refuse it.
+  useEffect(() => {
+    if (editable || pending.current === null) return;
+    clearTimeout(pending.current.timer);
+    pending.current = null;
+  }, [editable]);
 
   // When the row's title changes (our write landed, or a pulled rename) and the user isn't
   // typing, the field shows the row again.
   if (title !== seenTitle) {
     setSeenTitle(title);
     if (!focused) setDraft(null);
+  }
+  // The input goes away without a blur when edit rights are lost; start afresh if they return.
+  if (editable !== seenEditable) {
+    setSeenEditable(editable);
+    if (!editable) {
+      setFocused(false);
+      setDraft(null);
+    }
   }
 
   if (!editable) return <h1 className="title-field title-field-heading">{displayTitle(title)}</h1>;
@@ -75,7 +98,8 @@ export function TitleField({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key !== 'Enter') return;
+    // Enter also confirms an input method's candidate (Japanese, Chinese, Korean).
+    if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
     event.preventDefault();
     flush();
     onEnter?.();
@@ -96,8 +120,9 @@ export function TitleField({
       }}
       onBlur={() => {
         setFocused(false);
-        flush();
-        if (draft === title) setDraft(null);
+        // Nothing sent: show the row (it may have been renamed meanwhile). Sent: the draft
+        // stays until the write lands, or stays put if it fails.
+        if (!flush()) setDraft(null);
       }}
       onKeyDown={onKeyDown}
     />

@@ -239,3 +239,21 @@ test('on a phone the document header is the one top bar', async () => {
   fireEvent.click(buttons[0] as HTMLElement);
   expect(screen.getByRole('navigation', { name: 'Main' })).toBeDefined();
 });
+
+test.each([
+  ['a missing document', "This document isn't on this device."],
+  ['a trashed document of someone else', 'This document is in Trash.'],
+])('on a phone %s still has the menu button', async (_label, message) => {
+  installMatchMedia(false, 375);
+  let id: Uuid = uuidv7();
+  if (message === 'This document is in Trash.') {
+    const doc = await putDocument(db, { deletedAt: '2026-12-02T09:00:00.000Z' });
+    await putGrant(db, doc.id, uuidv7(), 'owner');
+    await putGrant(db, doc.id, userId, 'editor');
+    id = doc.id;
+  }
+  renderApp(db, path(id));
+  expect(await screen.findByText(message)).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
+  expect(screen.getByRole('link', { name: 'All documents' })).toBeDefined();
+});

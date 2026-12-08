@@ -126,3 +126,42 @@ test('read-only shows the display title as a heading', () => {
   expect(screen.getByRole('heading', { level: 1, name: 'Untitled document' })).toBeDefined();
   expect(screen.queryByRole('textbox')).toBeNull();
 });
+
+test('after blur the field shows a rename pulled while it was focused', async () => {
+  const { rerender } = renderField();
+  input().focus();
+  typeKeys('Plan');
+  await waitFor(async () => {
+    expect(await storedTitle()).toBe('Plan');
+  });
+  rerender(<TitleField db={db} documentId={documentId} title="Plan" editable />);
+  rerender(<TitleField db={db} documentId={documentId} title="Other" editable />);
+  expect((input() as HTMLInputElement).value).toBe('Plan');
+
+  fireEvent.blur(input());
+
+  expect((input() as HTMLInputElement).value).toBe('Other');
+});
+
+test('Enter while composing text does not leave the field', () => {
+  const onEnter = vi.fn();
+  renderField({ onEnter });
+  input().focus();
+  typeKeys('にほん');
+  fireEvent.keyDown(input(), { key: 'Enter', isComposing: true });
+  expect(onEnter).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(input());
+});
+
+test('losing edit rights while typing drops the waiting rename', async () => {
+  const { rerender } = renderField({ title: 'Old' });
+  input().focus();
+  typeKeys('Mine');
+  rerender(<TitleField db={db} documentId={documentId} title="Old" editable={false} />);
+  await new Promise((resolve) => setTimeout(resolve, RENAME_DELAY_MS + 100));
+  expect(await storedTitle()).toBe('');
+  expect(await updates()).toHaveLength(0);
+
+  rerender(<TitleField db={db} documentId={documentId} title="Pulled" editable />);
+  expect((input() as HTMLInputElement).value).toBe('Pulled');
+});

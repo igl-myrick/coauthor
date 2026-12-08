@@ -14,8 +14,14 @@ export function useOwnRole(
   documentId: Uuid,
   userId: Uuid,
 ): Role | null | undefined {
-  return useLiveQuery(async () => {
+  const result = useLiveQuery(async () => {
     const grant = await db.accessGrants.get(['document', documentId, 'user', userId]);
-    return grant !== undefined && grant.revokedAt === null ? grant.role : null;
+    return {
+      documentId,
+      role: grant !== undefined && grant.revokedAt === null ? grant.role : null,
+    };
   }, [db, documentId, userId]);
+  // `useLiveQuery` keeps its last result while a new query runs: never hand out the
+  // previous document's role.
+  return result?.documentId === documentId ? result.role : undefined;
 }

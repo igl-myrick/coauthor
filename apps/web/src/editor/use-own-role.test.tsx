@@ -71,3 +71,21 @@ test('follows a role change', async () => {
     expect(result.current).toBe('viewer');
   });
 });
+
+test("never hands out the previous document's role for a new document", async () => {
+  const first = uuidv7();
+  await putGrant(db, first, userId, 'owner');
+  const { result, rerender } = renderHook(({ id }) => useOwnRole(db, id, userId), {
+    initialProps: { id: first },
+  });
+  await waitFor(() => {
+    expect(result.current).toBe('owner');
+  });
+  const seen: unknown[] = [];
+  rerender({ id: uuidv7() });
+  seen.push(result.current);
+  await waitFor(() => {
+    expect(result.current).toBeNull();
+  });
+  expect(seen).toEqual([undefined]);
+});
