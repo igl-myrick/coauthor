@@ -43,8 +43,10 @@
   font-size: 14px;
 }
 
+/* Above the field: ply gives inputs position: relative and z-index 2. */
 .list-heading-search-icon {
   position: absolute;
+  z-index: 3;
   inset-inline-start: var(--ply-space-md);
   color: var(--ply-color-body);
   pointer-events: none;
