@@ -1,0 +1,21 @@
+/* Glass: the one translucent surface (design system §3.4). */
+.document-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 56px;
+  padding: 0.5rem 1.5rem;
+  background: color-mix(in srgb, var(--ply-bg-surface, var(--co-page-bg)) 55%, transparent);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-bottom: 1px solid var(--co-page-border);
+}
+
+@media (max-width: 767px) {
+  .document-header {
+    padding: 0.25rem 0.5rem;
+  }
+}

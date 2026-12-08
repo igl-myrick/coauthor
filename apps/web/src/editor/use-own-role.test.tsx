@@ -1,9 +1,10 @@
 import 'fake-indexeddb/auto';
-import { uuidv7, type Role, type Uuid } from '@coauthor/shared';
+import { uuidv7, type Uuid } from '@coauthor/shared';
 import { bindUser, createDocument, type LocalDatabase } from '@coauthor/sync';
 import { renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { testDatabase } from '../test/render-app';
+import { putGrant } from '../test/seed';
 import { useOwnRole } from './use-own-role';
 
 let db: LocalDatabase;
@@ -18,32 +19,6 @@ beforeEach(async () => {
 afterEach(async () => {
   await db.delete();
 });
-
-/** A synced direct grant, shaped like `packages/sync`'s `seedGrant`. */
-async function putGrant(
-  documentId: Uuid,
-  principalId: Uuid,
-  role: Role,
-  revokedAt: string | null = null,
-) {
-  const at = '2026-12-01T09:00:00.000Z';
-  await db.accessGrants.put({
-    id: uuidv7(),
-    resourceType: 'document',
-    resourceId: documentId,
-    principalType: 'user',
-    principalId,
-    role,
-    sourceLinkId: null,
-    grantedBy: null,
-    createdAt: at,
-    updatedAt: at,
-    revokedAt,
-    version: 2,
-    changeSeq: 11,
-    syncState: 'synced',
-  });
-}
 
 async function settledRole(documentId: Uuid) {
   const hook = renderHook(() => useOwnRole(db, documentId, userId));
@@ -61,7 +36,7 @@ test('is the owner of a document created here', async () => {
 
 test("is the role of this user's grant", async () => {
   const documentId = uuidv7();
-  await putGrant(documentId, userId, 'viewer');
+  await putGrant(db, documentId, userId, 'viewer');
   const { result } = await settledRole(documentId);
   expect(result.current).toBe('viewer');
 });
@@ -73,21 +48,21 @@ test('is null without a grant', async () => {
 
 test('is null when the grant is revoked', async () => {
   const documentId = uuidv7();
-  await putGrant(documentId, userId, 'editor', '2026-12-02T09:00:00.000Z');
+  await putGrant(db, documentId, userId, 'editor', '2026-12-02T09:00:00.000Z');
   const { result } = await settledRole(documentId);
   expect(result.current).toBeNull();
 });
 
 test("ignores another user's grant", async () => {
   const documentId = uuidv7();
-  await putGrant(documentId, uuidv7(), 'editor');
+  await putGrant(db, documentId, uuidv7(), 'editor');
   const { result } = await settledRole(documentId);
   expect(result.current).toBeNull();
 });
 
 test('follows a role change', async () => {
   const documentId = uuidv7();
-  await putGrant(documentId, userId, 'editor');
+  await putGrant(db, documentId, userId, 'editor');
   const { result } = await settledRole(documentId);
   expect(result.current).toBe('editor');
 
