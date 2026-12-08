@@ -1,0 +1,14 @@
+import type { Extensions } from '@tiptap/core';
+import { Collaboration } from '@tiptap/extension-collaboration';
+import type * as Y from 'yjs';
+import { CONTENT_FIELD, contentExtensions } from './content-extensions';
+
+/**
+ * The extensions an editor uses: the content schema bound to `doc`'s content fragment. The
+ * binding adds no node, mark or attribute, so it is not a schema change and leaves
+ * `CONTENT_SCHEMA_VERSION` alone. Undo and redo come from the binding (Yjs undo, which only
+ * undoes this editor's own changes); the schema turns Tiptap's own history off.
+ */
+export function editorExtensions(doc: Y.Doc): Extensions {
+  return [...contentExtensions, Collaboration.configure({ document: doc, field: CONTENT_FIELD })];
+}
