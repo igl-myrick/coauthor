@@ -1,0 +1,86 @@
+/* A list's heading (design system §4.3): name, search, and the phone's action. */
+.list-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--ply-space-sm);
+  min-height: 56px;
+  margin-bottom: var(--ply-space-md);
+}
+
+.list-heading h1 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 26px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list-heading-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--ply-space-xs);
+  width: min(20rem, 100%);
+  margin: 0;
+}
+
+/* On a phone, the open field takes the header's width. */
+.list-heading[data-search-open='true'] .list-heading-search {
+  flex: 1;
+  width: auto;
+}
+
+.list-heading-search input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding-inline-start: calc(var(--ply-space-md) + 18px + var(--ply-space-xs));
+  border: 1px solid var(--co-border-input);
+  border-radius: var(--ply-radius-lg);
+  font-size: 14px;
+}
+
+.list-heading-search-icon {
+  position: absolute;
+  inset-inline-start: var(--ply-space-md);
+  color: var(--ply-color-body);
+  pointer-events: none;
+}
+
+/* Icon-only buttons: 44 px, with their words as the name and a tooltip. */
+.list-heading-icon-button {
+  position: relative;
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.list-heading-tip {
+  position: absolute;
+  z-index: 10;
+  inset-block-start: calc(100% + var(--ply-space-xs));
+  inset-inline-end: 0;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.list-heading-icon-button:hover .list-heading-tip,
+.list-heading-icon-button:focus-visible .list-heading-tip {
+  width: auto;
+  height: auto;
+  clip-path: none;
+  padding: var(--ply-space-xs) var(--ply-space-sm);
+  border: 1px solid var(--co-border-strong);
+  border-radius: var(--ply-radius-md);
+  background: var(--ply-bg-surface);
+  color: var(--ply-color-body);
+  box-shadow: var(--ply-shadow-2);
+  font-size: 13px;
+  font-weight: 400;
+}
