@@ -2,7 +2,10 @@
   "extends": ["//"],
   "tasks": {
     "test": {
-      "cache": false
+      "cache": false,
+      // Both suites use the one local Supabase, whose sync clock is global: run after the
+      // database tests, so writes here never land between two reads there.
+      "dependsOn": ["^typecheck", "@coauthor/db-tests#test"]
     }
   }
 }
