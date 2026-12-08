@@ -1,0 +1,33 @@
+.account-menu .rail-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-menu-header {
+  padding: var(--ply-space-sm) var(--ply-space-md);
+  border-bottom: 1px solid var(--ply-border-color);
+  margin-bottom: var(--ply-space-xs);
+}
+
+.account-menu-name,
+.account-menu-email {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.account-menu-name {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ply-color-headings);
+}
+
+.account-menu-email {
+  font-size: 13px;
+}
+
+.account-menu-alert {
+  margin: var(--ply-space-xs) 0 0;
+  padding: 0 var(--ply-space-sm);
+  font-size: 13px;
+}

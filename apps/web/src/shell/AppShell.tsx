@@ -1,8 +1,7 @@
 import { Outlet } from '@tanstack/react-router';
-import type { ReactNode } from 'react';
 import { SignInProblemAlert } from '../auth/SignInProblemAlert';
-import { SignOutButton } from '../auth/SignOutButton';
 import { usePreferences } from '../preferences-store';
+import { AccountMenu } from './AccountMenu';
 import { useLayout } from './layout';
 import { PhoneNavigation } from './PhoneNavigation';
 import { Rail } from './Rail';
@@ -16,7 +15,6 @@ export function AppShell() {
   const layout = useLayout();
   const railCollapsed = usePreferences((state) => state.railCollapsed);
   const setRailCollapsed = usePreferences((state) => state.setRailCollapsed);
-  const account: ReactNode = <SignOutButton />;
 
   const main = (
     <main className="app-main">
@@ -28,7 +26,7 @@ export function AppShell() {
   if (layout === 'phone') {
     return (
       <div className="app-shell" data-layout="phone">
-        <PhoneNavigation account={account} />
+        <PhoneNavigation account={<AccountMenu collapsed={false} />} />
         {main}
       </div>
     );
@@ -38,7 +36,11 @@ export function AppShell() {
   const collapsed = railCollapsed ?? layout === 'tablet';
   return (
     <div className="app-shell" data-layout={layout}>
-      <Rail collapsed={collapsed} onCollapsedChange={setRailCollapsed} account={account} />
+      <Rail
+        collapsed={collapsed}
+        onCollapsedChange={setRailCollapsed}
+        account={<AccountMenu collapsed={collapsed} />}
+      />
       {main}
     </div>
   );
