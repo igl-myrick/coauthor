@@ -3,6 +3,8 @@
 import { randomBytes } from 'node:crypto';
 import postgres from 'postgres';
 import { afterAll, inject } from 'vitest';
+// The keys `inject` reads are declared there; this makes them visible wherever the kit is used.
+import type {} from './global-setup';
 
 export const supabaseUrl = inject('supabaseUrl');
 export const anonKey = inject('anonKey');
