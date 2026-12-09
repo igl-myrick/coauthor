@@ -32,7 +32,7 @@ export default defineConfig({
   reporter: inCi ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: { baseURL: webUrl, trace: 'on-first-retry' },
   projects: [
-    { name: 'chromium', use: { browserName: 'chromium' }, testMatch: ['smoke.e2e.ts'] },
+    { name: 'chromium', use: { browserName: 'chromium' }, testMatch: ['skeleton.e2e.ts'] },
     { name: 'firefox', use: { browserName: 'firefox' }, testMatch: ['share-space-key.e2e.ts'] },
   ],
   webServer: {
