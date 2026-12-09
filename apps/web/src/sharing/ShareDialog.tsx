@@ -1,12 +1,14 @@
-import type { Uuid } from '@coauthor/shared';
+import type { ProfileSearchResult, Uuid } from '@coauthor/shared';
 import { useRouteContext, useRouterState } from '@tanstack/react-router';
 import { X } from 'lucide-react';
-import { useEffect, useId, useLayoutEffect, useRef, type MouseEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { displayTitle } from '../documents/display-title';
 import { useDocumentRow } from '../editor/use-document-row';
 import { useOwnRole } from '../editor/use-own-role';
 import { useLayout } from '../shell/layout';
 import { useUiStore } from '../ui-store';
+import { AddPeople } from './AddPeople';
+import { useDocumentCollaborators } from './collaborators';
 import './ShareDialog.css';
 
 /**
@@ -27,6 +29,9 @@ function OpenShareDialog({ documentId }: { documentId: Uuid }) {
   const role = useOwnRole(db, documentId, userId);
   const phone = useLayout() === 'phone';
   const headingId = useId();
+  const collaborators = useDocumentCollaborators(db, documentId);
+  // People added here, by their search result, until their profile reaches the device.
+  const [, setStandIns] = useState<ReadonlyMap<Uuid, ProfileSearchResult>>(new Map());
 
   // Focus goes back to what opened the dialog, however it closes.
   useLayoutEffect(() => {
@@ -85,7 +90,15 @@ function OpenShareDialog({ documentId }: { documentId: Uuid }) {
           <X size={18} strokeWidth={1.75} aria-hidden />
         </button>
       </header>
-      <section className="share-dialog-add" aria-label="Add people" />
+      <AddPeople
+        db={db}
+        documentId={documentId}
+        userId={userId}
+        collaborators={collaborators ?? []}
+        onAdded={(person) => {
+          setStandIns((current) => new Map(current).set(person.id, person));
+        }}
+      />
       <section className="share-dialog-people" aria-labelledby={`${headingId}-people`}>
         <h3 id={`${headingId}-people`}>People with access</h3>
       </section>

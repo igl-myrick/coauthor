@@ -38,3 +38,74 @@
   margin: var(--ply-space) 0 var(--ply-space-sm);
   font-size: 0.875rem;
 }
+
+.share-dialog-search {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--ply-space-sm);
+}
+
+.share-dialog-field {
+  flex: 1;
+  min-width: 0;
+}
+
+.share-dialog-search label {
+  display: block;
+  margin-block-end: var(--ply-space-xs);
+  font-size: 0.875rem;
+}
+
+.share-dialog-search input,
+.share-dialog-search select {
+  width: 100%;
+}
+
+.share-dialog-note {
+  margin: var(--ply-space-sm) 0 0;
+  color: var(--ply-color-secondary);
+  font-size: 0.875rem;
+}
+
+.share-dialog-results,
+.share-dialog-people ul {
+  margin: var(--ply-space-sm) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.share-dialog-person {
+  display: flex;
+  align-items: center;
+  gap: var(--ply-space-sm);
+  padding-block: var(--ply-space-xs);
+}
+
+.share-dialog-person-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.share-dialog-person-name,
+.share-dialog-person-email {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.share-dialog-person-email,
+.share-dialog-person-state {
+  color: var(--ply-color-secondary);
+  font-size: 0.875rem;
+}
+
+.share-dialog-person-state[data-tone='danger'] {
+  color: var(--co-danger);
+}
+
+.share-dialog[data-layout='phone'] .share-dialog-search {
+  flex-direction: column;
+  align-items: stretch;
+}
