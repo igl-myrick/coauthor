@@ -1,6 +1,8 @@
 import { expect, test } from 'vitest';
 import accountMenuCss from './AccountMenu.css?raw';
 import appShellCss from './AppShell.css?raw';
+import newDocumentCss from '../documents/NewDocumentButton.css?raw';
+import listHeadingCss from '../list/ListHeading.css?raw';
 import railCss from './Rail.css?raw';
 import statusLineCss from './StatusLine.css?raw';
 
@@ -29,4 +31,25 @@ test('the rail paints above the main area', () => {
 test('a short window lets the collapsed rail scroll', () => {
   const block = /@media \(max-height: 519px\)\s*\{([\s\S]*?)\n\}/.exec(railCss);
   expect(block?.[1]).toMatch(/\.rail\[data-collapsed='true'\]\s*\{[^}]*overflow-y:\s*auto/);
+});
+
+test('every tooltip stays hidden after Escape dismisses it', () => {
+  // A tooltip shows by undoing its visually-hidden clip; each such rule must step aside while
+  // the shell is marked dismissed (AppShell, WCAG 1.4.13).
+  const sheets = { railCss, newDocumentCss, listHeadingCss };
+  for (const [name, css] of Object.entries(sheets)) {
+    const showRules = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((rule) =>
+      /clip-path:\s*none/.test(rule[2] ?? ''),
+    );
+    expect(showRules.length, name).toBeGreaterThan(0);
+    for (const rule of showRules) {
+      const selectors = (rule[1] ?? '')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .split(',')
+        .map((selector) => selector.replace(/\s+/g, ' ').trim());
+      for (const selector of selectors) {
+        expect(selector, name).toMatch(/^\.app-shell:not\(\[data-tooltips-dismissed\]\) /);
+      }
+    }
+  }
 });

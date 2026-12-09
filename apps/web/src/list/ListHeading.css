@@ -72,8 +72,11 @@
   white-space: nowrap;
 }
 
-.list-heading-icon-button:hover .list-heading-tip,
-.list-heading-icon-button:focus-visible .list-heading-tip {
+/* Escape hides it until focus or the pointer moves on (useDismissibleTooltips). */
+.app-shell:not([data-tooltips-dismissed]) .list-heading-icon-button:hover .list-heading-tip,
+.app-shell:not([data-tooltips-dismissed])
+  .list-heading-icon-button:focus-visible
+  .list-heading-tip {
   width: auto;
   height: auto;
   clip-path: none;

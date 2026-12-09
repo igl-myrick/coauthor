@@ -7,6 +7,7 @@ import { useLayout } from './layout';
 import { PhoneNavigation } from './PhoneNavigation';
 import { ShareDialog } from '../sharing/ShareDialog';
 import { Rail } from './Rail';
+import { useDismissibleTooltips } from './dismissible-tooltips';
 import './AppShell.css';
 
 /**
@@ -17,6 +18,8 @@ export function AppShell() {
   const layout = useLayout();
   const railCollapsed = usePreferences((state) => state.railCollapsed);
   const setRailCollapsed = usePreferences((state) => state.setRailCollapsed);
+  const tooltipsDismissed = useDismissibleTooltips();
+  const dismissed = tooltipsDismissed ? 'true' : undefined;
 
   const main = (
     <main className="app-main">
@@ -27,7 +30,7 @@ export function AppShell() {
 
   if (layout === 'phone') {
     return (
-      <div className="app-shell" data-layout="phone">
+      <div className="app-shell" data-layout="phone" data-tooltips-dismissed={dismissed}>
         <PhoneNavigation account={<AccountMenu collapsed={false} />}>{main}</PhoneNavigation>
         <ShareDialog />
       </div>
@@ -37,7 +40,7 @@ export function AppShell() {
   // A tablet starts collapsed and a desktop expanded, until the user chooses.
   const collapsed = railCollapsed ?? layout === 'tablet';
   return (
-    <div className="app-shell" data-layout={layout}>
+    <div className="app-shell" data-layout={layout} data-tooltips-dismissed={dismissed}>
       <Rail
         collapsed={collapsed}
         onCollapsedChange={setRailCollapsed}
