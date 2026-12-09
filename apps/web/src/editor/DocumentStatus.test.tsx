@@ -183,3 +183,16 @@ test('on phones the icon is a button that shows the words', () => {
   // The words stay in the status element for screen readers either way.
   expect(line().textContent).toContain(NOT_SYNCING);
 });
+
+test.each([
+  [{ kind: 'offline' }, true, 'Offline'],
+  [{ kind: 'paused' }, true, 'Not syncing'],
+  [{ kind: 'unavailable' }, true, "Can't reach the server"],
+  [{ kind: 'waiting' }, false, 'Offline'],
+  [{ kind: 'connecting' }, true, 'Syncing…'],
+] as const)('statusFor after a failed save on this device: %o → "%s"', (state, online, text) => {
+  const status = statusFor(state, online, false);
+  expect(status?.text).toBe(text);
+  // The same object each time, so the shown status doesn't re-render forever.
+  expect(statusFor(state, online, false)).toBe(status);
+});

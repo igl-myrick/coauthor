@@ -1,9 +1,24 @@
 import { Eye, Lock, Trash2, TriangleAlert } from 'lucide-react';
 import './DocumentBanner.css';
 
-export type BannerKind = 'outdated' | 'no-access' | 'trashed' | 'viewer' | 'commenter';
+export type BannerKind =
+  | 'not-saved-offline'
+  | 'not-saved-online'
+  | 'outdated'
+  | 'no-access'
+  | 'trashed'
+  | 'viewer'
+  | 'commenter';
 
 const BANNERS = {
+  'not-saved-offline': {
+    text: "Couldn't save changes on this device. Go online to sync them.",
+    Icon: TriangleAlert,
+  },
+  'not-saved-online': {
+    text: "Couldn't save changes on this device. Keep this document open until they sync.",
+    Icon: TriangleAlert,
+  },
   outdated: { text: 'Update coauthor to keep editing', Icon: TriangleAlert },
   'no-access': { text: "You don't have access to this document", Icon: Lock },
   trashed: { text: 'This document is in Trash', Icon: Trash2 },
@@ -13,12 +28,17 @@ const BANNERS = {
 
 /**
  * A banner for something that changes what the user can do here (design system §5). The
- * outdated banner carries the Update action when `onUpdate` is given.
+ * outdated banner carries the Update action when `onUpdate` is given. A failed save on this
+ * device is an alert: it is unexpected, and changes can be lost if the document is closed.
  */
 export function DocumentBanner({ kind, onUpdate }: { kind: BannerKind; onUpdate?: () => void }) {
   const { text, Icon } = BANNERS[kind];
   return (
-    <div role="status" className="alert document-banner" data-kind={kind}>
+    <div
+      role={kind === 'not-saved-offline' || kind === 'not-saved-online' ? 'alert' : 'status'}
+      className="alert document-banner"
+      data-kind={kind}
+    >
       <Icon size={18} strokeWidth={1.75} aria-hidden />
       <span>{text}</span>
       {kind === 'outdated' && onUpdate !== undefined && (

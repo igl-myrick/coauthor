@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { ConnectionState } from '../content/connection-state';
 import type { ContentManager } from '../content/content-manager';
 import { useIsOutdated, type OutdatedStore } from '../content/outdated-store';
+import { useOnline } from '../net/use-online';
 import { displayTitle } from '../documents/display-title';
 import { ContentEditor } from './ContentEditor';
 import { DocumentBanner, type BannerKind } from './DocumentBanner';
@@ -47,6 +48,7 @@ export function DocumentScreen({
   const lease = useContentLease(content, document.id, userId);
   const { connection, setOnServer } = lease;
   const appOutdated = useIsOutdated(outdatedStore);
+  const online = useOnline();
   const [contentError, setContentError] = useState(false);
   const [editor, setEditor] = useState<Editor | null>(null);
   const title = displayTitle(document.title);
@@ -63,6 +65,8 @@ export function DocumentScreen({
     appOutdated,
     contentError,
     connection,
+    saveFailed: lease.saveFailed,
+    offline: !online || connection.kind === 'offline',
   });
 
   const onContentError = useCallback(() => {
@@ -79,7 +83,11 @@ export function DocumentScreen({
           editable={rules.titleEditable}
           onEnter={() => editor?.commands.focus('start')}
         />
-        <DocumentStatus connection={connection} loaded={lease.content.status === 'loaded'} />
+        <DocumentStatus
+          connection={connection}
+          loaded={lease.content.status === 'loaded'}
+          savedOnDevice={!lease.saveFailed}
+        />
         <ShareButton documentId={document.id} role={role} trashed={document.deletedAt !== null} />
       </DocumentHeader>
       <div className="document-body">
@@ -123,12 +131,17 @@ function screenRules({
   appOutdated,
   contentError,
   connection,
+  saveFailed,
+  offline,
 }: {
   role: Role | null;
   trashed: boolean;
   appOutdated: boolean;
   contentError: boolean;
   connection: ConnectionState;
+  /** Saving an edit on this device failed. It never blocks editing. */
+  saveFailed: boolean;
+  offline: boolean;
 }): { contentEditable: boolean; titleEditable: boolean; banners: BannerKind[] } {
   // 2.3a: editors and owners edit, and a trashed document is read-only.
   const localEditable = (role === 'owner' || role === 'editor') && !trashed;
@@ -144,6 +157,8 @@ function screenRules({
   const titleEditable = localEditable && refusal === null && !(serverReadOnly && !appOutdated);
 
   const banners: BannerKind[] = [];
+  // First: changes are at risk until they sync.
+  if (saveFailed) banners.push(offline ? 'not-saved-offline' : 'not-saved-online');
   if (outdated) banners.push('outdated');
   if (refusal === 'forbidden' || refusal === 'not_found') banners.push('no-access');
   else if (refusal === 'trashed') banners.push('trashed');

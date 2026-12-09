@@ -25,7 +25,7 @@ beforeEach(() => {
 function renderPhoneNavigation(path: string) {
   const root = createRootRouteWithContext<RouterContext>()({
     component: () => (
-      <PhoneNavigation account={null}>
+      <PhoneNavigation phone account={null}>
         <Outlet />
       </PhoneNavigation>
     ),

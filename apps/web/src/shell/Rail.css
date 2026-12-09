@@ -95,7 +95,8 @@
 
 /*
  * Collapsed: icons only. Words stay in the DOM as the accessible name, visually hidden,
- * and show as a tooltip on hover and keyboard focus.
+ * and show as a tooltip on hover and keyboard focus. Escape hides a tooltip until focus or
+ * the pointer moves on (useDismissibleTooltips).
  */
 .rail[data-collapsed='true'] .rail-link {
   justify-content: center;
@@ -123,10 +124,19 @@
   white-space: nowrap;
 }
 
-.rail[data-collapsed='true'] .rail-link:hover .rail-label,
-.rail[data-collapsed='true'] .rail-link:focus-visible .rail-label,
-.rail[data-collapsed='true'] .sign-in-again:hover .sign-in-again-text,
-.rail[data-collapsed='true'] .sign-in-again:focus-within .sign-in-again-text {
+.app-shell:not([data-tooltips-dismissed]) .rail[data-collapsed='true'] .rail-link:hover .rail-label,
+.app-shell:not([data-tooltips-dismissed])
+  .rail[data-collapsed='true']
+  .rail-link:focus-visible
+  .rail-label,
+.app-shell:not([data-tooltips-dismissed])
+  .rail[data-collapsed='true']
+  .sign-in-again:hover
+  .sign-in-again-text,
+.app-shell:not([data-tooltips-dismissed])
+  .rail[data-collapsed='true']
+  .sign-in-again:focus-within
+  .sign-in-again-text {
   width: auto;
   height: auto;
   clip-path: none;
@@ -144,8 +154,14 @@
   white-space: normal;
 }
 
-.rail[data-collapsed='true'] .sign-in-again:hover .sign-in-again-text,
-.rail[data-collapsed='true'] .sign-in-again:focus-within .sign-in-again-text {
+.app-shell:not([data-tooltips-dismissed])
+  .rail[data-collapsed='true']
+  .sign-in-again:hover
+  .sign-in-again-text,
+.app-shell:not([data-tooltips-dismissed])
+  .rail[data-collapsed='true']
+  .sign-in-again:focus-within
+  .sign-in-again-text {
   width: 16rem;
 }
 

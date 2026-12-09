@@ -13,18 +13,29 @@ import { PhoneMenuContext, type PhoneMenu } from './phone-menu-context';
 import { Rail } from './Rail';
 
 /**
- * The phone's top bar and the drawer it opens, around the page (`children`). While the drawer
- * is open, the top bar and the page are inert, so focus and a screen reader stay in the drawer.
- * A route with `staticData.ownTopBar` draws its own top bar instead, with `PhoneMenuButton`.
+ * The page (`children`) in every layout, and on a phone the top bar and the drawer it opens.
+ * It stays mounted when the layout changes, with the page in the same place, so crossing the
+ * phone width (rotating a phone) never remounts the routed screen. Off a phone it adds only
+ * the page's wrapper, and `PhoneMenuButton` renders nothing.
+ *
+ * While the drawer is open, the top bar and the page are inert, so focus and a screen reader
+ * stay in the drawer. A route with `staticData.ownTopBar` draws its own top bar instead, with
+ * `PhoneMenuButton`.
  */
 export function PhoneNavigation({
+  phone,
   account,
   children,
 }: {
+  /** The phone layout: the top bar and the drawer show. */
+  phone: boolean;
   account: ReactNode;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  // Leaving the phone width closes the drawer; it stays closed on coming back. Adjusted
+  // while rendering (React's pattern for state derived from a changing prop).
+  if (!phone && open) setOpen(false);
   const drawerId = useId();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
@@ -35,13 +46,24 @@ export function PhoneNavigation({
     select: (matches) => matches.some((match) => match.staticData.ownTopBar === true),
   });
 
+  // Set by a close that gives focus back to the menu button. The effect moves it once the
+  // close has rendered: until then the page is still inert and can't take focus.
+  const returnFocus = useRef(false);
+
   useEffect(() => {
-    if (open) drawerRef.current?.querySelector<HTMLElement>('a[href]')?.focus();
+    if (open) {
+      drawerRef.current?.querySelector<HTMLElement>('a[href]')?.focus();
+    } else if (returnFocus.current) {
+      returnFocus.current = false;
+      buttonRef.current?.focus();
+    }
   }, [open]);
 
-  const close = (returnFocus: boolean) => {
+  // Escape and the backdrop give focus back to the menu button; following a link doesn't,
+  // so focus can move to the new page.
+  const close = (giveFocusBack: boolean) => {
+    returnFocus.current = giveFocusBack;
     setOpen(false);
-    if (returnFocus) buttonRef.current?.focus();
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -52,19 +74,21 @@ export function PhoneNavigation({
     close(true);
   };
 
-  const menu: PhoneMenu = {
-    open,
-    drawerId,
-    toggle: () => {
-      setOpen(!open);
-    },
-    setButton,
-  };
+  const menu: PhoneMenu | null = phone
+    ? {
+        open,
+        drawerId,
+        toggle: () => {
+          setOpen(!open);
+        },
+        setButton,
+      }
+    : null;
 
   return (
     <PhoneMenuContext value={menu}>
-      <div className="app-phone-page" inert={open}>
-        {!ownTopBar && (
+      <div className="app-page" inert={open}>
+        {phone && !ownTopBar && (
           <header className="app-top-bar">
             <PhoneMenuButton />
             <p className="app-top-bar-brand">coauthor</p>
@@ -80,7 +104,7 @@ export function PhoneNavigation({
             aria-label="Close navigation"
             tabIndex={-1}
             onClick={() => {
-              close(false);
+              close(true);
             }}
           />
           <div ref={drawerRef} id={drawerId} className="app-drawer" onKeyDown={onKeyDown}>

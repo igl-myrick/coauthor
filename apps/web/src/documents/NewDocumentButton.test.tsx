@@ -127,6 +127,44 @@ test('a double press creates one document', async () => {
   expect(await db.documents.count()).toBe(1);
 });
 
+test('pressing two New document buttons at once creates one document', async () => {
+  const { router } = renderApp(db, '/');
+  await screen.findByRole('heading', { name: 'Start your first document' });
+  const empty = document.querySelector('.list-empty');
+  if (!(empty instanceof HTMLElement)) throw new Error('no empty state');
+  const emptyButton = within(empty).getByRole('button', { name: 'New document' });
+  const button = await railButton();
+
+  act(() => {
+    fireEvent.click(button);
+    fireEvent.click(emptyButton);
+  });
+
+  await waitFor(() => {
+    expect(router.state.location.pathname).toMatch(/^\/documents\//);
+  });
+  expect(await db.documents.count()).toBe(1);
+});
+
+test('while one New document is creating, every New document is disabled', async () => {
+  const { router } = renderApp(db, '/');
+  await screen.findByRole('heading', { name: 'Start your first document' });
+  const empty = document.querySelector('.list-empty');
+  if (!(empty instanceof HTMLElement)) throw new Error('no empty state');
+  const emptyButton = within(empty).getByRole('button', { name: 'New document' });
+  const button = await railButton();
+
+  act(() => {
+    fireEvent.click(button);
+  });
+
+  expect(emptyButton.getAttribute('aria-disabled')).toBe('true');
+  await waitFor(() => {
+    expect(router.state.location.pathname).toMatch(/^\/documents\//);
+  });
+  expect(button.getAttribute('aria-disabled')).toBe('false');
+});
+
 test('a create without a signed-in user goes to sign-in', async () => {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   const { router } = renderApp(db, '/');

@@ -19,6 +19,14 @@
   height: 100dvh;
 }
 
+/* The page beside the rail, or below the phone's top bar (PhoneNavigation). */
+.app-page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
 .app-main {
   flex: 1;
   min-width: 0;
@@ -86,10 +94,4 @@
   inset-inline-start: 0;
   z-index: 31;
   max-width: calc(100vw - 56px);
-}
-
-.app-phone-page {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
 }
