@@ -54,21 +54,30 @@ function OpenShareDialog({ documentId }: { documentId: Uuid }) {
   // The dialog belongs to the screen it was opened from.
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const openedAt = useRef(pathname);
+  const pressedOn = useRef<EventTarget | null>(null);
   useEffect(() => {
     if (pathname !== openedAt.current) closeShare();
   }, [pathname, closeShare]);
 
   if (document === undefined || document === null || gone) return null;
 
+  // Only a press and release both on the backdrop close the dialog. The content fills the
+  // dialog, so the dialog element itself is the target only outside it; a drag that starts
+  // inside (selecting text) never closes it.
   const onBackdrop = (event: MouseEvent<HTMLDialogElement>) => {
-    if (event.target === event.currentTarget) closeShare();
+    if (event.target === event.currentTarget && pressedOn.current === event.currentTarget) {
+      closeShare();
+    }
   };
 
   return (
     // The backdrop click is a pointer shortcut; Escape and the Close button do the same.
     <dialog
       ref={(element) => {
-        if (element !== null && !element.open) element.showModal();
+        if (element === null || element.open) return;
+        element.showModal();
+        // Start where the work is: the search field (the Close button comes first in order).
+        element.querySelector<HTMLInputElement>('input[type="search"]:not(:disabled)')?.focus();
       }}
       className="share-dialog"
       data-layout={phone ? 'phone' : 'wide'}
@@ -78,29 +87,34 @@ function OpenShareDialog({ documentId }: { documentId: Uuid }) {
         closeShare();
       }}
       onClose={closeShare}
+      onPointerDown={(event) => {
+        pressedOn.current = event.target;
+      }}
       onClick={onBackdrop}
     >
-      <header className="share-dialog-header">
-        <h2 id={headingId}>Share &quot;{displayTitle(document.title)}&quot;</h2>
-        <button
-          type="button"
-          className="btn btn-ghost btn-icon"
-          aria-label="Close"
-          onClick={closeShare}
-        >
-          <X size={18} strokeWidth={1.75} aria-hidden />
-        </button>
-      </header>
-      <AddPeople
-        db={db}
-        documentId={documentId}
-        userId={userId}
-        collaborators={collaborators ?? []}
-        onAdded={(person) => {
-          setStandIns((current) => new Map(current).set(person.id, person));
-        }}
-      />
-      <CollaboratorList userId={userId} entries={collaborators ?? []} standIns={standIns} />
+      <div className="share-dialog-body">
+        <header className="share-dialog-header">
+          <h2 id={headingId}>Share &quot;{displayTitle(document.title)}&quot;</h2>
+          <button
+            type="button"
+            className="btn btn-ghost btn-icon"
+            aria-label="Close"
+            onClick={closeShare}
+          >
+            <X size={18} strokeWidth={1.75} aria-hidden />
+          </button>
+        </header>
+        <AddPeople
+          db={db}
+          documentId={documentId}
+          userId={userId}
+          collaborators={collaborators ?? []}
+          onAdded={(person) => {
+            setStandIns((current) => new Map(current).set(person.id, person));
+          }}
+        />
+        <CollaboratorList userId={userId} entries={collaborators ?? []} standIns={standIns} />
+      </div>
     </dialog>
   );
 }

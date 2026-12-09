@@ -125,3 +125,9 @@
   grid-column: 3;
   grid-row: 1 / span 2;
 }
+
+/* The "⋯" is the row's last column: its popover opens leftward, toward the row. */
+.item-row-menu .menu-popover[data-variant='popover'] {
+  right: 0;
+  left: auto;
+}

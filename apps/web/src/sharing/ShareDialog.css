@@ -1,7 +1,8 @@
 .share-dialog {
   width: min(32rem, calc(100vw - 2 * var(--ply-space)));
   max-height: calc(100vh - 2 * var(--ply-space-lg));
-  padding: var(--ply-space-lg);
+  /* The body carries the padding, so the dialog element is hit only on its backdrop. */
+  padding: 0;
   border: 1px solid var(--co-border-strong);
   border-radius: var(--ply-radius-lg);
   background: var(--ply-bg-surface);
@@ -16,6 +17,12 @@
   margin: 0;
   border: 0;
   border-radius: 0;
+}
+
+.share-dialog-body {
+  box-sizing: border-box;
+  min-height: 100%;
+  padding: var(--ply-space-lg);
 }
 
 .share-dialog-header {

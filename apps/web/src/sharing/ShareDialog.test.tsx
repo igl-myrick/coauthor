@@ -124,3 +124,34 @@ test('is full-screen on phones', async () => {
   const shown = await openFor(uiStore, id);
   expect(shown.getAttribute('data-layout')).toBe('phone');
 });
+
+test('a click inside the dialog, even on blank space, keeps it open', async () => {
+  const id = await createDocument(db, { title: 'Notes' });
+  const { uiStore } = renderApp(db, '/');
+  const shown = await openFor(uiStore, id);
+  const body = shown.querySelector('.share-dialog-body');
+  if (body === null) throw new Error('no body');
+  fireEvent.pointerDown(body);
+  fireEvent.click(body);
+  expect(uiStore.getState().shareDocumentId).toBe(id);
+
+  // A drag that starts inside and ends on the backdrop doesn't close it either.
+  fireEvent.pointerDown(body);
+  fireEvent.click(shown);
+  expect(uiStore.getState().shareDocumentId).toBe(id);
+
+  fireEvent.pointerDown(shown);
+  fireEvent.click(shown);
+  await waitFor(() => {
+    expect(uiStore.getState().shareDocumentId).toBeNull();
+  });
+});
+
+test('opening puts focus in the search field', async () => {
+  const id = await createDocument(db, { title: 'Notes' });
+  const { uiStore } = renderApp(db, '/');
+  await openFor(uiStore, id);
+  await waitFor(() => {
+    expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Add people' }));
+  });
+});
