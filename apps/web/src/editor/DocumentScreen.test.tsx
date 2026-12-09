@@ -1,26 +1,91 @@
 import 'fake-indexeddb/auto';
-import { uuidv7 } from '@coauthor/shared';
-import { bindUser, type LocalDatabase } from '@coauthor/sync';
-import { render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, expect, test } from 'vitest';
-import { testDatabase } from '../test/render-app';
+import { CONTENT_FIELD, CONTENT_SCHEMA_VERSION } from '@coauthor/editor';
+import { uuidv7, type Role, type Uuid } from '@coauthor/shared';
+import { bindUser, type DocumentRecord, type LocalDatabase } from '@coauthor/sync';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import * as Y from 'yjs';
+import type { ConnectionState } from '../content/connection-state';
+import { createOutdatedStore, type OutdatedStore } from '../content/outdated-store';
+import { fakeContentManager } from '../test/fake-content';
+import { memoryStorage, testDatabase } from '../test/render-app';
 import { putDocument } from '../test/seed';
+import { openContentSession } from './content-session';
 import { DocumentScreen } from './DocumentScreen';
 
 let db: LocalDatabase;
+let userId: Uuid;
+let fake: ReturnType<typeof fakeContentManager>;
+let outdated: OutdatedStore;
 
 beforeEach(async () => {
   db = testDatabase();
-  await bindUser(db, uuidv7());
+  userId = uuidv7();
+  await bindUser(db, userId);
+  fake = fakeContentManager(db);
+  outdated = createOutdatedStore({ storage: memoryStorage(), window: undefined });
 });
 
 afterEach(async () => {
+  vi.unstubAllGlobals();
   await db.delete();
 });
 
+const VIEWER = 'You can view this document';
+const NO_ACCESS = "You don't have access to this document";
+const TRASHED = 'This document is in Trash';
+const OUTDATED = 'Update coauthor to keep editing';
+
+// The document's banners, not any other status region.
+const bannerTexts = () =>
+  screen
+    .queryAllByRole('status')
+    .filter((region) => region.classList.contains('document-banner'))
+    .map((banner) => banner.textContent);
+
+function renderScreen(document: DocumentRecord, role: Role | null = 'owner') {
+  return render(
+    <DocumentScreen
+      db={db}
+      content={fake.manager}
+      outdated={outdated}
+      userId={userId}
+      document={document}
+      role={role}
+    />,
+  );
+}
+
+/** Writes a paragraph to a document's stored content, as another session would. */
+async function storeText(documentId: Uuid, text: string) {
+  const session = openContentSession(db, documentId);
+  await session.loaded;
+  const paragraph = new Y.XmlElement('paragraph');
+  paragraph.insert(0, [new Y.XmlText(text)]);
+  session.doc.getXmlFragment(CONTENT_FIELD).insert(0, [paragraph]);
+  session.close();
+}
+
+/** The editor once it is editable, with `text` in it. */
+async function openEditable(document: DocumentRecord, role: Role | null = 'owner') {
+  await storeText(document.id, 'Body text');
+  renderScreen(document, role);
+  const area = await screen.findByRole('textbox', { name: document.title });
+  await waitFor(() => {
+    expect(area.textContent).toBe('Body text');
+  });
+  return area;
+}
+
+function setState(documentId: Uuid, state: ConnectionState) {
+  act(() => {
+    fake.setState(documentId, state);
+  });
+}
+
 test('the page shows skeleton lines while the content loads', async () => {
   const document = await putDocument(db);
-  render(<DocumentScreen db={db} document={document} role="owner" />);
+  renderScreen(document);
   const page = screen.getByRole('article');
   expect(page.getAttribute('aria-busy')).toBe('true');
   expect(screen.queryByRole('textbox', { name: 'Notes' })).toBeNull();
@@ -31,10 +96,214 @@ test('the page shows skeleton lines while the content loads', async () => {
 test('a failed load says so on the page', async () => {
   const document = await putDocument(db);
   db.close();
-  render(<DocumentScreen db={db} document={document} role="owner" />);
+  renderScreen(document);
   expect(
     await screen.findByText(
       "This document couldn't be opened on this device. Reload to try again.",
     ),
   ).toBeDefined();
+});
+
+test('a document the server has is put on the server; one it lacks is not', async () => {
+  const synced = await putDocument(db, { changeSeq: 10 });
+  const view = renderScreen(synced);
+  await screen.findByRole('textbox', { name: 'Notes' });
+  expect(fake.onServerCalls).toEqual([synced.id]);
+  view.unmount();
+
+  const local = await putDocument(db, { changeSeq: null, syncState: 'pending' });
+  renderScreen(local);
+  await screen.findByRole('textbox', { name: 'Notes' });
+  expect(fake.onServerCalls).toEqual([synced.id]);
+});
+
+test.each([
+  ['forbidden', NO_ACCESS],
+  ['not_found', NO_ACCESS],
+  ['trashed', TRASHED],
+] as const)('refused %s says so and makes everything read-only', async (reason, banner) => {
+  const document = await putDocument(db);
+  const area = await openEditable(document, 'viewer');
+
+  setState(document.id, { kind: 'refused', reason });
+
+  expect(bannerTexts()).toEqual([banner]);
+  expect(area.getAttribute('contenteditable')).toBe('false');
+  expect(screen.getByRole('heading', { level: 1, name: 'Notes' })).toBeDefined();
+  expect(area.textContent).toBe('Body text');
+});
+
+test.each(['forbidden', 'trashed'] as const)('refused %s locks an owner too', async (reason) => {
+  const document = await putDocument(db);
+  const area = await openEditable(document);
+  await waitFor(() => {
+    expect(area.getAttribute('contenteditable')).toBe('true');
+  });
+
+  setState(document.id, { kind: 'refused', reason });
+
+  await waitFor(() => {
+    expect(area.getAttribute('contenteditable')).toBe('false');
+  });
+  expect(screen.getByRole('heading', { level: 1, name: 'Notes' })).toBeDefined();
+  expect(area.textContent).toBe('Body text');
+});
+
+test('the header says where the connection stands', async () => {
+  const document = await putDocument(db);
+  await openEditable(document);
+  const statusLine = () =>
+    screen.getAllByRole('status').find((region) => region.classList.contains('document-status'));
+  setState(document.id, { kind: 'connected', readOnly: false, synced: true, unsyncedChanges: 0 });
+  await waitFor(() => {
+    expect(statusLine()?.textContent).toBe('Saved');
+  });
+  setState(document.id, { kind: 'offline' });
+  await waitFor(() => {
+    expect(statusLine()?.textContent).toBe('Offline · changes saved on this device');
+  });
+});
+
+test('refused invalid_name is read-only with no banner', async () => {
+  const document = await putDocument(db);
+  const area = await openEditable(document);
+  setState(document.id, { kind: 'refused', reason: 'invalid_name' });
+  await waitFor(() => {
+    expect(area.getAttribute('contenteditable')).toBe('false');
+  });
+  expect(bannerTexts()).toEqual([]);
+});
+
+test.each([{ kind: 'unavailable' }, { kind: 'paused' }, { kind: 'offline' }] as const)(
+  '$kind keeps the editor editable with no banner',
+  async (state) => {
+    const document = await putDocument(db);
+    const area = await openEditable(document);
+    setState(document.id, state);
+    await waitFor(() => {
+      expect(area.getAttribute('contenteditable')).toBe('true');
+    });
+    expect(screen.getByRole('textbox', { name: 'Title' })).toBeDefined();
+    expect(bannerTexts()).toEqual([]);
+  },
+);
+
+const READ_ONLY: ConnectionState = {
+  kind: 'connected',
+  readOnly: true,
+  synced: true,
+  unsyncedChanges: 0,
+};
+
+test("the server's read-only answer is final for an owner", async () => {
+  const document = await putDocument(db);
+  const area = await openEditable(document);
+  await waitFor(() => {
+    expect(area.getAttribute('contenteditable')).toBe('true');
+  });
+
+  setState(document.id, READ_ONLY);
+
+  await waitFor(() => {
+    expect(area.getAttribute('contenteditable')).toBe('false');
+  });
+  expect(bannerTexts()).toEqual([VIEWER]);
+  expect(screen.getByRole('heading', { level: 1, name: 'Notes' })).toBeDefined();
+});
+
+test('a read-write answer never upgrades a local viewer', async () => {
+  const document = await putDocument(db);
+  const area = await openEditable(document, 'viewer');
+  setState(document.id, { kind: 'connected', readOnly: false, synced: true, unsyncedChanges: 0 });
+  // Let any later render and effect land before looking.
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  expect(area.getAttribute('contenteditable')).toBe('false');
+  expect(bannerTexts()).toEqual([VIEWER]);
+});
+
+test('with a content error, a read-only answer shows only the outdated banner and locks the title', async () => {
+  const document = await putDocument(db);
+  const session = openContentSession(db, document.id);
+  await session.loaded;
+  session.doc.getXmlFragment(CONTENT_FIELD).insert(0, [new Y.XmlElement('callout')]);
+  session.close();
+  renderScreen(document);
+  await waitFor(() => {
+    expect(bannerTexts()).toEqual([`${OUTDATED}Update`]);
+  });
+
+  setState(document.id, READ_ONLY);
+
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  expect(bannerTexts()).toEqual([`${OUTDATED}Update`]);
+  // The app itself isn't outdated, so the read-only answer is about the role: the server
+  // would refuse a rename, and the title is locked.
+  await waitFor(() => {
+    expect(screen.getByRole('heading', { level: 1, name: document.title })).toBeDefined();
+  });
+  expect(screen.queryByRole('textbox', { name: 'Title' })).toBeNull();
+});
+
+test('while outdated, a read-only answer shows only the outdated banner', async () => {
+  const document = await putDocument(db);
+  await openEditable(document);
+  act(() => {
+    outdated.report(CONTENT_SCHEMA_VERSION + 1);
+  });
+  setState(document.id, READ_ONLY);
+  expect(bannerTexts()).toEqual([`${OUTDATED}Update`]);
+  // The title is metadata: an outdated app can still rename.
+  expect(screen.getByRole('textbox', { name: 'Title' })).toBeDefined();
+});
+
+test('the owner of a trashed document gets no banner from a read-only answer', async () => {
+  const document = await putDocument(db, {
+    deletedAt: '2026-12-02T09:00:00.000Z',
+    deletedBy: userId,
+  });
+  const area = await openEditable(document);
+  setState(document.id, READ_ONLY);
+  expect(area.getAttribute('contenteditable')).toBe('false');
+  expect(bannerTexts()).toEqual([]);
+});
+
+test('outdated locks the editor, keeps the title editable, and offers Update', async () => {
+  const reload = vi.fn();
+  vi.stubGlobal('location', { ...window.location, reload });
+  const document = await putDocument(db);
+  const area = await openEditable(document);
+  await waitFor(() => {
+    expect(area.getAttribute('contenteditable')).toBe('true');
+  });
+
+  act(() => {
+    outdated.report(CONTENT_SCHEMA_VERSION + 1);
+  });
+
+  await waitFor(() => {
+    expect(area.getAttribute('contenteditable')).toBe('false');
+  });
+  expect(bannerTexts()).toEqual([`${OUTDATED}Update`]);
+  expect(screen.getByRole('textbox', { name: 'Title' })).toBeDefined();
+  expect(area.textContent).toBe('Body text');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+  expect(reload).toHaveBeenCalledTimes(1);
+});
+
+test('content this app cannot read shows the outdated banner with Update', async () => {
+  const reload = vi.fn();
+  vi.stubGlobal('location', { ...window.location, reload });
+  const document = await putDocument(db);
+  const session = openContentSession(db, document.id);
+  await session.loaded;
+  session.doc.getXmlFragment(CONTENT_FIELD).insert(0, [new Y.XmlElement('callout')]);
+  session.close();
+  renderScreen(document);
+
+  await waitFor(() => {
+    expect(bannerTexts()).toEqual([`${OUTDATED}Update`]);
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+  expect(reload).toHaveBeenCalledTimes(1);
 });

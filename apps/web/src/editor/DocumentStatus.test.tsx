@@ -1,0 +1,185 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, expect, test, vi } from 'vitest';
+import type { ConnectionState } from '../content/connection-state';
+import { DocumentStatus, statusFor } from './DocumentStatus';
+
+const SAVED = 'Saved';
+const SYNCING = 'Syncing…';
+const OFFLINE = 'Offline · changes saved on this device';
+const NOT_SYNCING = 'Not syncing · changes saved on this device';
+const UNREACHABLE = "Can't reach the server · changes saved on this device";
+
+function connected(readOnly: boolean, synced: boolean, unsyncedChanges: number): ConnectionState {
+  return { kind: 'connected', readOnly, synced, unsyncedChanges };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+test.each([
+  {
+    name: 'read-write, synced, nothing pending',
+    state: connected(false, true, 0),
+    online: true,
+    text: SAVED,
+    tone: 'success',
+  },
+  {
+    name: 'read-only, synced',
+    state: connected(true, true, 0),
+    online: true,
+    text: 'Up to date',
+    tone: 'success',
+  },
+  {
+    name: 'read-only, synced, with refused local edits',
+    state: connected(true, true, 3),
+    online: true,
+    text: 'Up to date',
+    tone: 'success',
+  },
+  {
+    name: 'read-write, not yet synced',
+    state: connected(false, false, 0),
+    online: true,
+    text: SYNCING,
+    tone: 'syncing',
+  },
+  {
+    name: 'read-write, with unsynced changes',
+    state: connected(false, true, 2),
+    online: true,
+    text: SYNCING,
+    tone: 'syncing',
+  },
+  {
+    name: 'read-only, not yet synced',
+    state: connected(true, false, 0),
+    online: true,
+    text: SYNCING,
+    tone: 'syncing',
+  },
+  {
+    name: 'connecting',
+    state: { kind: 'connecting' },
+    online: true,
+    text: SYNCING,
+    tone: 'syncing',
+  },
+  {
+    name: 'waiting, online',
+    state: { kind: 'waiting' },
+    online: true,
+    text: SYNCING,
+    tone: 'syncing',
+  },
+  {
+    name: 'waiting, offline',
+    state: { kind: 'waiting' },
+    online: false,
+    text: OFFLINE,
+    tone: 'warning',
+  },
+  { name: 'offline', state: { kind: 'offline' }, online: true, text: OFFLINE, tone: 'warning' },
+  { name: 'paused', state: { kind: 'paused' }, online: true, text: NOT_SYNCING, tone: 'warning' },
+  {
+    name: 'unavailable',
+    state: { kind: 'unavailable' },
+    online: true,
+    text: UNREACHABLE,
+    tone: 'warning',
+  },
+  {
+    name: 'refused invalid_name',
+    state: { kind: 'refused', reason: 'invalid_name' },
+    online: true,
+    text: UNREACHABLE,
+    tone: 'warning',
+  },
+] as const)('statusFor: $name → "$text"', ({ state, online, text, tone }) => {
+  expect(statusFor(state, online)).toEqual({ text, tone });
+});
+
+test.each(['forbidden', 'not_found', 'trashed'] as const)(
+  'statusFor: refused %s says nothing (the banner says it)',
+  (reason) => {
+    expect(statusFor({ kind: 'refused', reason }, true)).toBeNull();
+  },
+);
+
+function line(): HTMLElement {
+  return screen.getByRole('status');
+}
+
+test('the line names the state in words, with the tone for its icon', () => {
+  render(<DocumentStatus connection={connected(false, true, 0)} loaded />);
+  expect(line().textContent).toContain(SAVED);
+  expect(line().getAttribute('data-tone')).toBe('success');
+});
+
+test('waiting reads the browser being offline', async () => {
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  render(<DocumentStatus connection={{ kind: 'waiting' }} loaded />);
+  expect(line().textContent).toContain(OFFLINE);
+
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+  act(() => {
+    window.dispatchEvent(new Event('online'));
+  });
+  await waitFor(() => {
+    expect(line().textContent).toContain(SYNCING);
+  });
+});
+
+test('unsynced changes show "Syncing…" only after they have lasted a second', async () => {
+  const { rerender } = render(<DocumentStatus connection={connected(false, true, 0)} loaded />);
+  rerender(<DocumentStatus connection={connected(false, true, 1)} loaded />);
+
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  expect(line().textContent).toContain(SAVED);
+  await waitFor(
+    () => {
+      expect(line().textContent).toContain(SYNCING);
+    },
+    { timeout: 1500 },
+  );
+});
+
+test('changes that sync within a second never show "Syncing…"', async () => {
+  const { rerender } = render(<DocumentStatus connection={connected(false, true, 0)} loaded />);
+  rerender(<DocumentStatus connection={connected(false, true, 1)} loaded />);
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  expect(line().textContent).toContain(SAVED);
+  rerender(<DocumentStatus connection={connected(false, true, 0)} loaded />);
+
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  expect(line().textContent).toContain(SAVED);
+});
+
+test('a first state that is syncing shows at once', () => {
+  render(<DocumentStatus connection={{ kind: 'connecting' }} loaded />);
+  expect(line().textContent).toContain(SYNCING);
+});
+
+test('nothing shows for a refusal the banner explains, or while content loads', () => {
+  const { rerender } = render(
+    <DocumentStatus connection={{ kind: 'refused', reason: 'trashed' }} loaded />,
+  );
+  expect(line().childNodes).toHaveLength(0);
+  rerender(<DocumentStatus connection={connected(false, true, 0)} loaded={false} />);
+  expect(line().childNodes).toHaveLength(0);
+});
+
+test('on phones the icon is a button that shows the words', () => {
+  render(<DocumentStatus connection={{ kind: 'paused' }} loaded />);
+  const toggle = screen.getByRole('button', { name: 'Sync status' });
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  expect(line().getAttribute('data-expanded')).toBe('false');
+
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  expect(line().getAttribute('data-expanded')).toBe('true');
+  // The words stay in the status element for screen readers either way.
+  expect(line().textContent).toContain(NOT_SYNCING);
+});

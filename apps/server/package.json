@@ -3,9 +3,14 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./testing": "./src/test/local.ts",
+    "./global-setup": "./src/test/global-setup.ts"
   },
   "scripts": {
+    "build": "vite build",
+    "start": "node --env-file-if-exists=.env.local dist/main.js",
+    "dev": "node scripts/dev.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
@@ -19,6 +24,7 @@
   },
   "devDependencies": {
     "@hocuspocus/provider": "4.9.0",
-    "@types/node": "24.19.4"
+    "@types/node": "24.19.4",
+    "vite": "8.4.0"
   }
 }

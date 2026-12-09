@@ -2,7 +2,13 @@ import 'fake-indexeddb/auto';
 import { CONTENT_FIELD } from '@coauthor/editor';
 import { openContentSession } from './content-session';
 import { uuidv7, type Role, type Uuid } from '@coauthor/shared';
-import { bindUser, createDocument, purgeDocument, type LocalDatabase } from '@coauthor/sync';
+import {
+  bindUser,
+  createDocument,
+  purgeDocument,
+  renameDocument,
+  type LocalDatabase,
+} from '@coauthor/sync';
 import type { Editor } from '@tiptap/react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -220,7 +226,7 @@ test('content this app cannot read shows the update banner first', async () => {
   renderApp(db, path(doc.id));
 
   await waitFor(() => {
-    expect(bannerTexts()).toEqual([OUTDATED, VIEWER]);
+    expect(bannerTexts()).toEqual([`${OUTDATED}Update`, VIEWER]);
   });
 });
 
@@ -256,4 +262,68 @@ test.each([
   expect(await screen.findByText(message)).toBeDefined();
   fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
   expect(screen.getByRole('link', { name: 'All documents' })).toBeDefined();
+});
+
+test('a document created offline connects once its create syncs, without a new lease', async () => {
+  const id = await createDocument(db, { title: 'Draft' });
+  const { content } = renderApp(db, path(id));
+  const area = await editorArea('Draft');
+  await waitFor(() => {
+    expect(area.getAttribute('contenteditable')).toBe('true');
+  });
+  expect(content.onServerCalls).toEqual([]);
+
+  // The push lands: the row gets its change_seq.
+  await act(() => db.documents.update(id, { changeSeq: 10, syncState: 'synced' }));
+  await waitFor(() => {
+    expect(content.onServerCalls).toEqual([id]);
+  });
+
+  // A rename sets the row pending again; the lease stays and nothing is acquired anew.
+  await act(() => renameDocument(db, id, 'Final'));
+  await editorArea('Final');
+  expect((await db.documents.get(id))?.syncState).toBe('pending');
+  expect(content.calls).toEqual([`acquire:${id}`]);
+  expect(content.onServerCalls).toEqual([id]);
+});
+
+test('leaving a document releases its lease; another document acquires anew', async () => {
+  const first = await createDocument(db, { title: 'First' });
+  const second = await createDocument(db, { title: 'Second' });
+  const { router, content } = renderApp(db, path(first));
+  await editorArea('First');
+
+  await act(() =>
+    router.navigate({ to: '/documents/$documentId', params: { documentId: second } }),
+  );
+  await editorArea('Second');
+  // The route shows its frame while the next row loads, so the first lease is back by then.
+  expect(content.calls).toEqual([`acquire:${first}`, `release:${first}`, `acquire:${second}`]);
+
+  await act(() => router.navigate({ to: '/' }));
+  await screen.findByRole('heading', { level: 1, name: 'All documents' });
+  expect(content.calls).toEqual([
+    `acquire:${first}`,
+    `release:${first}`,
+    `acquire:${second}`,
+    `release:${second}`,
+  ]);
+});
+
+test('a refusal through the app turns the screen read-only with its banner', async () => {
+  const doc = await sharedDocument('editor');
+  const { content } = renderApp(db, path(doc.id));
+  const area = await editorArea('Notes');
+  await waitFor(() => {
+    expect(area.getAttribute('contenteditable')).toBe('true');
+  });
+
+  act(() => {
+    content.setState(doc.id, { kind: 'refused', reason: 'forbidden' });
+  });
+
+  await waitFor(() => {
+    expect(area.getAttribute('contenteditable')).toBe('false');
+  });
+  expect(bannerTexts()).toEqual(["You don't have access to this document"]);
 });

@@ -1,7 +1,8 @@
 import 'fake-indexeddb/auto';
-import { bindUser, type LocalDatabase } from '@coauthor/sync';
+import { bindUser, createDocument, type LocalDatabase } from '@coauthor/sync';
 import { uuidv7 } from '@coauthor/shared';
-import { act, fireEvent, screen } from '@testing-library/react';
+import type { Editor } from '@tiptap/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { renderApp, testDatabase } from './test/render-app';
 
@@ -56,6 +57,49 @@ test('a signed-in user whose session ended is told, and can sign in again', asyn
 
   expect(await screen.findByRole('button', { name: 'Continue with Google' })).toBeDefined();
   expect(router.state.location.pathname).toBe('/sign-in');
+});
+
+/** The `Y.Doc` an editor is bound to, from its Collaboration extension. */
+function collaborationDoc(element: HTMLElement): unknown {
+  const { editor } = element as HTMLElement & { editor: Editor };
+  const collaboration = editor.extensionManager.extensions.find(
+    (extension) => extension.name === 'collaboration',
+  );
+  return (collaboration?.options as { document?: unknown } | undefined)?.document;
+}
+
+// Review focus 2 of the editor-live plan: the screen's lease keeps the document open through
+// the stopped sign-out. It is never released, and the editor stays bound to the lease's doc.
+test('a sign-out stopped by an unsynced change leaves the open document editable, with its text', async () => {
+  const userId = uuidv7();
+  await bindUser(db, userId);
+  const id = await createDocument(db, { title: 'Plan' });
+  const { content } = renderApp(db, `/documents/${id}`);
+  const area = await screen.findByRole('textbox', { name: 'Plan' });
+  await waitFor(() => {
+    expect(area.getAttribute('contenteditable')).toBe('true');
+  });
+  act(() => {
+    (area as HTMLElement & { editor: Editor }).editor.commands.insertContent('Keep this');
+  });
+  expect(content.calls).toEqual([`acquire:${id}`]);
+  content.calls.length = 0;
+
+  fireEvent.click(screen.getByRole('button', { name: /, Account$/ }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Sign out' }));
+
+  expect((await screen.findByRole('alert')).textContent).toBe(
+    "1 change hasn't synced yet. You can sign out once it has.",
+  );
+  expect(content.calls).toEqual(['pause', `resume:${userId}`]);
+  const after = screen.getByRole('textbox', { name: 'Plan' });
+  expect(after.textContent).toBe('Keep this');
+  expect(after.getAttribute('contenteditable')).toBe('true');
+  // A second lease shares the held entry: its doc is the editor's, and still open.
+  const lease = content.manager.acquire(id, userId);
+  expect(collaborationDoc(after)).toBe(lease.session.doc);
+  expect(lease.session.doc.isDestroyed).toBe(false);
+  lease.release();
 });
 
 test('back from the provider, a signed-in user stays on sign-in until the session is theirs', async () => {

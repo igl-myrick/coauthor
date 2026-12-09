@@ -13,7 +13,7 @@ export const Route = createFileRoute('/_signed-in/documents/$documentId')({
 
 function DocumentPage() {
   const { documentId } = Route.useParams();
-  const { db, userId } = useRouteContext({ from: '/_signed-in' });
+  const { db, userId, content, outdated } = useRouteContext({ from: '/_signed-in' });
   const document = useDocumentRow(db, documentId);
   const role = useOwnRole(db, documentId, userId);
 
@@ -25,8 +25,18 @@ function DocumentPage() {
   if (document.deletedAt !== null && role !== 'owner') {
     return <DocumentFrame>This document is in Trash.</DocumentFrame>;
   }
-  // Keyed, so another document gets a fresh screen and content session.
-  return <DocumentScreen key={documentId} db={db} document={document} role={role} />;
+  // Keyed, so another document gets a fresh screen and its own lease.
+  return (
+    <DocumentScreen
+      key={documentId}
+      db={db}
+      content={content}
+      outdated={outdated}
+      userId={userId}
+      document={document}
+      role={role}
+    />
+  );
 }
 
 /** The screen around a message (or nothing while loading), so phones keep their menu button. */

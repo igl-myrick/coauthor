@@ -1,0 +1,74 @@
+/* The document's sync status line, after the title (editor live design, "The status line"). */
+.document-status-wrap {
+  display: flex;
+  flex: none;
+  align-items: center;
+  margin-inline-start: auto;
+}
+
+.document-status {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  color: var(--co-page-color);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.document-status-wrap svg {
+  flex: none;
+}
+
+.document-status-wrap:has([data-tone='success']) svg {
+  color: var(--co-success);
+}
+
+.document-status-wrap:has([data-tone='warning']) svg {
+  color: var(--co-warning);
+}
+
+/* The icon button is for phones only. */
+.document-status-toggle {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .document-status-wrap:has([data-tone='syncing']) svg {
+    animation: document-status-spin 1.2s linear infinite;
+  }
+}
+
+@keyframes document-status-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Phones: the icon alone, as a button; tapping it shows the words beside it. */
+@media (max-width: 767px) {
+  .document-status-icon {
+    display: none;
+  }
+
+  .document-status-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+  }
+
+  /* Visually hidden until the button is pressed; still read as the status's text. */
+  .document-status[data-expanded='false'] .document-status-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}

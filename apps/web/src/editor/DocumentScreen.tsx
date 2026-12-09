@@ -1,42 +1,71 @@
-import type { Role } from '@coauthor/shared';
+import type { Role, Uuid } from '@coauthor/shared';
 import type { DocumentRecord, LocalDatabase } from '@coauthor/sync';
 import type { Editor } from '@tiptap/react';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import type { ConnectionState } from '../content/connection-state';
+import type { ContentManager } from '../content/content-manager';
+import { useIsOutdated, type OutdatedStore } from '../content/outdated-store';
 import { displayTitle } from '../documents/display-title';
 import { ContentEditor } from './ContentEditor';
 import { DocumentBanner, type BannerKind } from './DocumentBanner';
 import { DocumentHeader } from './DocumentHeader';
+import { DocumentStatus } from './DocumentStatus';
 import { TitleField } from './TitleField';
-import { useContentSession } from './use-content-session';
+import { useContentLease } from './use-content-lease';
 import './DocumentScreen.css';
 
 const SKELETON_WIDTHS = ['92%', '100%', '85%', '96%', '60%'];
 
+/** Loads the newest deployed app (editor live design, "Outdated app"); 5.5 replaces it. */
+const update = () => {
+  location.reload();
+};
+
 /**
- * A document on this device: the header with its title, the banners, and the page. Editors
- * and owners edit; everyone else reads. A trashed document is read-only (4.8 adds its banner).
+ * A document on this device: the header with its title, the banners, and the page. Its
+ * content is borrowed from the content manager for as long as the screen is mounted. Who may
+ * edit follows the local role, the server's answer and whether the app is outdated (editor
+ * live design, "The document screen").
  */
 export function DocumentScreen({
   db,
+  content,
+  outdated: outdatedStore,
+  userId,
   document,
   role,
 }: {
   db: LocalDatabase;
+  content: ContentManager;
+  outdated: OutdatedStore;
+  /** The device's signed-in user, whom the content is borrowed for. */
+  userId: Uuid;
   document: DocumentRecord;
   role: Role | null;
 }) {
-  const content = useContentSession(db, document.id);
-  const [outdated, setOutdated] = useState(false);
+  const lease = useContentLease(content, document.id, userId);
+  const { connection, setOnServer } = lease;
+  const appOutdated = useIsOutdated(outdatedStore);
+  const [contentError, setContentError] = useState(false);
   const [editor, setEditor] = useState<Editor | null>(null);
-  const editable = (role === 'owner' || role === 'editor') && document.deletedAt === null;
   const title = displayTitle(document.title);
 
-  const banners: BannerKind[] = [];
-  if (outdated) banners.push('outdated');
-  if (role === 'viewer' || role === 'commenter') banners.push(role);
+  // The server has the document once its create has synced; connecting may start.
+  const onServer = document.changeSeq !== null;
+  useEffect(() => {
+    if (onServer) setOnServer();
+  }, [onServer, setOnServer]);
+
+  const rules = screenRules({
+    role,
+    trashed: document.deletedAt !== null,
+    appOutdated,
+    contentError,
+    connection,
+  });
 
   const onContentError = useCallback(() => {
-    setOutdated(true);
+    setContentError(true);
   }, []);
 
   return (
@@ -46,29 +75,34 @@ export function DocumentScreen({
           db={db}
           documentId={document.id}
           title={document.title}
-          editable={editable}
+          editable={rules.titleEditable}
           onEnter={() => editor?.commands.focus('start')}
         />
+        <DocumentStatus connection={connection} loaded={lease.content.status === 'loaded'} />
       </DocumentHeader>
       <div className="document-body">
-        {banners.map((kind) => (
-          <DocumentBanner key={kind} kind={kind} />
+        {rules.banners.map((kind) => (
+          <DocumentBanner
+            key={kind}
+            kind={kind}
+            onUpdate={kind === 'outdated' ? update : undefined}
+          />
         ))}
-        <article className="document-page" aria-busy={content.status === 'loading'}>
-          {content.status === 'loading' && (
+        <article className="document-page" aria-busy={lease.content.status === 'loading'}>
+          {lease.content.status === 'loading' && (
             <div className="document-skeleton" aria-hidden>
               {SKELETON_WIDTHS.map((width, index) => (
                 <span key={index} style={{ width }} />
               ))}
             </div>
           )}
-          {content.status === 'failed' && (
+          {lease.content.status === 'failed' && (
             <p>This document couldn&apos;t be opened on this device. Reload to try again.</p>
           )}
-          {content.status === 'loaded' && (
+          {lease.content.status === 'loaded' && (
             <ContentEditor
-              doc={content.doc}
-              editable={editable}
+              doc={lease.content.doc}
+              editable={rules.contentEditable}
               label={title}
               onContentError={onContentError}
               onReady={setEditor}
@@ -78,4 +112,42 @@ export function DocumentScreen({
       </div>
     </div>
   );
+}
+
+/** What the screen allows and which banners it shows, in the design's order. */
+function screenRules({
+  role,
+  trashed,
+  appOutdated,
+  contentError,
+  connection,
+}: {
+  role: Role | null;
+  trashed: boolean;
+  appOutdated: boolean;
+  contentError: boolean;
+  connection: ConnectionState;
+}): { contentEditable: boolean; titleEditable: boolean; banners: BannerKind[] } {
+  // 2.3a: editors and owners edit, and a trashed document is read-only.
+  const localEditable = (role === 'owner' || role === 'editor') && !trashed;
+  const refusal = connection.kind === 'refused' ? connection.reason : null;
+  const serverReadOnly = connection.kind === 'connected' && connection.readOnly;
+
+  // Outdated per the design table: the store, or content this app can't read.
+  const outdated = appOutdated || contentError;
+  const contentEditable = localEditable && !outdated && refusal === null && !serverReadOnly;
+  // The title is metadata: being outdated doesn't lock it. A read-only answer to an outdated
+  // app (the server's verdict, in the store) is about its version, so the server would still
+  // accept a rename; to an app that only can't read this content, it is about the role.
+  const titleEditable = localEditable && refusal === null && !(serverReadOnly && !appOutdated);
+
+  const banners: BannerKind[] = [];
+  if (outdated) banners.push('outdated');
+  if (refusal === 'forbidden' || refusal === 'not_found') banners.push('no-access');
+  else if (refusal === 'trashed') banners.push('trashed');
+  else if (refusal === null) {
+    if (role === 'viewer' || role === 'commenter') banners.push(role);
+    else if (serverReadOnly && localEditable && !outdated) banners.push('viewer');
+  }
+  return { contentEditable, titleEditable, banners };
 }

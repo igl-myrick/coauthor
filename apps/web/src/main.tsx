@@ -9,6 +9,10 @@ import { App } from './App';
 import { startAuthSession } from './auth/session';
 import { createSessionStatusStore } from './auth/session-status';
 import { createSignInProblemStore } from './auth/sign-in-problem';
+import { readCollabUrl } from './content/collab-url';
+import { wireContentAuth } from './content/content-auth';
+import { createContentManager } from './content/content-manager';
+import { createOutdatedStore } from './content/outdated-store';
 import { createQueryClient } from './query-client';
 import { createAppRouter } from './router';
 import { createSupabase, readSupabaseConfig } from './supabase';
@@ -24,17 +28,29 @@ const db = createLocalDatabase('coauthor');
 const supabase = createSupabase(readSupabaseConfig(import.meta.env));
 const signInProblems = createSignInProblemStore();
 const sessionStatus = createSessionStatusStore();
-const router = createAppRouter({ db, supabase, signInProblems, sessionStatus });
+// Whether this app is too old to edit, remembered on this device (ADR 0004).
+const outdated = createOutdatedStore();
+// Every open document's content and its connection to the collab server. It starts paused
+// with no user; the session wiring gives it one, and resumes it on refreshed tokens. Its
+// token source answers only for the device's user (read on every authentication).
+const contentAuth = wireContentAuth(supabase, (getToken) =>
+  createContentManager({ db, url: readCollabUrl(import.meta.env), outdated, getToken }),
+);
+const { content } = contentAuth;
+const router = createAppRouter({ db, supabase, signInProblems, sessionStatus, content, outdated });
 // Pushes the outbox and pulls changes while a user is signed in; null where Web Locks are
 // missing (plain-HTTP LAN testing), so the app runs there without syncing.
 const syncWorker = startSync(db, supabase);
 
 startAuthSession(supabase, db, {
-  onSignedIn: () => {
+  onSignedIn: (userId) => {
     signInProblems.setState({ problem: null });
     sessionStatus.setState({ hasSession: true });
     // A run now, which also ends a pause from an expired session.
     void syncWorker?.syncNow();
+    // Connects this user's open documents, including any paused for want of a token, and
+    // closes any opened for someone else.
+    contentAuth.onSignedIn(userId);
     // Re-run the route guards: the sign-in page sends a now signed-in user home.
     void router.invalidate();
   },
@@ -44,6 +60,8 @@ startAuthSession(supabase, db, {
   },
   onSessionEnded: () => {
     sessionStatus.setState({ hasSession: false });
+    // Editing goes on; only the connections stop until a session is back.
+    contentAuth.onSessionEnded();
   },
   onError: (error) => {
     console.warn('Sign-in follow-up failed', error);

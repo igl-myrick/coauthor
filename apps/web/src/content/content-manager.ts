@@ -1,0 +1,308 @@
+// The app's open documents (editor live design, "The content manager"): one entry per
+// document, holding its content session and its live connection, shared by every lease on
+// it, and one socket to the collab server for all of them. Plain TypeScript; `main.tsx`
+// creates one and wires the session to `pause` and `resume`.
+
+import { CONTENT_SCHEMA_VERSION } from '@coauthor/editor';
+import type { Uuid } from '@coauthor/shared';
+import type { LocalDatabase } from '@coauthor/sync';
+import { HocuspocusProviderWebsocket, WebSocketStatus } from '@hocuspocus/provider';
+import { openContentSession, type ContentSession } from '../editor/content-session';
+import type { ConnectionState } from './connection-state';
+import { createContentConnection, type ContentConnection } from './content-connection';
+import type { OutdatedStore } from './outdated-store';
+
+export type ContentManager = {
+  /**
+   * Borrows a document's content for `userId`, the device's user. The first borrow opens it;
+   * later ones for the same user share it. It connects only while the manager is resumed
+   * for that user.
+   */
+  acquire(documentId: Uuid, userId: Uuid): ContentLease;
+  /** Stops every connection and keeps every doc (session dropped, sign-out starting). */
+  pause(): void;
+  /** Connects this user's documents; closes every document opened for anyone else. */
+  resume(userId: Uuid): void;
+  /** Closes everything at once (device cleared, user switched, tests). */
+  closeAll(): void;
+};
+
+export type ContentLease = {
+  readonly session: ContentSession;
+  /** The server has the document (its row has a `changeSeq`); connecting may start. Sticky. */
+  setOnServer(): void;
+  /** The connection's state, for useSyncExternalStore. */
+  subscribe(listener: () => void): () => void;
+  getState(): ConnectionState;
+  /** Gives the document back. Idempotent. */
+  release(): void;
+};
+
+export const DEFAULT_RELEASE_GRACE_MS = 30_000;
+
+type Entry = {
+  readonly documentId: Uuid;
+  /** The user it was opened for; only their token ever connects it. */
+  readonly userId: Uuid;
+  readonly session: ContentSession;
+  readonly connection: ContentConnection;
+  readonly listeners: Set<() => void>;
+  leases: number;
+  loaded: boolean;
+  onServer: boolean;
+  closed: boolean;
+  closeTimer: ReturnType<typeof setTimeout> | null;
+};
+
+// One object, so `getState` stays stable for useSyncExternalStore while paused.
+const PAUSED: ConnectionState = { kind: 'paused' };
+const WAITING: ConnectionState = { kind: 'waiting' };
+
+export function createContentManager(options: {
+  db: LocalDatabase;
+  url: string;
+  getToken: () => Promise<string | null>;
+  outdated: OutdatedStore;
+  schemaVersion?: number;
+  retryDelays?: readonly number[];
+  releaseGraceMs?: number;
+}): ContentManager {
+  const { db, getToken, outdated, retryDelays } = options;
+  const url = `${options.url}?schemaVersion=${options.schemaVersion ?? CONTENT_SCHEMA_VERSION}`;
+  const releaseGraceMs = options.releaseGraceMs ?? DEFAULT_RELEASE_GRACE_MS;
+  const entries = new Map<Uuid, Entry>();
+  let userId: Uuid | null = null;
+  let paused = true;
+  /** Whether the app has said the session ended; until then, at start, it is just not known. */
+  let sessionEnded = false;
+  let socket: HocuspocusProviderWebsocket | null = null;
+  /** Whether an entry needs the socket up; it is down only when none does. */
+  let socketWanted = false;
+
+  function openSocket(): HocuspocusProviderWebsocket {
+    if (socket !== null) return socket;
+    const created = new HocuspocusProviderWebsocket({ url, autoConnect: false });
+    // `disconnect` closes asynchronously, and `connect` before the close lands does nothing
+    // (the status still says connected), leaving the socket down for good. So a connect
+    // asked for during a close happens here, once it has landed.
+    created.on('status', ({ status }: { status: WebSocketStatus }) => {
+      if (status === WebSocketStatus.Disconnected && socketWanted && !created.shouldConnect) {
+        void created.connect();
+      }
+    });
+    socket = created;
+    return created;
+  }
+
+  function connectSocket(): void {
+    const current = openSocket();
+    socketWanted = true;
+    // Up, or reconnecting by itself; or still closing, and the status handler takes over.
+    if (current.shouldConnect || current.status !== WebSocketStatus.Disconnected) return;
+    void current.connect();
+  }
+
+  function disconnectSocket(): void {
+    socketWanted = false;
+    socket?.disconnect();
+  }
+
+  /**
+   * Ends the socket for good; the next connect builds a new one. Its queue can hold what
+   * closed documents sent while offline, which `disconnect` keeps between reconnect attempts,
+   * and none of it may go out on a later session's connection.
+   */
+  function destroySocket(): void {
+    socketWanted = false;
+    socket?.destroy();
+    socket = null;
+  }
+
+  function notify(entry: Entry): void {
+    for (const listener of entry.listeners) listener();
+  }
+
+  function eligible(entry: Entry): boolean {
+    return (
+      !paused &&
+      entry.userId === userId &&
+      !entry.closed &&
+      entry.loaded &&
+      entry.onServer &&
+      !isRefused(entry)
+    );
+  }
+
+  /** Refused for good: not retried while the entry lives, whatever pauses and resumes. */
+  function isRefused(entry: Entry): boolean {
+    return entry.connection.getState().kind === 'refused';
+  }
+
+  function startIfEligible(entry: Entry): void {
+    if (!eligible(entry)) return;
+    connectSocket();
+    entry.connection.start();
+  }
+
+  function closeEntry(entry: Entry): void {
+    if (entry.closed) return;
+    entry.closed = true;
+    if (entry.closeTimer !== null) clearTimeout(entry.closeTimer);
+    entries.delete(entry.documentId);
+    entry.listeners.clear();
+    // The provider first (it detaches from the socket), then persistence and the doc.
+    entry.connection.close();
+    entry.session.close();
+    if (entries.size === 0) disconnectSocket();
+  }
+
+  /** Whether a released entry still has edits to hand to the server. */
+  function hasEditsInFlight(entry: Entry): boolean {
+    const state = entry.connection.getState();
+    return state.kind === 'connected' && !state.readOnly && state.unsyncedChanges > 0;
+  }
+
+  function release(entry: Entry): void {
+    entry.leases -= 1;
+    if (entry.leases > 0) return;
+    if (!hasEditsInFlight(entry)) {
+      closeEntry(entry);
+      return;
+    }
+    entry.closeTimer = setTimeout(() => {
+      closeEntry(entry);
+    }, releaseGraceMs);
+  }
+
+  function openEntry(documentId: Uuid, owner: Uuid): Entry {
+    const session = openContentSession(db, documentId);
+    const entry: Entry = {
+      documentId,
+      userId: owner,
+      session,
+      connection: createContentConnection({
+        documentId,
+        doc: session.doc,
+        socket: openSocket(),
+        // Without a session there is nothing to send: pause rather than authenticate with
+        // an empty token and retry it. The provider is gone before it could send anything;
+        // `resume` starts the connection again.
+        getToken: async () => {
+          const token = await getToken();
+          if (token === null) entry.connection.pause();
+          return token;
+        },
+        onOutdated: (serverVersion) => {
+          outdated.report(serverVersion);
+        },
+        ...(retryDelays === undefined ? {} : { retryDelays }),
+      }),
+      listeners: new Set(),
+      leases: 0,
+      loaded: false,
+      onServer: false,
+      closed: false,
+      closeTimer: null,
+    };
+    entry.connection.subscribe(() => {
+      // A released entry closes once its edits are in, or it can no longer send them.
+      if (entry.leases === 0 && !hasEditsInFlight(entry)) closeEntry(entry);
+      else notify(entry);
+    });
+    // A session that fails to load never connects; the screen shows the failure.
+    session.loaded.then(
+      () => {
+        entry.loaded = true;
+        startIfEligible(entry);
+      },
+      () => {},
+    );
+    entries.set(documentId, entry);
+    return entry;
+  }
+
+  function closeAll(): void {
+    for (const entry of [...entries.values()]) closeEntry(entry);
+    destroySocket();
+  }
+
+  return {
+    acquire(documentId, owner) {
+      const held = entries.get(documentId);
+      // Held for another user: the device has switched, and that entry is stale.
+      if (held !== undefined && held.userId !== owner) closeEntry(held);
+      const entry =
+        held !== undefined && held.userId === owner ? held : openEntry(documentId, owner);
+      if (entry.closeTimer !== null) clearTimeout(entry.closeTimer);
+      entry.closeTimer = null;
+      entry.leases += 1;
+      let released = false;
+      return {
+        session: entry.session,
+        setOnServer() {
+          if (entry.onServer) return;
+          entry.onServer = true;
+          startIfEligible(entry);
+        },
+        subscribe(listener) {
+          entry.listeners.add(listener);
+          return () => {
+            entry.listeners.delete(listener);
+          };
+        },
+        getState() {
+          // A closed entry's session ended (closeAll, another user): its last state is stale.
+          if (entry.closed) return PAUSED;
+          const state = entry.connection.getState();
+          const waits = paused || entry.userId !== userId;
+          if (!waits || state.kind === 'refused') return state;
+          // Starting, before any session is known: waiting, not "Not syncing".
+          return userId === null && !sessionEnded ? WAITING : PAUSED;
+        },
+        release() {
+          if (released || entry.closed) return;
+          released = true;
+          release(entry);
+        },
+      };
+    },
+    pause() {
+      const ended = sessionEnded;
+      sessionEnded = true;
+      if (paused) {
+        // At start, no session: what entries show turns from waiting to paused.
+        if (!ended && userId === null) for (const entry of entries.values()) notify(entry);
+        return;
+      }
+      paused = true;
+      for (const entry of [...entries.values()]) {
+        // An entry that never started keeps `waiting` for when the pause ends.
+        if (entry.loaded && entry.onServer && !isRefused(entry)) entry.connection.pause();
+        notify(entry);
+      }
+    },
+    resume(next) {
+      // Nothing opened for anyone else outlives this, including entries acquired before the
+      // manager had a user: `next`'s token must never open them.
+      let closedOthers = false;
+      for (const entry of [...entries.values()]) {
+        if (entry.userId === next) continue;
+        closeEntry(entry);
+        closedOthers = true;
+      }
+      // What they left queued on the socket must not go out with `next`'s session.
+      if (closedOthers) destroySocket();
+      sessionEnded = false;
+      // What every remaining entry shows changes when it was paused, or waiting for `next`.
+      const shownChanges = paused || userId !== next;
+      userId = next;
+      paused = false;
+      // Also when not paused: a connection paused by a refused token starts again now.
+      for (const entry of [...entries.values()]) {
+        if (shownChanges) notify(entry);
+        startIfEligible(entry);
+      }
+    },
+    closeAll,
+  };
+}

@@ -22,3 +22,8 @@
 .document-banner[data-kind='outdated'] svg {
   color: var(--co-warning);
 }
+
+/* The Update action sits at the banner's end. */
+.document-banner .btn {
+  margin-inline-start: auto;
+}

@@ -3,6 +3,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { createRouter, type RouterHistory } from '@tanstack/react-router';
 import type { SessionStatusStore } from './auth/session-status';
 import type { SignInProblemStore } from './auth/sign-in-problem';
+import type { ContentManager } from './content/content-manager';
+import type { OutdatedStore } from './content/outdated-store';
 import { routeTree } from './routeTree.gen';
 
 /** What every route can reach. Loaders and guards read the local database, never the network. */
@@ -11,6 +13,10 @@ export type RouterContext = {
   supabase: SupabaseClient;
   signInProblems: SignInProblemStore;
   sessionStatus: SessionStatusStore;
+  /** Every open document's content and its connection to the collab server. */
+  content: ContentManager;
+  /** Whether this app is too old to edit (ADR 0004). */
+  outdated: OutdatedStore;
 };
 
 export function createAppRouter(context: RouterContext, options: { history?: RouterHistory } = {}) {

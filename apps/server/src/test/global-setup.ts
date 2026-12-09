@@ -6,14 +6,12 @@ import { readdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import postgres from 'postgres';
 import type { TestProject } from 'vitest/node';
+import { enableLocalLogin, LOCAL_COLLAB_PASSWORD } from '../local-login';
 
 const DB_URL =
   process.env['SUPABASE_DB_URL'] ?? 'postgresql://postgres:postgres@127.0.0.1:54322/postgres';
 const REPO_ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
 const MIGRATIONS_DIR = fileURLToPath(new URL('../../../../supabase/migrations', import.meta.url));
-
-/** The password `collab_server` logs in with locally. Never used outside local Supabase. */
-const LOCAL_COLLAB_PASSWORD = 'collab-server-local';
 
 declare module 'vitest' {
   export interface ProvidedContext {
@@ -78,11 +76,10 @@ export default async function setup(project: TestProject): Promise<void> {
     if ((row?.version ?? null) !== (await newestMigrationVersion())) {
       throw new Error('Local database is behind supabase/migrations. Run: pnpm supabase db reset');
     }
-    // A constant: ALTER ROLE takes no parameters.
-    await sql.unsafe(`alter role collab_server login password '${LOCAL_COLLAB_PASSWORD}'`);
   } finally {
     await sql.end();
   }
+  await enableLocalLogin(DB_URL);
 
   const serverUrl = new URL(DB_URL);
   serverUrl.username = 'collab_server';
