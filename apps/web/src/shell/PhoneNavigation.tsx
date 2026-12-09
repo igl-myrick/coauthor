@@ -35,13 +35,24 @@ export function PhoneNavigation({
     select: (matches) => matches.some((match) => match.staticData.ownTopBar === true),
   });
 
+  // Set by a close that gives focus back to the menu button. The effect moves it once the
+  // close has rendered: until then the page is still inert and can't take focus.
+  const returnFocus = useRef(false);
+
   useEffect(() => {
-    if (open) drawerRef.current?.querySelector<HTMLElement>('a[href]')?.focus();
+    if (open) {
+      drawerRef.current?.querySelector<HTMLElement>('a[href]')?.focus();
+    } else if (returnFocus.current) {
+      returnFocus.current = false;
+      buttonRef.current?.focus();
+    }
   }, [open]);
 
-  const close = (returnFocus: boolean) => {
+  // Escape and the backdrop give focus back to the menu button; following a link doesn't,
+  // so focus can move to the new page.
+  const close = (giveFocusBack: boolean) => {
+    returnFocus.current = giveFocusBack;
     setOpen(false);
-    if (returnFocus) buttonRef.current?.focus();
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -80,7 +91,7 @@ export function PhoneNavigation({
             aria-label="Close navigation"
             tabIndex={-1}
             onClick={() => {
-              close(false);
+              close(true);
             }}
           />
           <div ref={drawerRef} id={drawerId} className="app-drawer" onKeyDown={onKeyDown}>

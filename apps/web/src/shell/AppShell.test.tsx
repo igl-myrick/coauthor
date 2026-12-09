@@ -91,7 +91,7 @@ test('the drawer closes when a link is chosen', async () => {
   expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull();
 });
 
-test('the drawer closes when the backdrop is tapped', async () => {
+test('the drawer closes when the backdrop is tapped and focus returns to Open navigation', async () => {
   installMatchMedia(false, 375);
   renderApp(db, '/');
   fireEvent.click(await screen.findByRole('button', { name: 'Open navigation' }));
@@ -99,6 +99,7 @@ test('the drawer closes when the backdrop is tapped', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Close navigation' }));
 
   expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull();
+  expect(document.activeElement).toBe(openNavigation());
 });
 
 test('the drawer closes when the window leaves the phone width', async () => {
