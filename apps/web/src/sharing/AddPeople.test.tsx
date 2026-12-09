@@ -172,3 +172,83 @@ test('clearing the field clears the results', async () => {
     expect(screen.queryByRole('list', { name: 'Search results' })).toBeNull();
   });
 });
+
+test('a failed add says so', async () => {
+  await open();
+  vi.spyOn(db.accessGrants, 'put').mockRejectedValue(new Error('quota'));
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  type('ana');
+  fireEvent.click(within(await results()).getByRole('button', { name: 'Add Ana' }));
+  expect((await screen.findByRole('alert')).textContent).toBe("Couldn't add Ana. Try again.");
+  expect(await grantSets()).toHaveLength(0);
+});
+
+test('going offline with focus in the search keeps focus in the dialog', async () => {
+  await open();
+  field().focus();
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  act(() => {
+    window.dispatchEvent(new Event('offline'));
+  });
+  await screen.findByText('Connect to the internet to add people.');
+  expect(document.activeElement).toBe(screen.getByRole('dialog'));
+});
+
+test('results for older text cannot be added while the new search waits', async () => {
+  let release: (rows: unknown) => void = () => {};
+  let first = true;
+  const { supabase } = await open(() => {
+    if (first) {
+      first = false;
+      return Promise.resolve([ana]);
+    }
+    return new Promise((resolve) => {
+      release = resolve;
+    });
+  });
+  type('an');
+  const list = await results();
+  expect(within(list).getByRole('button', { name: 'Add Ana' })).toHaveProperty('disabled', false);
+  type('ana');
+  expect(within(list).getByRole('button', { name: 'Add Ana' })).toHaveProperty('disabled', true);
+  expect(list.getAttribute('aria-busy')).toBe('true');
+  await waitFor(() => {
+    expect(supabase.rpc).toHaveBeenCalledWith('search_profiles', { p_query: 'ana' });
+  });
+  act(() => {
+    release([ana]);
+  });
+  await waitFor(() => {
+    expect(
+      within(screen.getByRole('list', { name: 'Search results' })).getByRole('button', {
+        name: 'Add Ana',
+      }),
+    ).toHaveProperty('disabled', false);
+  });
+});
+
+test('adding the same name twice is announced twice', async () => {
+  const ana2: ProfileSearchRow = { ...ana, id: uuidv7(), email: 'ana2@example.com' };
+  await open(() => Promise.resolve([ana, ana2]));
+  const status = within(screen.getByRole('dialog')).getByRole('status');
+  const seen: string[] = [];
+  const observer = new MutationObserver(() => {
+    seen.push(status.textContent ?? '');
+  });
+  observer.observe(status, { childList: true, characterData: true, subtree: true });
+
+  type('ana');
+  fireEvent.click(within(await results()).getAllByRole('button', { name: 'Add Ana' })[0]!);
+  await waitFor(() => {
+    expect(seen).toContain('Added Ana as editor');
+  });
+  type('ana');
+  const second = within(await results()).getAllByRole('button', { name: 'Add Ana' });
+  fireEvent.click(second[0]!);
+  await waitFor(() => {
+    expect(seen.filter((text) => text === 'Added Ana as editor')).toHaveLength(2);
+  });
+  observer.disconnect();
+  const firstAt = seen.indexOf('Added Ana as editor');
+  expect(seen.slice(firstAt + 1)).toContain('');
+});

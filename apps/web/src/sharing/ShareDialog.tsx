@@ -80,6 +80,8 @@ function OpenShareDialog({ documentId }: { documentId: Uuid }) {
         element.querySelector<HTMLInputElement>('input[type="search"]:not(:disabled)')?.focus();
       }}
       className="share-dialog"
+      // Focusable, so focus can stay in the dialog when a control under it is disabled.
+      tabIndex={-1}
       data-layout={phone ? 'phone' : 'wide'}
       aria-labelledby={headingId}
       onCancel={(event) => {

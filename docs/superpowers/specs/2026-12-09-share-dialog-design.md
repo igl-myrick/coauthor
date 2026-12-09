@@ -149,3 +149,11 @@ Playwright is 2.5's.
 ## Maintainer actions
 
 None: no migration, no dependency, no schema change.
+
+## Follow-ups for later tasks (maintainer, 2026-12-09)
+
+Found in 2.4's final review and handed on rather than fixed here:
+
+- **4.7 (Lists):** on phones, the row menu's bottom sheet sits inside the row's stacking context (`.item-row-menu`, `z-index: 1`), so its backdrop doesn't dim the sticky top bar (`z-index: 10`). Tapping the bar still closes the menu. Fix it when 4.7 adds Star and Archive to the same menu, and check it in a browser.
+- **4.9 (Rejected changes):** the owner can open Share on a document whose create was rejected, and every grant added there is rejected too. Hide Share (header button and row menu) until the create is retried or discarded.
+- **2.5 (Skeleton end-to-end test):** add a Firefox run of "open the row menu, choose Share with the Space key, the dialog stays open". Firefox clicks the focused button on a Space keyup. Since 2.4 focuses the search field on opening, the risk is small, but it has only been reasoned about, not run.

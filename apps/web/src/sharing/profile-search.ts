@@ -7,7 +7,7 @@ import {
   type Uuid,
 } from '@coauthor/shared';
 import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useRouteContext } from '@tanstack/react-router';
 import { useHasSession } from '../auth/session-status';
 import { useOnline } from '../net/use-online';
@@ -41,6 +41,8 @@ export type ProfileSearch = {
   availability: 'available' | 'offline' | 'no_session';
   status: 'idle' | 'loading' | 'success' | 'error';
   results: ProfileSearchResult[];
+  /** The results are for earlier text: shown, but not to act on until the new ones arrive. */
+  stale: boolean;
 };
 
 const NO_RESULTS: ProfileSearchResult[] = [];
@@ -64,13 +66,16 @@ export function useProfileSearch(userId: Uuid, text: string): ProfileSearch {
     staleTime: 30_000,
     // An error shows at once; typing again searches again.
     retry: false,
+    // While the next search runs, the last results stay on screen, marked stale.
+    placeholderData: keepPreviousData,
   });
 
-  if (!active) return { availability, status: 'idle', results: NO_RESULTS };
+  if (!active) return { availability, status: 'idle', results: NO_RESULTS, stale: false };
   const status = result.isError ? 'error' : result.isSuccess ? 'success' : 'loading';
   return {
     availability,
     status,
     results: status === 'success' ? (result.data ?? NO_RESULTS) : NO_RESULTS,
+    stale: status === 'success' && (result.isPlaceholderData || query !== text.trim()),
   };
 }

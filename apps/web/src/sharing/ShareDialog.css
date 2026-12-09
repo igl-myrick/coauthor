@@ -122,3 +122,11 @@
   color: var(--ply-color-secondary);
   font-size: 0.875rem;
 }
+
+.share-dialog-note[data-tone='danger'] {
+  color: var(--co-danger);
+}
+
+.share-dialog-results[data-stale] {
+  opacity: 0.6;
+}
