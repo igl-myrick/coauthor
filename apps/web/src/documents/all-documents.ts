@@ -1,8 +1,13 @@
 // The All documents list (spec §5: "All (live, not archived)"), read from Dexie.
 
 import type { Timestamp, Uuid } from '@coauthor/shared';
-import type { DocumentRecord, LocalDatabase } from '@coauthor/sync';
+import type { AccessGrantRecord, DocumentRecord, LocalDatabase } from '@coauthor/sync';
 import { useLiveQuery } from 'dexie-react-hooks';
+import type { AvatarPerson } from '../people/Avatar';
+import { compareByName, isCollaboratorGrant, personFor } from '../sharing/collaborators';
+
+/** One collaborator in the list's avatar stack; `person` is `null` for Unknown user. */
+export type ListCollaborator = { id: Uuid; person: AvatarPerson | null };
 
 /** One document as the list shows it. */
 export type DocumentListItem = {
@@ -13,6 +18,10 @@ export type DocumentListItem = {
   ownerName: string;
   /** When the server last received a content change (`contentEditedAt`). */
   lastEdited: Timestamp | null;
+  /** Whether the signed-in user's own live grant is the owner's. */
+  isOwner: boolean;
+  /** Its collaborators other than the owner, by name, unknown people last. */
+  collaborators: ListCollaborator[];
 };
 
 /**
@@ -36,26 +45,37 @@ export async function readAllDocuments(
     .anyOf(live.map((doc) => ['document', doc.id]))
     .toArray();
   const ownerOf = new Map<Uuid, Uuid>();
+  const othersOf = new Map<Uuid, AccessGrantRecord[]>();
   for (const grant of grants) {
-    if (grant.role === 'owner' && grant.revokedAt === null && grant.principalType === 'user') {
+    if (grant.principalType !== 'user' || grant.revokedAt !== null) continue;
+    if (grant.role === 'owner') {
+      // The owner keeps their name even while their grant is rejected (a rejected create).
       ownerOf.set(grant.resourceId, grant.principalId);
+    } else if (isCollaboratorGrant(grant)) {
+      othersOf.set(grant.resourceId, [...(othersOf.get(grant.resourceId) ?? []), grant]);
     }
   }
-  const ownerIds = [...new Set(ownerOf.values())].filter((id) => id !== userId);
-  const profiles = await db.profiles.bulkGet(ownerIds);
-  const names = new Map<Uuid, string>();
+  const named = new Set<Uuid>([...ownerOf.values()]);
+  for (const list of othersOf.values()) for (const grant of list) named.add(grant.principalId);
+  named.delete(userId);
+  const profiles = await db.profiles.bulkGet([...named]);
+  const people = new Map<Uuid, AvatarPerson>();
   for (const profile of profiles) {
-    if (profile !== undefined && profile.deletedAt === null) {
-      names.set(profile.id, profile.displayName);
-    }
+    const person = personFor(profile);
+    if (person !== null) people.set(person.id, person);
   }
 
   const ownerName = (doc: DocumentRecord): string => {
     const owner = ownerOf.get(doc.id);
     if (owner === undefined) return 'Unknown user';
     if (owner === userId) return 'You';
-    return names.get(owner) ?? 'Unknown user';
+    return people.get(owner)?.displayName ?? 'Unknown user';
   };
+
+  const collaborators = (doc: DocumentRecord): ListCollaborator[] =>
+    (othersOf.get(doc.id) ?? [])
+      .map((grant) => ({ id: grant.principalId, person: people.get(grant.principalId) ?? null }))
+      .sort(compareByName);
 
   return live
     .map((doc) => ({ doc, key: Date.parse(doc.contentEditedAt ?? doc.createdAt) }))
@@ -65,6 +85,8 @@ export async function readAllDocuments(
       title: doc.title,
       ownerName: ownerName(doc),
       lastEdited: doc.contentEditedAt,
+      isOwner: ownerOf.get(doc.id) === userId,
+      collaborators: collaborators(doc),
     }));
 }
 

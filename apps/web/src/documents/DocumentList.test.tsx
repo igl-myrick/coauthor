@@ -29,6 +29,8 @@ const item = (title: string): DocumentListItem => ({
   title,
   ownerName: 'You',
   lastEdited: null,
+  isOwner: true,
+  collaborators: [],
 });
 
 test('loading is busy and shows no rows', async () => {

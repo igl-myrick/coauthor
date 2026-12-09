@@ -1,0 +1,18 @@
+.avatar-stack {
+  display: inline-flex;
+  align-items: center;
+}
+
+.avatar-stack > .avatar {
+  box-shadow: 0 0 0 2px var(--ply-bg-body);
+}
+
+.avatar-stack > .avatar + .avatar {
+  margin-inline-start: -6px;
+}
+
+.avatar-stack-more {
+  margin-inline-start: var(--ply-space-xs);
+  color: var(--ply-color-secondary);
+  font-size: 0.75rem;
+}

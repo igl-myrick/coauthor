@@ -169,6 +169,48 @@ test('an item carries its id, title and last edited', async () => {
   const id = await pulledDocument({ title: 'Plan', contentEditedAt: '2026-12-08T10:00:00Z' });
 
   expect(await readAllDocuments(db, me)).toEqual([
-    { id, title: 'Plan', ownerName: 'Unknown user', lastEdited: '2026-12-08T10:00:00Z' },
+    {
+      id,
+      title: 'Plan',
+      ownerName: 'Unknown user',
+      lastEdited: '2026-12-08T10:00:00Z',
+      isOwner: false,
+      collaborators: [],
+    },
   ]);
+});
+
+test('collaborators exclude the owner, revoked and rejected grants', async () => {
+  const id = await pulledDocument();
+  const [ben, ana, gone, revoked, rejected] = [uuidv7(), uuidv7(), uuidv7(), uuidv7(), uuidv7()];
+  await ownerGrant(id, me);
+  await ownerGrant(id, ben, { role: 'editor' });
+  await ownerGrant(id, ana, { role: 'viewer' });
+  await ownerGrant(id, gone, { role: 'viewer' });
+  await ownerGrant(id, revoked, { role: 'editor', revokedAt: ago(HOUR) });
+  await ownerGrant(id, rejected, { role: 'editor', syncState: 'conflict' });
+  await profile(ben, { displayName: 'Ben' });
+  await profile(ana, { displayName: 'Ana', avatarUrl: 'https://a.example/a.png' });
+
+  const [item] = await readAllDocuments(db, me);
+  expect(item?.collaborators).toEqual([
+    { id: ana, person: { id: ana, displayName: 'Ana', avatarUrl: 'https://a.example/a.png' } },
+    { id: ben, person: { id: ben, displayName: 'Ben', avatarUrl: null } },
+    { id: gone, person: null },
+  ]);
+});
+
+test("isOwner follows the user's own live grant", async () => {
+  const mine = await pulledDocument({ title: 'Mine' });
+  const theirs = await pulledDocument({ title: 'Theirs' });
+  const lost = await pulledDocument({ title: 'Lost' });
+  await ownerGrant(mine, me);
+  await ownerGrant(theirs, me, { role: 'editor' });
+  await ownerGrant(lost, me, { revokedAt: ago(HOUR) });
+
+  const items = await readAllDocuments(db, me);
+  const owner = (title: string) => items.find((item) => item.title === title)?.isOwner;
+  expect(owner('Mine')).toBe(true);
+  expect(owner('Theirs')).toBe(false);
+  expect(owner('Lost')).toBe(false);
 });
