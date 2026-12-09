@@ -70,11 +70,16 @@ jobs:
           pnpm supabase start
           -x realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
 
+      # The installed Playwright version keys the browser cache, so an upgrade fetches new browsers.
+      - name: Read the Playwright version
+        id: playwright
+        run: echo "version=$(pnpm --filter @coauthor/web exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+
       - name: Cache Playwright browsers
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-1.65.2-${{ runner.os }}
+          key: playwright-${{ steps.playwright.outputs.version }}-${{ runner.os }}
 
       - run: pnpm --filter @coauthor/web exec playwright install --with-deps chromium firefox
 
