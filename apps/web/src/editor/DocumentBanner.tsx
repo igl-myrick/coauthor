@@ -12,11 +12,11 @@ export type BannerKind =
 
 const BANNERS = {
   'not-saved-offline': {
-    text: "Couldn't save changes on this device. Go online to sync them.",
+    text: "Couldn't save changes on this device. Keep this document open and go online to sync them.",
     Icon: TriangleAlert,
   },
   'not-saved-online': {
-    text: "Couldn't save changes on this device. Keep this document open until they sync.",
+    text: "Couldn't save changes on this device. Keep this document open until it says Saved.",
     Icon: TriangleAlert,
   },
   outdated: { text: 'Update coauthor to keep editing', Icon: TriangleAlert },

@@ -126,7 +126,7 @@ export function AddPeople({
   } else if (searching) note = 'Searching…';
 
   return (
-    <section ref={sectionRef} className="share-dialog-add" aria-label="Add people">
+    <section ref={sectionRef} aria-label="Add people">
       <div className="share-dialog-search">
         <div className="share-dialog-field">
           <label htmlFor={fieldId}>Add people</label>
@@ -144,7 +144,7 @@ export function AddPeople({
             }}
           />
         </div>
-        <div className="share-dialog-role">
+        <div>
           <label htmlFor={roleId}>Role</label>
           <select
             id={roleId}

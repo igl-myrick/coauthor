@@ -34,9 +34,9 @@ test('Open and, for the owner, Share', async () => {
 });
 
 test('no Share for a non-owner', async () => {
-  const doc = await putDocument(db, { title: 'Notes' });
-  await putGrant(db, doc.id, uuidv7(), 'owner');
-  await putGrant(db, doc.id, userId, 'editor');
+  const document = await putDocument(db, { title: 'Notes' });
+  await putGrant(db, document.id, uuidv7(), 'owner');
+  await putGrant(db, document.id, userId, 'editor');
   renderApp(db, '/');
   fireEvent.click(await menuButton());
   expect(items()).toEqual(['Open']);

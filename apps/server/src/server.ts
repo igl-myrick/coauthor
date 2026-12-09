@@ -4,9 +4,9 @@ import { CONTENT_SCHEMA_VERSION } from '@coauthor/editor';
 import { Database } from '@hocuspocus/extension-database';
 import { Server, type Hocuspocus } from '@hocuspocus/server';
 import postgres from 'postgres';
-import { checkAccess, type Access, type Refusal } from './access';
+import type { DocumentKind, OutdatedSchemaMessage, RefusalReason } from '@coauthor/shared';
+import { checkAccess, type Access } from './access';
 import type { ServerConfig } from './config';
-import type { DocumentKind } from './document-name';
 import { fetchState, storeState } from './storage';
 import { createKeys, verifyToken } from './token';
 
@@ -25,12 +25,6 @@ export type CollabServer = {
   /** Stores pending changes, closes every connection, then closes the database pool. */
   destroy(): Promise<void>;
 };
-
-/**
- * Why a connection is refused: an access decision, or `unavailable` when the access check
- * itself failed (the database could not be reached), which a client may retry.
- */
-export type RefusalReason = Refusal | 'unavailable';
 
 /** Hocuspocus sends a thrown error's `reason` to the client it refuses. */
 class RefusedError extends Error {
@@ -85,9 +79,11 @@ export function createCollabServer(config: ServerConfig): CollabServer {
     // Hocuspocus says only "readonly"; this tells an outdated client why (ADR 0004).
     connected({ context, connection }) {
       if (context.outdatedSchema) {
-        connection.sendStateless(
-          JSON.stringify({ type: 'outdated_schema', serverVersion: CONTENT_SCHEMA_VERSION }),
-        );
+        const message: OutdatedSchemaMessage = {
+          type: 'outdated_schema',
+          serverVersion: CONTENT_SCHEMA_VERSION,
+        };
+        connection.sendStateless(JSON.stringify(message));
       }
       return Promise.resolve();
     },

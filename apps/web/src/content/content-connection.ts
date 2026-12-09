@@ -2,14 +2,14 @@
 // app's shared socket, its state, and what to do with each of the server's answers
 // (editor live design, "Refusals"). Plain TypeScript; the content manager owns it.
 
-import type { Uuid } from '@coauthor/shared';
+import { documentName, isFinalRefusal, type Uuid } from '@coauthor/shared';
 import {
   HocuspocusProvider,
   WebSocketStatus,
   type HocuspocusProviderWebsocket,
 } from '@hocuspocus/provider';
 import type * as Y from 'yjs';
-import type { ConnectionState, RefusalReason } from './connection-state';
+import type { ConnectionState } from './connection-state';
 import { parseOutdatedMessage } from './outdated-store';
 
 export type ContentConnection = {
@@ -25,13 +25,6 @@ export type ContentConnection = {
 };
 
 export const DEFAULT_RETRY_DELAYS: readonly number[] = [5000, 10_000, 20_000, 40_000, 60_000];
-
-const FINAL_REASONS: ReadonlySet<string> = new Set<RefusalReason>([
-  'forbidden',
-  'not_found',
-  'trashed',
-  'invalid_name',
-]);
 
 export function createContentConnection(options: {
   documentId: Uuid;
@@ -89,11 +82,11 @@ export function createContentConnection(options: {
 
   function onRefused(reason: string): void {
     dropProvider();
-    if (FINAL_REASONS.has(reason)) {
+    if (isFinalRefusal(reason)) {
       if (reason === 'invalid_name') {
         console.error('collab: the server refused a document name', { documentId });
       }
-      setState({ kind: 'refused', reason: reason as RefusalReason });
+      setState({ kind: 'refused', reason });
       return;
     }
     // `unauthorized` waits for a new token, but also retries on the delays: the server says
@@ -107,7 +100,7 @@ export function createContentConnection(options: {
     clearRetry();
     setState({ kind: socket.status === WebSocketStatus.Disconnected ? 'offline' : 'connecting' });
     const created = new HocuspocusProvider({
-      name: `doc:${documentId}`,
+      name: documentName(documentId, 'content'),
       document: doc,
       websocketProvider: socket,
       sessionAwareness: true,

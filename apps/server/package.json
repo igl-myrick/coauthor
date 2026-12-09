@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@coauthor/editor": "workspace:*",
+    "@coauthor/shared": "workspace:*",
     "@hocuspocus/extension-database": "4.9.0",
     "@hocuspocus/server": "4.9.0",
     "jose": "6.2.19",

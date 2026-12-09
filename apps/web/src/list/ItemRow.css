@@ -50,7 +50,7 @@
 }
 
 .item-row-link:focus-visible::after {
-  outline: 2px solid var(--ply-color-accent);
+  outline: 2px solid var(--ply-color-focus);
   outline-offset: -2px;
 }
 

@@ -2,7 +2,7 @@
 
 import type { Role, Uuid } from '@coauthor/shared';
 import type { AccessGrantRecord, LocalDatabase, ProfileRecord, SyncState } from '@coauthor/sync';
-import { useLiveQuery } from 'dexie-react-hooks';
+import { useKeyedLiveQuery } from '../data/use-keyed-live-query';
 import type { AvatarPerson } from '../people/Avatar';
 
 /**
@@ -80,11 +80,6 @@ export function useDocumentCollaborators(
   db: LocalDatabase,
   documentId: Uuid,
 ): CollaboratorEntry[] | undefined {
-  const result = useLiveQuery(
-    async () => ({ documentId, entries: await readDocumentCollaborators(db, documentId) }),
-    [db, documentId],
-  );
-  // `useLiveQuery` keeps its last result while a new query runs: never hand out the
-  // previous document's collaborators.
-  return result?.documentId === documentId ? result.entries : undefined;
+  // Keyed by document: never the previous document's collaborators.
+  return useKeyedLiveQuery(documentId, () => readDocumentCollaborators(db, documentId), [db]);
 }

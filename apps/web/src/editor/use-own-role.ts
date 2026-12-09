@@ -1,6 +1,6 @@
 import type { Role, Uuid } from '@coauthor/shared';
 import type { LocalDatabase } from '@coauthor/sync';
-import { useLiveQuery } from 'dexie-react-hooks';
+import { useKeyedLiveQuery } from '../data/use-keyed-live-query';
 
 /**
  * This user's role on a document, from their own grant on this device: `undefined` while
@@ -14,14 +14,9 @@ export function useOwnRole(
   documentId: Uuid,
   userId: Uuid,
 ): Role | null | undefined {
-  const result = useLiveQuery(async () => {
+  // Keyed by document: never the previous document's role.
+  return useKeyedLiveQuery(documentId, async () => {
     const grant = await db.accessGrants.get(['document', documentId, 'user', userId]);
-    return {
-      documentId,
-      role: grant !== undefined && grant.revokedAt === null ? grant.role : null,
-    };
-  }, [db, documentId, userId]);
-  // `useLiveQuery` keeps its last result while a new query runs: never hand out the
-  // previous document's role.
-  return result?.documentId === documentId ? result.role : undefined;
+    return grant !== undefined && grant.revokedAt === null ? grant.role : null;
+  }, [db, userId]);
 }

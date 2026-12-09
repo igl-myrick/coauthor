@@ -1,6 +1,5 @@
 import { createFileRoute, useRouteContext } from '@tanstack/react-router';
-import type { ReactNode } from 'react';
-import { DocumentHeader } from '../../editor/DocumentHeader';
+import { DocumentFrame } from '../../editor/DocumentFrame';
 import { DocumentScreen } from '../../editor/DocumentScreen';
 import { useDocumentRow } from '../../editor/use-document-row';
 import { useOwnRole } from '../../editor/use-own-role';
@@ -36,15 +35,5 @@ function DocumentPage() {
       document={document}
       role={role}
     />
-  );
-}
-
-/** The screen around a message (or nothing while loading), so phones keep their menu button. */
-function DocumentFrame({ children }: { children?: ReactNode }) {
-  return (
-    <div className="document-screen">
-      <DocumentHeader>{null}</DocumentHeader>
-      <div className="document-body">{children !== undefined && <p>{children}</p>}</div>
-    </div>
   );
 }

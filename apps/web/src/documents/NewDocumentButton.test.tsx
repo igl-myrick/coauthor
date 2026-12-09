@@ -34,11 +34,11 @@ test("the rail's New document creates and opens the document", async () => {
   await waitFor(async () => {
     expect(await db.documents.count()).toBe(1);
   });
-  const [doc] = await db.documents.toArray();
+  const [document] = await db.documents.toArray();
   await waitFor(() => {
-    expect(router.state.location.pathname).toBe(`/documents/${doc?.id}`);
+    expect(router.state.location.pathname).toBe(`/documents/${document?.id}`);
   });
-  expect(doc?.title).toBe('');
+  expect(document?.title).toBe('');
   const outbox = await db.outbox.toArray();
   expect(outbox.map((entry) => entry.op)).toEqual(['document.create']);
   const grants = await db.accessGrants.toArray();
