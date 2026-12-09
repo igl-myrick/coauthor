@@ -3,9 +3,7 @@
 // `collab_access`; this module only maps it to a mode.
 import { CONTENT_SCHEMA_VERSION } from '@coauthor/editor';
 import type postgres from 'postgres';
-import { parseDocumentName, type DocumentKind } from './document-name';
-
-export type Refusal = 'unauthorized' | 'invalid_name' | 'not_found' | 'forbidden' | 'trashed';
+import { parseDocumentName, type DocumentKind, type FinalRefusalReason } from '@coauthor/shared';
 
 export type Access =
   | {
@@ -16,7 +14,7 @@ export type Access =
       /** The client's content schema is older than the server's (ADR 0004). */
       outdatedSchema: boolean;
     }
-  | { ok: false; reason: Refusal };
+  | { ok: false; reason: FinalRefusalReason };
 
 type Facts = {
   profile_live: boolean;

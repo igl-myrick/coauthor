@@ -1,7 +1,7 @@
 // Document state in Postgres, only through the content functions (spec §7.1). The
 // database decides what may be written: a trashed or purged document stores nothing.
 import type postgres from 'postgres';
-import { parseDocumentName } from './document-name';
+import { parseDocumentName } from '@coauthor/shared';
 
 /** The stored state of a document, or null when there is none (or it is purged). */
 export async function fetchState(

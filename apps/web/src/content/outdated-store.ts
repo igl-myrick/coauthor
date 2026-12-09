@@ -5,6 +5,7 @@
 // nothing to clean up.
 
 import { CONTENT_SCHEMA_VERSION } from '@coauthor/editor';
+import type { OutdatedSchemaMessage } from '@coauthor/shared';
 import { createStore, useStore, type StoreApi } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 
@@ -88,7 +89,8 @@ export function parseOutdatedMessage(payload: string): number | null {
     return null;
   }
   if (typeof message !== 'object' || message === null) return null;
-  if (!('type' in message) || message.type !== 'outdated_schema') return null;
+  const type: OutdatedSchemaMessage['type'] = 'outdated_schema';
+  if (!('type' in message) || message.type !== type) return null;
   const version = 'serverVersion' in message ? message.serverVersion : undefined;
   return isVersion(version) ? version : null;
 }
