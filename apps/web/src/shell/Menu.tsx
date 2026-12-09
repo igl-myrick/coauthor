@@ -1,4 +1,12 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { useLayout } from './layout';
 import './Menu.css';
 
@@ -16,6 +24,12 @@ export type MenuEntry =
 
 type Selectable = Exclude<MenuEntry, { kind: 'group' }>;
 
+/**
+ * Whether the browser has the Popover API. jsdom and older browsers don't (TypeScript's DOM
+ * types assume it); there the popover gets no `popover` attribute, which they would hide.
+ */
+const supportsPopover = (): boolean => typeof HTMLElement.prototype.showPopover === 'function';
+
 function selectables(entries: MenuEntry[]): Selectable[] {
   return entries.flatMap((entry) =>
     entry.kind === 'group' ? selectables(entry.entries) : [entry],
@@ -25,6 +39,12 @@ function selectables(entries: MenuEntry[]): Selectable[] {
 /**
  * A menu button and its menu (the WAI-ARIA menu button pattern, with roving focus as in
  * `PLY.md`). A popover above its button; a bottom sheet on phones (design system §4.5).
+ *
+ * The popover opens in the top layer (the Popover API, `popover="manual"`, so Escape and
+ * outside clicks stay this component's), placed from its button's position. No ancestor can
+ * clip it there: the collapsed rail scrolls on a short window (Rail.css), and a menu inside
+ * it was cut to the rail's width. Without the API, `position: fixed` still places it,
+ * outside every scroll container but the window.
  */
 export function Menu({
   label,
@@ -51,13 +71,36 @@ export function Menu({
   const [active, setActive] = useState<number | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const items = selectables(entries);
   const open = active !== null;
+  const variant = layout === 'phone' ? 'sheet' : 'popover';
 
   useEffect(() => {
     if (active !== null) itemRefs.current[active]?.focus();
   }, [active]);
+
+  // Before paint, so the popover never shows at the window's corner first.
+  useLayoutEffect(() => {
+    const popover = popoverRef.current;
+    if (!open || variant !== 'popover' || popover === null) return;
+    const place = () => {
+      const button = buttonRef.current?.getBoundingClientRect();
+      if (button === undefined) return;
+      popover.style.setProperty('--menu-left', `${button.left}px`);
+      popover.style.setProperty('--menu-bottom', `${window.innerHeight - button.top}px`);
+    };
+    place();
+    if (popover.hasAttribute('popover')) popover.showPopover();
+    // Capture: the rail's own scrolling moves the button too.
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  }, [open, variant]);
 
   useEffect(() => {
     if (!open) return;
@@ -192,7 +235,12 @@ export function Menu({
         {button}
       </button>
       {open && (
-        <div className="menu-popover" data-variant={layout === 'phone' ? 'sheet' : 'popover'}>
+        <div
+          ref={popoverRef}
+          className="menu-popover"
+          data-variant={variant}
+          popover={variant === 'popover' && supportsPopover() ? 'manual' : undefined}
+        >
           {header}
           <div id={menuId} role="menu" aria-label={label}>
             {renderEntries(entries)}

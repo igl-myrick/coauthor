@@ -32,8 +32,16 @@ export default defineConfig({
   reporter: inCi ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: { baseURL: webUrl, trace: 'on-first-retry' },
   projects: [
-    { name: 'chromium', use: { browserName: 'chromium' }, testMatch: ['skeleton.e2e.ts'] },
-    { name: 'firefox', use: { browserName: 'firefox' }, testMatch: ['share-space-key.e2e.ts'] },
+    {
+      name: 'chromium',
+      use: { browserName: 'chromium' },
+      testMatch: ['skeleton.e2e.ts', 'account-menu.e2e.ts'],
+    },
+    {
+      name: 'firefox',
+      use: { browserName: 'firefox' },
+      testMatch: ['share-space-key.e2e.ts', 'account-menu.e2e.ts'],
+    },
   ],
   webServer: {
     command: `pnpm exec vite --host 127.0.0.1 --port ${E2E_WEB_PORT} --strictPort`,
