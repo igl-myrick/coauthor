@@ -1,0 +1,56 @@
+.avatar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--co-highlight-gray);
+  color: var(--co-page-color);
+  font-weight: 600;
+  line-height: 1;
+  user-select: none;
+}
+
+.avatar[data-size='small'] {
+  width: 24px;
+  height: 24px;
+  font-size: 0.625rem;
+}
+
+.avatar[data-size='medium'] {
+  width: 32px;
+  height: 32px;
+  font-size: 0.75rem;
+}
+
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.avatar[data-color='red'] {
+  background: var(--co-highlight-red);
+}
+.avatar[data-color='orange'] {
+  background: var(--co-highlight-orange);
+}
+.avatar[data-color='yellow'] {
+  background: var(--co-highlight-yellow);
+}
+.avatar[data-color='green'] {
+  background: var(--co-highlight-green);
+}
+.avatar[data-color='blue'] {
+  background: var(--co-highlight-blue);
+}
+.avatar[data-color='purple'] {
+  background: var(--co-highlight-purple);
+}
+.avatar[data-color='pink'] {
+  background: var(--co-highlight-pink);
+}
+.avatar[data-color='gray'] {
+  background: var(--co-highlight-gray);
+}
