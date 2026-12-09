@@ -8,6 +8,7 @@ import { useOwnRole } from '../editor/use-own-role';
 import { useLayout } from '../shell/layout';
 import { useUiStore } from '../ui-store';
 import { AddPeople } from './AddPeople';
+import { CollaboratorList } from './CollaboratorList';
 import { useDocumentCollaborators } from './collaborators';
 import './ShareDialog.css';
 
@@ -31,7 +32,7 @@ function OpenShareDialog({ documentId }: { documentId: Uuid }) {
   const headingId = useId();
   const collaborators = useDocumentCollaborators(db, documentId);
   // People added here, by their search result, until their profile reaches the device.
-  const [, setStandIns] = useState<ReadonlyMap<Uuid, ProfileSearchResult>>(new Map());
+  const [standIns, setStandIns] = useState<ReadonlyMap<Uuid, ProfileSearchResult>>(new Map());
 
   // Focus goes back to what opened the dialog, however it closes.
   useLayoutEffect(() => {
@@ -99,9 +100,7 @@ function OpenShareDialog({ documentId }: { documentId: Uuid }) {
           setStandIns((current) => new Map(current).set(person.id, person));
         }}
       />
-      <section className="share-dialog-people" aria-labelledby={`${headingId}-people`}>
-        <h3 id={`${headingId}-people`}>People with access</h3>
-      </section>
+      <CollaboratorList userId={userId} entries={collaborators ?? []} standIns={standIns} />
     </dialog>
   );
 }

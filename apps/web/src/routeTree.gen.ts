@@ -8,119 +8,112 @@
 // You should NOT make any changes in this file as it will be overwritten.
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
-import { Route as rootRouteImport } from './routes/__root'
-import { Route as SignedInRouteImport } from './routes/_signed-in'
-import { Route as SignInRouteImport } from './routes/sign-in'
-import { Route as SignedInIndexRouteImport } from './routes/_signed-in/index'
-import { Route as SignedInDocumentsDocumentIdRouteImport } from './routes/_signed-in/documents.$documentId'
+import { Route as rootRouteImport } from './routes/__root';
+import { Route as SignedInRouteImport } from './routes/_signed-in';
+import { Route as SignInRouteImport } from './routes/sign-in';
+import { Route as SignedInIndexRouteImport } from './routes/_signed-in/index';
+import { Route as SignedInDocumentsDocumentIdRouteImport } from './routes/_signed-in/documents.$documentId';
 
 const SignedInRoute = SignedInRouteImport.update({
   id: '/_signed-in',
   getParentRoute: () => rootRouteImport,
-} as any)
+} as any);
 const SignInRoute = SignInRouteImport.update({
   id: '/sign-in',
   path: '/sign-in',
   getParentRoute: () => rootRouteImport,
-} as any)
+} as any);
 const SignedInIndexRoute = SignedInIndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => SignedInRoute,
-} as any)
-const SignedInDocumentsDocumentIdRoute =
-  SignedInDocumentsDocumentIdRouteImport.update({
-    id: '/documents/$documentId',
-    path: '/documents/$documentId',
-    getParentRoute: () => SignedInRoute,
-  } as any)
+} as any);
+const SignedInDocumentsDocumentIdRoute = SignedInDocumentsDocumentIdRouteImport.update({
+  id: '/documents/$documentId',
+  path: '/documents/$documentId',
+  getParentRoute: () => SignedInRoute,
+} as any);
 
 export interface FileRoutesByFullPath {
-  '/': typeof SignedInIndexRoute
-  '/sign-in': typeof SignInRoute
-  '/documents/$documentId': typeof SignedInDocumentsDocumentIdRoute
+  '/': typeof SignedInIndexRoute;
+  '/sign-in': typeof SignInRoute;
+  '/documents/$documentId': typeof SignedInDocumentsDocumentIdRoute;
 }
 export interface FileRoutesByTo {
-  '/sign-in': typeof SignInRoute
-  '/': typeof SignedInIndexRoute
-  '/documents/$documentId': typeof SignedInDocumentsDocumentIdRoute
+  '/sign-in': typeof SignInRoute;
+  '/': typeof SignedInIndexRoute;
+  '/documents/$documentId': typeof SignedInDocumentsDocumentIdRoute;
 }
 export interface FileRoutesById {
-  __root__: typeof rootRouteImport
-  '/_signed-in': typeof SignedInRouteWithChildren
-  '/sign-in': typeof SignInRoute
-  '/_signed-in/': typeof SignedInIndexRoute
-  '/_signed-in/documents/$documentId': typeof SignedInDocumentsDocumentIdRoute
+  __root__: typeof rootRouteImport;
+  '/_signed-in': typeof SignedInRouteWithChildren;
+  '/sign-in': typeof SignInRoute;
+  '/_signed-in/': typeof SignedInIndexRoute;
+  '/_signed-in/documents/$documentId': typeof SignedInDocumentsDocumentIdRoute;
 }
 export interface FileRouteTypes {
-  fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/sign-in' | '/documents/$documentId'
-  fileRoutesByTo: FileRoutesByTo
-  to: '/sign-in' | '/' | '/documents/$documentId'
+  fileRoutesByFullPath: FileRoutesByFullPath;
+  fullPaths: '/' | '/sign-in' | '/documents/$documentId';
+  fileRoutesByTo: FileRoutesByTo;
+  to: '/sign-in' | '/' | '/documents/$documentId';
   id:
-    | '__root__'
-    | '/_signed-in'
-    | '/sign-in'
-    | '/_signed-in/'
-    | '/_signed-in/documents/$documentId'
-  fileRoutesById: FileRoutesById
+    '__root__' | '/_signed-in' | '/sign-in' | '/_signed-in/' | '/_signed-in/documents/$documentId';
+  fileRoutesById: FileRoutesById;
 }
 export interface RootRouteChildren {
-  SignedInRoute: typeof SignedInRouteWithChildren
-  SignInRoute: typeof SignInRoute
+  SignedInRoute: typeof SignedInRouteWithChildren;
+  SignInRoute: typeof SignInRoute;
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
     '/_signed-in': {
-      id: '/_signed-in'
-      path: ''
-      fullPath: '/'
-      preLoaderRoute: typeof SignedInRouteImport
-      parentRoute: typeof rootRouteImport
-    }
+      id: '/_signed-in';
+      path: '';
+      fullPath: '/';
+      preLoaderRoute: typeof SignedInRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
     '/sign-in': {
-      id: '/sign-in'
-      path: '/sign-in'
-      fullPath: '/sign-in'
-      preLoaderRoute: typeof SignInRouteImport
-      parentRoute: typeof rootRouteImport
-    }
+      id: '/sign-in';
+      path: '/sign-in';
+      fullPath: '/sign-in';
+      preLoaderRoute: typeof SignInRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
     '/_signed-in/': {
-      id: '/_signed-in/'
-      path: '/'
-      fullPath: '/'
-      preLoaderRoute: typeof SignedInIndexRouteImport
-      parentRoute: typeof SignedInRoute
-    }
+      id: '/_signed-in/';
+      path: '/';
+      fullPath: '/';
+      preLoaderRoute: typeof SignedInIndexRouteImport;
+      parentRoute: typeof SignedInRoute;
+    };
     '/_signed-in/documents/$documentId': {
-      id: '/_signed-in/documents/$documentId'
-      path: '/documents/$documentId'
-      fullPath: '/documents/$documentId'
-      preLoaderRoute: typeof SignedInDocumentsDocumentIdRouteImport
-      parentRoute: typeof SignedInRoute
-    }
+      id: '/_signed-in/documents/$documentId';
+      path: '/documents/$documentId';
+      fullPath: '/documents/$documentId';
+      preLoaderRoute: typeof SignedInDocumentsDocumentIdRouteImport;
+      parentRoute: typeof SignedInRoute;
+    };
   }
 }
 
 interface SignedInRouteChildren {
-  SignedInIndexRoute: typeof SignedInIndexRoute
-  SignedInDocumentsDocumentIdRoute: typeof SignedInDocumentsDocumentIdRoute
+  SignedInIndexRoute: typeof SignedInIndexRoute;
+  SignedInDocumentsDocumentIdRoute: typeof SignedInDocumentsDocumentIdRoute;
 }
 
 const SignedInRouteChildren: SignedInRouteChildren = {
   SignedInIndexRoute: SignedInIndexRoute,
   SignedInDocumentsDocumentIdRoute: SignedInDocumentsDocumentIdRoute,
-}
+};
 
-const SignedInRouteWithChildren = SignedInRoute._addFileChildren(
-  SignedInRouteChildren,
-)
+const SignedInRouteWithChildren = SignedInRoute._addFileChildren(SignedInRouteChildren);
 
 const rootRouteChildren: RootRouteChildren = {
   SignedInRoute: SignedInRouteWithChildren,
   SignInRoute: SignInRoute,
-}
+};
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
-  ._addFileTypes<FileRouteTypes>()
+  ._addFileTypes<FileRouteTypes>();

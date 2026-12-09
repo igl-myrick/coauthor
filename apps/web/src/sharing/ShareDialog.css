@@ -109,3 +109,9 @@
   flex-direction: column;
   align-items: stretch;
 }
+
+.share-dialog-person-role {
+  flex: none;
+  color: var(--ply-color-secondary);
+  font-size: 0.875rem;
+}
