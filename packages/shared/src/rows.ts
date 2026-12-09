@@ -8,6 +8,8 @@
 // the keys a pull returns, so a column added in a migration fails the tests until the
 // type here is updated too.
 
+import type { CamelKeys } from './keys';
+
 /** A timestamptz as `to_jsonb` writes it: an ISO 8601 string. */
 export type Timestamp = string;
 
@@ -122,6 +124,16 @@ export type ProfileRow = {
   change_seq: ChangeSeq;
   deleted_at: Timestamp | null;
 };
+
+/** One result of `search_profiles` (spec §8): never a tombstone, so `email` is always set. */
+export type ProfileSearchRow = {
+  id: Uuid;
+  display_name: string;
+  email: string;
+  avatar_url: string | null;
+};
+
+export type ProfileSearchResult = CamelKeys<ProfileSearchRow>;
 
 export const PROFILE_ROW_KEYS = [
   'id',
