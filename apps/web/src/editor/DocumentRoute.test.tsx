@@ -367,9 +367,11 @@ test.each([
 );
 
 describe('a failed save on this device', () => {
-  const NOT_SAVED_OFFLINE = "Couldn't save changes on this device. Go online to sync them.";
+  // Leaving the document while it can't upload drops the unsaved changes, so both say stay.
+  const NOT_SAVED_OFFLINE =
+    "Couldn't save changes on this device. Keep this document open and go online to sync them.";
   const NOT_SAVED_ONLINE =
-    "Couldn't save changes on this device. Keep this document open until they sync.";
+    "Couldn't save changes on this device. Keep this document open until it says Saved.";
 
   afterEach(() => {
     vi.restoreAllMocks();

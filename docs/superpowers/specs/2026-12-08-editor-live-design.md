@@ -37,8 +37,8 @@ Until now a document's content lives only on the device that wrote it. 2.3b send
 ## Constraints
 
 - `CLAUDE.md`: the token is a function; Hocuspocus is the only content channel; content persistence only through `@coauthor/editor/persistence`; `y-dexie` imported nowhere else.
-- 2.3a rulings that carry over: never call Collaboration's `disableCollaboration()` (it destroys the `Y.Doc`); banners use `role="status"` and `.document-banner`; roles come from grant rows and `effective_role` only.
-- The server's contract (1.6): document name `doc:{id}`; the `schemaVersion` request parameter; refusal reasons `unauthorized`, `invalid_name`, `not_found`, `forbidden`, `trashed` and the retryable `unavailable`; the stateless message `{"type":"outdated_schema","serverVersion":N}`.
+- 2.3a rulings that carry over: never call Collaboration's `disableCollaboration()` (it destroys the `Y.Doc`); banners use `role="status"` and `.document-banner` (except the not-saved banners, which are `role="alert"`; see "Banners"); roles come from grant rows and `effective_role` only.
+- The server's contract (1.6): document name `doc:{id}`; the `schemaVersion` request parameter; refusal reasons `unauthorized`, `invalid_name`, `not_found`, `forbidden`, `trashed` and the retryable `unavailable`; the stateless message `{"type":"outdated_schema","serverVersion":N}`. Since 2026-12-09 both sides take these from `packages/shared/src/collab.ts`.
 
 ## Dependencies (maintainer approved, 2026-12-08)
 
@@ -184,11 +184,15 @@ Closing destroys the provider first (detaching it from the shared socket), then 
 
 | Condition                                                                   | Banner text                                                                                 | Icon            |
 | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | --------------- |
+| a save on this device failed, while offline                                 | "Couldn't save changes on this device. Keep this document open and go online to sync them." | `TriangleAlert` |
+| a save on this device failed, otherwise                                     | "Couldn't save changes on this device. Keep this document open until it says Saved."        | `TriangleAlert` |
 | outdated (store, or a content error)                                        | "Update coauthor to keep editing", with an **Update** button                                | `TriangleAlert` |
 | refused `forbidden` or `not_found`                                          | "You don't have access to this document"                                                    | `Lock`          |
 | refused `trashed`                                                           | "This document is in Trash"                                                                 | `Trash2`        |
 | local role viewer, or server read-only with a local role of owner or editor | "You can view this document" **(call: the server's scope doesn't say viewer or commenter)** | `Eye`           |
 | local role commenter                                                        | "You can view and comment on this document"                                                 | `Eye`           |
+
+The two not-saved banners were added after 2.3b (PR #37, from the PR #17 review; recorded 2026-12-09). When `y-dexie` fails to save an edit (storage full, database closed), the edit lives only in the `Y.Doc` in memory: it still uploads while the document stays open, and closing it loses the edit, since the content manager closes a released document at once unless it is connected with changes still to upload. So they come first, ahead of "outdated", and use `role="alert"` rather than `role="status"`: they are unexpected, and changes are at risk. "Offline" means the browser is offline or the connection state is `offline`. Editing is never blocked.
 
 The role banners don't show alongside a refusal banner. The "server read-only" case of the viewer banner shows only when the read-only answer can be about the role: not while the app is outdated (the server makes outdated clients read-only) and not for a trashed document (the server admits its owner read-only, and 2.3a shows the owner no banner there). **(call, after the builder check)** `invalid_name` shows no banner; the editor is read-only and the status line says the server can't be reached. **(call)**
 
@@ -210,7 +214,8 @@ A new `DocumentStatus` component in the header, after the title, with `role="sta
 - **Read-only connections ignore the unsynced count** (call, after the builder check). The server answers a read-only client's updates with "not synced", and the provider never counts those down, so the count would stay above zero for good (an outdated client with offline edits, or an editor demoted while offline) and "Syncing…" would never end. "Up to date" means this device has the server's content; the local edits the server refused are 5.3's to detect and offer as a copy, and an outdated client's sync once it updates (ADR 0004).
 - **No flicker while typing.** Every keystroke briefly makes the provider unsynced, so "Syncing…" shows only after the unsynced state has lasted 1 s; until then the line keeps "Saved". **(call)** This also keeps screen readers from announcing every keystroke.
 - **Browser online/offline** (`navigator.onLine` and its events) is used only to word the `waiting` state; the socket decides everything else. **(call)**
-- **Phones** (design system §4.5): the icon alone, with the text as its accessible label; tapping it shows the text. **(call: a button that toggles a visible label beside the icon.)**
+- **After a failed save on this device** (PR #37, recorded 2026-12-09): every line drops " · changes saved on this device", since the not-saved banner says otherwise.
+- **Phones** (design system §4.5): the icon alone, as a button named "Sync status" with `aria-expanded`, that shows or hides the words beside it. **(call)** The words stay in the status region, next to the button rather than inside it, and are visually hidden until shown, so screen readers still hear each change. (Updated 2026-12-09 to match what was built: with the words as the button's accessible label, as first written here, a change would not be announced unless the button had focus; with the button inside the region, its name would be read with every change.)
 - **Read-only users** see the same line: their copy can be offline or syncing too.
 
 ### Server start script (`apps/server`)
