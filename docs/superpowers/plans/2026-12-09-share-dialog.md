@@ -23,22 +23,24 @@
 
 ## Review Focus
 
-1. **Add pressed twice, or the same person added twice quickly:** one grant and one outbox entry. After the first add, the person's result turns to `Has access`. *(Task 6 test.)*
-2. **Query cleared or changed before the debounce fires:** no RPC for the abandoned text, and no stale results under an empty field. *(Task 2 and Task 6 tests.)*
-3. **The device goes offline with results on screen:** the field and select disable, results disappear, and the offline line shows. The collaborators list stays. *(Task 6 test.)*
-4. **The owner's own profile is not on the device:** their row still says `You` / `Owner`. *(Task 7 test.)*
-5. **A collaborator's profile is a tombstone, or missing:** `Unknown user` with the neutral avatar, both in the dialog and in the list's avatar stack label. *(Task 4 and Task 7 tests.)*
+1. **Add pressed twice, or the same person added twice quickly:** one grant and one outbox entry. After the first add, the person's result turns to `Has access`. _(Task 6 test.)_
+2. **Query cleared or changed before the debounce fires:** no RPC for the abandoned text, and no stale results under an empty field. _(Task 2 and Task 6 tests.)_
+3. **The device goes offline with results on screen:** the field and select disable, results disappear, and the offline line shows. The collaborators list stays. _(Task 6 test.)_
+4. **The owner's own profile is not on the device:** their row still says `You` / `Owner`. _(Task 7 test.)_
+5. **A collaborator's profile is a tombstone, or missing:** `Unknown user` with the neutral avatar, both in the dialog and in the list's avatar stack label. _(Task 4 and Task 7 tests.)_
 
 ---
 
 ### Task 1: Online hook and search result type
 
 **Files:**
+
 - Create: `apps/web/src/net/use-online.ts`, `apps/web/src/net/use-online.test.tsx`
 - Modify: `apps/web/src/editor/DocumentStatus.tsx` (delete its private `subscribeOnline`/`useOnline`, import the new one)
 - Modify: `packages/shared/src/rows.ts` (add the search types next to `ProfileRow`)
 
 **Interfaces:**
+
 - Produces: `useOnline(): boolean` (same behavior as the private one today: `navigator.onLine`, `online`/`offline` events, `true` on the server snapshot).
 - Produces: `ProfileSearchRow = { id: Uuid; display_name: string; email: string; avatar_url: string | null }` and `ProfileSearchResult = CamelKeys<ProfileSearchRow>`, exported from `@coauthor/shared`.
 
@@ -51,10 +53,12 @@
 ### Task 2: Profile search query
 
 **Files:**
+
 - Create: `apps/web/src/sharing/profile-search.ts`, `apps/web/src/sharing/profile-search.test.tsx`
 - Create: `apps/web/src/sharing/use-debounced-value.ts` (tested through `profile-search.test.tsx`)
 
 **Interfaces:**
+
 - Consumes: `ProfileSearchResult`, `toCamelKeys` (`@coauthor/shared`); `useOnline` (Task 1); `useHasSession` (`auth/session-status.ts`).
 - Produces:
   - `SEARCH_DEBOUNCE_MS = 250`
@@ -84,9 +88,11 @@
 ### Task 3: Avatar
 
 **Files:**
+
 - Create: `apps/web/src/people/Avatar.tsx`, `apps/web/src/people/Avatar.css`, `apps/web/src/people/avatar-color.ts`, `apps/web/src/people/Avatar.test.tsx`
 
 **Interfaces:**
+
 - Consumes: `PRESET_COLORS`, `PresetColor` from `@coauthor/editor`.
 - Produces:
   - `type AvatarPerson = { id: Uuid; displayName: string; avatarUrl: string | null }`
@@ -95,6 +101,7 @@
   - `<Avatar person={AvatarPerson | null} size={'small' | 'medium'} />`. `null` means Unknown user. Callers pass `null` for a missing profile or a tombstone (`deletedAt !== null`); this component never inspects names.
 
 Rendering:
+
 - **With `avatarUrl`:** an `<img alt="" referrerPolicy="no-referrer">`. On `error`, it switches to initials.
 - **Initials:** a `<span>` with `data-color={avatarColor(id)}`. CSS sets the background to `var(--co-highlight-<name>)` and the text to `var(--co-page-color)`, one rule per preset.
 - **`null`:** Lucide `User` on `var(--co-highlight-gray)`.
@@ -114,11 +121,13 @@ Rendering:
 ### Task 4: Collaborators on the device, and the avatar stack
 
 **Files:**
+
 - Create: `apps/web/src/sharing/collaborators.ts`, `apps/web/src/sharing/collaborators.test.ts`
 - Create: `apps/web/src/people/AvatarStack.tsx`, `apps/web/src/people/AvatarStack.css`, `apps/web/src/people/AvatarStack.test.tsx`
 - Modify: `apps/web/src/documents/all-documents.ts`, `apps/web/src/documents/all-documents.test.ts`
 
 **Interfaces:**
+
 - Consumes: `AvatarPerson`, `Avatar` (Task 3).
 - Produces in `collaborators.ts`:
   - `isCollaboratorGrant(grant: AccessGrantRecord): boolean`: `revokedAt === null && syncState !== 'conflict'`. This is the one rule from the design ("One rule sorts grants").
@@ -159,16 +168,19 @@ Rendering:
 ### Task 5: The dialog frame, opened from the UI store
 
 **Files:**
+
 - Modify: `apps/web/src/ui-store.ts`, `apps/web/src/shell/AppShell.tsx`
 - Modify: `apps/web/src/test/setup.ts`, only if jsdom 31 lacks `HTMLDialogElement.prototype.showModal`. If so, add a minimal polyfill that sets/removes `open` and dispatches `close`.
 - Create: `apps/web/src/sharing/ShareDialog.tsx`, `apps/web/src/sharing/ShareDialog.css`, `apps/web/src/sharing/ShareDialog.test.tsx`
 
 **Interfaces:**
+
 - Produces in `ui-store.ts`: `UiState = { shareDocumentId: Uuid | null; openShare(id: Uuid): void; closeShare(): void }`. Update the file's comment to name this field.
 - Produces `<ShareDialog />` (no props). It reads `db` and `userId` from `useRouteContext({ from: '/_signed-in' })` and the ID from the UI store, and `AppShell` renders it once, beside `main` in both layouts.
 - Consumes: `useDocumentRow` (`editor/use-document-row.ts`), `useOwnRole` (`editor/use-own-role.ts`), `displayTitle` (`documents/display-title.ts`).
 
 Behavior:
+
 - **Opening:** while `shareDocumentId` is set, the `<dialog>` is open via `showModal()`. Its `aria-labelledby` points at the heading `Share "{displayTitle(title)}"`.
 - **Closing:**
   - The header has a close button with accessible name `Close` (Lucide `X`).
@@ -195,14 +207,17 @@ Behavior:
 ### Task 6: Add people
 
 **Files:**
+
 - Create: `apps/web/src/sharing/AddPeople.tsx`, `apps/web/src/sharing/AddPeople.test.tsx`
 - Modify: `apps/web/src/sharing/ShareDialog.tsx`, `apps/web/src/sharing/ShareDialog.css`
 
 **Interfaces:**
+
 - Consumes: `useProfileSearch` (Task 2), `Avatar` (Task 3), `CollaboratorEntry` / `isCollaboratorGrant` logic (Task 4), and `shareDocument(db, id, principalId, role)` from `@coauthor/sync`.
 - Produces: `<AddPeople db documentId userId collaborators={CollaboratorEntry[]} onAdded={(person: ProfileSearchResult, role: Exclude<Role,'owner'>) => void} />`. `ShareDialog` passes `useDocumentCollaborators`'s result and keeps `onAdded`'s people as stand-ins (Task 7 reads them).
 
 Copy and behavior (exact strings from the spec):
+
 - **Field and role:** a search field labelled `Add people` with placeholder `Name or email`. Beside it, a `<select>` labelled `Role` with options `Editor` (default), `Commenter`, `Viewer` and values `editor`, `commenter`, `viewer`.
 - **Results:** a `<ul aria-label="Search results">`. Each item shows a medium avatar, the display name and the email, then one of:
   - `Add` (a button whose accessible name is `Add {displayName}`) when the person has no entry in `collaborators`;
@@ -234,14 +249,17 @@ Copy and behavior (exact strings from the spec):
 ### Task 7: People with access
 
 **Files:**
+
 - Create: `apps/web/src/sharing/CollaboratorList.tsx`, `apps/web/src/sharing/CollaboratorList.test.tsx`
 - Modify: `apps/web/src/sharing/ShareDialog.tsx`, `apps/web/src/sharing/ShareDialog.css`
 
 **Interfaces:**
+
 - Consumes: `CollaboratorEntry` (Task 4), `Avatar` (Task 3), and stand-ins `Map<Uuid, ProfileSearchResult>` from `ShareDialog` (Task 6's `onAdded`).
 - Produces: `<CollaboratorList userId entries={CollaboratorEntry[]} standIns={ReadonlyMap<Uuid, ProfileSearchResult>} />`.
 
 Behavior:
+
 - **The list:** a heading `People with access`, then a `<ul>` of rows. Each row has a medium avatar, a name, an email and a role, in the entries' order.
 - **Name:**
   - `You` when `principalId === userId`, whatever the profile;
@@ -266,10 +284,12 @@ Behavior:
 ### Task 8: Share button in the document header
 
 **Files:**
+
 - Create: `apps/web/src/editor/ShareButton.tsx`, `apps/web/src/editor/ShareButton.css`, `apps/web/src/editor/ShareButton.test.tsx`
 - Modify: `apps/web/src/editor/DocumentScreen.tsx` (render it after `DocumentStatus` inside `DocumentHeader`)
 
 **Interfaces:**
+
 - Consumes: `openShare` (Task 5).
 - Produces: `<ShareButton documentId={Uuid} role={Role | null} trashed={boolean} />`. It renders nothing unless `role === 'owner' && !trashed`.
   - Elsewhere: a `<button>` with Lucide `UserPlus` and the text `Share`.
@@ -289,11 +309,13 @@ Behavior:
 ### Task 9: The list's collaborators column and row menu
 
 **Files:**
+
 - Create: `apps/web/src/documents/DocumentRowMenu.tsx`, `apps/web/src/documents/DocumentRowMenu.test.tsx`
 - Modify: `apps/web/src/list/ItemRow.tsx`, `apps/web/src/list/ItemRow.css`, `apps/web/src/list/ItemRow.test.tsx`
 - Modify: `apps/web/src/documents/DocumentList.tsx`, `apps/web/src/documents/DocumentList.css`, `apps/web/src/documents/DocumentList.test.tsx`
 
 **Interfaces:**
+
 - Consumes: `DocumentListItem.isOwner` and `.collaborators` (Task 4), `AvatarStack` (Task 4), `Menu` / `MenuEntry` (`shell/Menu.tsx`), `openShare` (Task 5).
 - Produces:
   - `ItemRow` gains optional slots `collaborators?: ReactNode` and `menu?: ReactNode`. `ItemRow` stays document-agnostic. The collaborators cell renders only on `desktop` (`useLayout()`), and the menu renders in every layout.

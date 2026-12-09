@@ -45,11 +45,11 @@ The maintainer chose (2026-12-09) to include the two document-list pieces that t
 
 ## Approaches
 
-| | Approach | Trade-off |
-| --- | --- | --- |
+|                                     | Approach                                                                                                                                                                                  | Trade-off                                                                                                                                                                                 |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Chosen** (maintainer, 2026-12-09) | **One app-wide dialog opened through the UI store.** The signed-in layout mounts one `ShareDialog`; the UI store holds `shareDocumentId`. The header button and the row menu only set it. | One dialog and one code path; a list row or menu unmounting can't take the dialog with it; V2 can point the same dialog at a project. The dialog gets the database and user from context. |
-| Rejected | **Each opener renders its own dialog** from local state. | No store field, but two paths to one dialog, and a dialog inside a list row dies with the row or its menu. |
-| Rejected | **A URL search param** (`?share=<id>`). | Nobody needs a link that opens the Share dialog, and both the list and document routes would have to accept it. |
+| Rejected                            | **Each opener renders its own dialog** from local state.                                                                                                                                  | No store field, but two paths to one dialog, and a dialog inside a list row dies with the row or its menu.                                                                                |
+| Rejected                            | **A URL search param** (`?share=<id>`).                                                                                                                                                   | Nobody needs a link that opens the Share dialog, and both the list and document routes would have to accept it.                                                                           |
 
 ## Design
 
@@ -72,6 +72,7 @@ Heading: `Share "{title}"` (`Untitled document` when blank). From top to bottom:
    - a grant to them was rejected (`syncState: 'conflict'`): the text `Not saved` instead of a button **(call)**. `Add` would rewrite that row, which is the role-change path, and retrying or discarding a rejected change is 4.9's. The likely reasons (`invalid`, `forbidden`, `owner_rule`) would not change on a retry anyway.
 
    **One rule sorts grants**, shared by the results, the collaborators list and `readAllDocuments` **(call)**: a grant is a collaborator's when `revokedAt` is null and it is not rejected. A rejected grant is shown as `Not saved` in the dialog and nowhere else (not in the avatar stack). A revoked grant counts as no grant.
+
 3. **Collaborators**: a heading `People with access` and a list from Dexie.
 
 After an add: the search field clears and keeps focus, and a polite live region says `Added {name} as {role}` **(call)**. The added person appears in the collaborators list straight away, because `shareDocument` writes the grant to Dexie first.
