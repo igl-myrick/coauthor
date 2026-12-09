@@ -1,0 +1,321 @@
+// One document's connection against an in-process collab server and local Supabase.
+import { CONTENT_SCHEMA_VERSION } from '@coauthor/editor';
+import { createCollabServer, type CollabServer } from '@coauthor/server';
+import {
+  adminSql,
+  createSignedInUser,
+  seedDocument,
+  seedGrant,
+  serverDatabaseUrl,
+  supabaseUrl,
+  trashDocument,
+} from '@coauthor/server/testing';
+import { uuidv7 } from '@coauthor/shared';
+import { HocuspocusProviderWebsocket } from '@hocuspocus/provider';
+import { afterEach, beforeAll, expect, test, vi } from 'vitest';
+import * as Y from 'yjs';
+import type { ConnectionState } from './connection-state';
+import { createContentConnection, type ContentConnection } from './content-connection';
+
+type User = { id: string; token: string };
+
+let owner: User;
+let other: User;
+const cleanups: (() => unknown)[] = [];
+
+beforeAll(async () => {
+  // Sign-ins are rate limited: two users for the whole file.
+  owner = await createSignedInUser();
+  other = await createSignedInUser();
+});
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+async function startServer(databaseUrl = serverDatabaseUrl, port = 0): Promise<number> {
+  const server: CollabServer = createCollabServer({
+    databaseUrl,
+    supabaseUrl,
+    port,
+    debounce: 0,
+    maxDebounce: 0,
+  });
+  const listening = await server.listen();
+  cleanups.push(() => server.destroy());
+  return listening.port;
+}
+
+function socketTo(port: number, schemaVersion: number = CONTENT_SCHEMA_VERSION) {
+  const socket = new HocuspocusProviderWebsocket({
+    url: `ws://127.0.0.1:${port}?schemaVersion=${schemaVersion}`,
+    delay: 50,
+    minDelay: 50,
+    maxDelay: 200,
+  });
+  cleanups.push(() => {
+    socket.destroy();
+  });
+  return socket;
+}
+
+function connect(
+  socket: HocuspocusProviderWebsocket,
+  documentId: string,
+  getToken: () => Promise<string | null>,
+  options: { doc?: Y.Doc; onOutdated?: (version: number) => void } = {},
+): { connection: ContentConnection; doc: Y.Doc } {
+  const doc = options.doc ?? new Y.Doc();
+  const connection = createContentConnection({
+    documentId,
+    doc,
+    socket,
+    getToken,
+    onOutdated: options.onOutdated ?? (() => {}),
+    retryDelays: [50, 100],
+  });
+  cleanups.push(() => {
+    connection.close();
+    doc.destroy();
+  });
+  return { connection, doc };
+}
+
+const tokenOf = (user: User) => () => Promise.resolve(user.token);
+
+/** Resolves with the first state that matches, or fails after `timeout` ms. */
+function until(
+  connection: ContentConnection,
+  matches: (state: ConnectionState) => boolean,
+  timeout = 5000,
+): Promise<ConnectionState> {
+  return vi.waitFor(
+    () => {
+      const state = connection.getState();
+      if (!matches(state)) throw new Error(`still ${JSON.stringify(state)}`);
+      return state;
+    },
+    { timeout, interval: 10 },
+  );
+}
+
+const isConnected = (state: ConnectionState) => state.kind === 'connected';
+const isSynced = (state: ConnectionState) => state.kind === 'connected' && state.synced;
+
+/** What a second device reads from the server for `documentId`. */
+async function serverText(port: number, documentId: string, user: User = owner): Promise<string> {
+  const { connection, doc } = connect(socketTo(port), documentId, tokenOf(user));
+  connection.start();
+  await until(connection, isSynced);
+  return doc.getText('t').toJSON();
+}
+
+async function expectOnServer(port: number, documentId: string, text: string): Promise<void> {
+  await vi.waitFor(
+    async () => {
+      expect(await serverText(port, documentId)).toContain(text);
+    },
+    { timeout: 5000, interval: 100 },
+  );
+}
+
+test('an owner connects read-write and syncs', async () => {
+  const port = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const { connection } = connect(socketTo(port), documentId, tokenOf(owner));
+  expect(connection.getState()).toEqual({ kind: 'waiting' });
+
+  connection.start();
+  const state = await until(connection, isSynced);
+  expect(state).toMatchObject({ kind: 'connected', readOnly: false, synced: true });
+});
+
+test('edits made before connecting, on two devices, converge through the server', async () => {
+  const port = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const a = connect(socketTo(port), documentId, tokenOf(owner));
+  const b = connect(socketTo(port), documentId, tokenOf(owner));
+  a.doc.getText('t').insert(0, 'from a ');
+  b.doc.getText('t').insert(0, 'from b ');
+
+  a.connection.start();
+  b.connection.start();
+  await vi.waitFor(
+    () => {
+      const textA = a.doc.getText('t').toJSON();
+      expect(textA).toContain('from a');
+      expect(textA).toContain('from b');
+      expect(b.doc.getText('t').toJSON()).toBe(textA);
+    },
+    { timeout: 5000 },
+  );
+});
+
+test('a viewer connects read-only', async () => {
+  const port = await startServer();
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, 'viewer');
+  const { connection } = connect(socketTo(port), documentId, tokenOf(other));
+  connection.start();
+  expect(await until(connection, isConnected)).toMatchObject({ readOnly: true });
+});
+
+test.each([
+  { reason: 'forbidden', who: 'a stranger' },
+  { reason: 'not_found', who: 'a document the server never had' },
+  { reason: 'trashed', who: 'an editor of a trashed document' },
+] as const)('$reason: $who is refused for good', async ({ reason }) => {
+  const port = await startServer();
+  let documentId = await seedDocument(owner.id);
+  if (reason === 'not_found') documentId = uuidv7();
+  if (reason === 'trashed') {
+    await seedGrant(documentId, other.id, 'editor');
+    await trashDocument(documentId);
+  }
+  const socket = socketTo(port);
+  const { connection } = connect(socket, documentId, tokenOf(other));
+  connection.start();
+  expect(await until(connection, (s) => s.kind === 'refused')).toEqual({ kind: 'refused', reason });
+
+  // A reconnecting socket must not try again.
+  socket.disconnect();
+  void socket.connect();
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(connection.getState()).toEqual({ kind: 'refused', reason });
+  connection.start();
+  expect(connection.getState()).toEqual({ kind: 'refused', reason });
+});
+
+test('a refused token pauses, and a valid token connects on the retry', async () => {
+  const port = await startServer();
+  const documentId = await seedDocument(owner.id);
+  let token = 'garbage';
+  const { connection } = connect(socketTo(port), documentId, () => Promise.resolve(token));
+  connection.start();
+  await until(connection, (s) => s.kind === 'paused');
+
+  token = owner.token;
+  await until(connection, isSynced);
+});
+
+test('no token pauses rather than connecting', async () => {
+  const port = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const { connection } = connect(socketTo(port), documentId, () => Promise.resolve(null));
+  connection.start();
+  await until(connection, (s) => s.kind === 'paused');
+});
+
+test('an unavailable server is retried until it answers', async () => {
+  const brokenUrl = new URL(serverDatabaseUrl);
+  brokenUrl.password = 'wrong';
+  const port = await startServer(brokenUrl.toString());
+  const documentId = await seedDocument(owner.id);
+  const socket0 = socketTo(port);
+  const { connection, doc } = connect(socket0, documentId, tokenOf(owner));
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  connection.start();
+  await until(connection, (s) => s.kind === 'unavailable');
+
+  // The broken server goes, as in a restart: its process, and so the socket, ends. (Destroying
+  // an in-process server leaves a socket that never authenticated open, so drop it here.)
+  await cleanups.shift()?.();
+  socket0.disconnect();
+  // The close is asynchronous, and `connect` does nothing while the socket still looks open.
+  await vi.waitFor(() => {
+    expect(socket0.status).toBe('disconnected');
+  });
+  await startServer(serverDatabaseUrl, port);
+  void socket0.connect();
+  await until(connection, isSynced);
+  doc.getText('t').insert(0, 'after the outage');
+  await expectOnServer(port, documentId, 'after the outage');
+});
+
+test('an outdated app is told so and connects read-only', async () => {
+  const port = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const onOutdated = vi.fn();
+  const { connection } = connect(socketTo(port, 0), documentId, tokenOf(owner), { onOutdated });
+  connection.start();
+  expect(await until(connection, isConnected)).toMatchObject({ readOnly: true });
+  await vi.waitFor(() => {
+    expect(onOutdated).toHaveBeenCalledWith(CONTENT_SCHEMA_VERSION);
+  });
+});
+
+test('pause stops the connection and start resumes it', async () => {
+  const port = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const { connection, doc } = connect(socketTo(port), documentId, tokenOf(owner));
+  connection.start();
+  await until(connection, isSynced);
+
+  connection.pause();
+  expect(connection.getState()).toEqual({ kind: 'paused' });
+  doc.getText('t').insert(0, 'while paused');
+  connection.start();
+  await until(connection, isSynced);
+  await expectOnServer(port, documentId, 'while paused');
+});
+
+// Review focus 1: a provider recreated for the same document on the same socket must sync.
+test.each([
+  'refused, then granted',
+  'paused by a refused token, then started',
+  'unavailable, then retried',
+  'closed, then opened again at once',
+] as const)('recreated on one socket after being %s, it syncs', async (path) => {
+  const port = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const socket = socketTo(port);
+  const text = `after: ${path}`;
+
+  if (path === 'refused, then granted') {
+    const first = connect(socket, documentId, tokenOf(other));
+    first.connection.start();
+    await until(first.connection, (s) => s.kind === 'refused');
+    first.connection.close();
+    await seedGrant(documentId, other.id, 'editor');
+    const second = connect(socket, documentId, tokenOf(other));
+    second.connection.start();
+    await until(second.connection, isSynced);
+    second.doc.getText('t').insert(0, text);
+  } else if (path === 'paused by a refused token, then started') {
+    let token = 'garbage';
+    const { connection, doc } = connect(socket, documentId, () => Promise.resolve(token));
+    connection.start();
+    await until(connection, (s) => s.kind === 'paused');
+    token = owner.token;
+    connection.start();
+    await until(connection, isSynced);
+    doc.getText('t').insert(0, text);
+  } else if (path === 'unavailable, then retried') {
+    // The access check fails while `collab_server` can't run it.
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const restore = () =>
+      adminSql`grant execute on function public.collab_access(uuid, uuid) to collab_server`;
+    await adminSql`revoke execute on function public.collab_access(uuid, uuid) from collab_server`;
+    try {
+      const { connection, doc } = connect(socket, documentId, tokenOf(owner));
+      connection.start();
+      await until(connection, (s) => s.kind === 'unavailable');
+      await restore();
+      await until(connection, isSynced);
+      doc.getText('t').insert(0, text);
+    } finally {
+      await restore();
+    }
+  } else {
+    const first = connect(socket, documentId, tokenOf(owner));
+    first.connection.start();
+    await until(first.connection, isSynced);
+    first.connection.close();
+    const second = connect(socket, documentId, tokenOf(owner));
+    second.connection.start();
+    await until(second.connection, isSynced);
+    second.doc.getText('t').insert(0, text);
+  }
+
+  await expectOnServer(port, documentId, text);
+});

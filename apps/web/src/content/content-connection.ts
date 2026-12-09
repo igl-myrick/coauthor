@@ -1,0 +1,178 @@
+// One document's live connection: a Hocuspocus provider for its content `Y.Doc` on the
+// app's shared socket, its state, and what to do with each of the server's answers
+// (editor live design, "Refusals"). Plain TypeScript; the content manager owns it.
+
+import type { Uuid } from '@coauthor/shared';
+import {
+  HocuspocusProvider,
+  WebSocketStatus,
+  type HocuspocusProviderWebsocket,
+} from '@hocuspocus/provider';
+import type * as Y from 'yjs';
+import type { ConnectionState, RefusalReason } from './connection-state';
+import { parseOutdatedMessage } from './outdated-store';
+
+export type ContentConnection = {
+  getState(): ConnectionState;
+  /** Called after every state change; returns the unsubscribe function. */
+  subscribe(listener: () => void): () => void;
+  /** Connects, unless already connecting or refused; ends a wait for a retry. */
+  start(): void;
+  /** Stops the connection and any retry; the state is `paused` until `start`. */
+  pause(): void;
+  /** Stops for good; no further state changes. */
+  close(): void;
+};
+
+export const DEFAULT_RETRY_DELAYS: readonly number[] = [5000, 10_000, 20_000, 40_000, 60_000];
+
+const FINAL_REASONS: ReadonlySet<string> = new Set<RefusalReason>([
+  'forbidden',
+  'not_found',
+  'trashed',
+  'invalid_name',
+]);
+
+export function createContentConnection(options: {
+  documentId: Uuid;
+  doc: Y.Doc;
+  socket: HocuspocusProviderWebsocket;
+  /** The current access token, or `null` without a session. */
+  getToken: () => Promise<string | null>;
+  onOutdated: (serverVersion: number) => void;
+  retryDelays?: readonly number[];
+}): ContentConnection {
+  const { documentId, doc, socket, getToken, onOutdated } = options;
+  const retryDelays = options.retryDelays ?? DEFAULT_RETRY_DELAYS;
+  const listeners = new Set<() => void>();
+  let state: ConnectionState = { kind: 'waiting' };
+  let provider: HocuspocusProvider | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let retryIndex = 0;
+  let closed = false;
+
+  function setState(next: ConnectionState): void {
+    if (closed) return;
+    state = next;
+    for (const listener of listeners) listener();
+  }
+
+  function setConnected(update: Partial<{ synced: boolean; unsyncedChanges: number }>): void {
+    if (state.kind === 'connected') setState({ ...state, ...update });
+  }
+
+  function clearRetry(): void {
+    if (retryTimer !== null) clearTimeout(retryTimer);
+    retryTimer = null;
+  }
+
+  /**
+   * Destroying detaches the provider from the shared socket. Each provider has its own
+   * routing key (`sessionAwareness`), so a later one for this document never inherits what
+   * the server still holds for this one.
+   */
+  function dropProvider(): void {
+    const current = provider;
+    provider = null;
+    current?.destroy();
+  }
+
+  function scheduleRetry(): void {
+    clearRetry();
+    const delay = retryDelays[Math.min(retryIndex, retryDelays.length - 1)] ?? 60_000;
+    retryIndex += 1;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      connect();
+    }, delay);
+  }
+
+  function onRefused(reason: string): void {
+    dropProvider();
+    if (FINAL_REASONS.has(reason)) {
+      if (reason === 'invalid_name') {
+        console.error('collab: the server refused a document name', { documentId });
+      }
+      setState({ kind: 'refused', reason: reason as RefusalReason });
+      return;
+    }
+    // `unauthorized` waits for a new token, but also retries on the delays: the server says
+    // it when it can't fetch the signing keys, which a refresh wouldn't fix.
+    setState(reason === 'unauthorized' ? { kind: 'paused' } : { kind: 'unavailable' });
+    scheduleRetry();
+  }
+
+  function connect(): void {
+    if (closed || provider !== null || state.kind === 'refused') return;
+    clearRetry();
+    setState({ kind: socket.status === WebSocketStatus.Disconnected ? 'offline' : 'connecting' });
+    const created = new HocuspocusProvider({
+      name: `doc:${documentId}`,
+      document: doc,
+      websocketProvider: socket,
+      sessionAwareness: true,
+      // A function, so every authentication (reconnects included) uses a fresh token.
+      token: async () => (await getToken()) ?? '',
+      onAuthenticated: ({ scope }) => {
+        retryIndex = 0;
+        setState({
+          kind: 'connected',
+          readOnly: scope === 'readonly',
+          synced: false,
+          unsyncedChanges: created.unsyncedChanges,
+        });
+      },
+      onAuthenticationFailed: ({ reason }) => {
+        onRefused(reason);
+      },
+      onSynced: ({ state: synced }) => {
+        setConnected({ synced });
+      },
+      onUnsyncedChanges: ({ number }) => {
+        setConnected({ unsyncedChanges: number });
+      },
+      onStatus: ({ status }) => {
+        if (status === WebSocketStatus.Disconnected) setState({ kind: 'offline' });
+        // A reconnect stays "offline" until the provider authenticates again.
+        else if (status === WebSocketStatus.Connecting && state.kind !== 'offline') {
+          setState({ kind: 'connecting' });
+        }
+      },
+      onStateless: ({ payload }) => {
+        const serverVersion = parseOutdatedMessage(payload);
+        if (serverVersion !== null) onOutdated(serverVersion);
+      },
+    });
+    provider = created;
+    // With a shared socket the provider doesn't attach itself.
+    created.attach();
+  }
+
+  return {
+    getState: () => state,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    start() {
+      if (closed || state.kind === 'refused') return;
+      // `start` on a waiting retry connects now (a refreshed token, a resume).
+      if (provider === null) connect();
+    },
+    pause() {
+      if (closed) return;
+      clearRetry();
+      dropProvider();
+      setState({ kind: 'paused' });
+    },
+    close() {
+      if (closed) return;
+      clearRetry();
+      dropProvider();
+      closed = true;
+      listeners.clear();
+    },
+  };
+}
