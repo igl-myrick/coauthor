@@ -59,9 +59,17 @@ test('a signed-in user whose session ended is told, and can sign in again', asyn
   expect(router.state.location.pathname).toBe('/sign-in');
 });
 
-// Review focus 2 of the editor-live plan. The editor still runs on its own content session
-// here, so the manager's part is checked through the fake's calls; Task 7 extends this once
-// the document screen borrows its content from the manager.
+/** The `Y.Doc` an editor is bound to, from its Collaboration extension. */
+function collaborationDoc(element: HTMLElement): unknown {
+  const { editor } = element as HTMLElement & { editor: Editor };
+  const collaboration = editor.extensionManager.extensions.find(
+    (extension) => extension.name === 'collaboration',
+  );
+  return (collaboration?.options as { document?: unknown } | undefined)?.document;
+}
+
+// Review focus 2 of the editor-live plan: the screen's lease keeps the document open through
+// the stopped sign-out. It is never released, and the editor stays bound to the lease's doc.
 test('a sign-out stopped by an unsynced change leaves the open document editable, with its text', async () => {
   const userId = uuidv7();
   await bindUser(db, userId);
@@ -74,6 +82,7 @@ test('a sign-out stopped by an unsynced change leaves the open document editable
   act(() => {
     (area as HTMLElement & { editor: Editor }).editor.commands.insertContent('Keep this');
   });
+  expect(content.calls).toEqual([`acquire:${id}`]);
   content.calls.length = 0;
 
   fireEvent.click(screen.getByRole('button', { name: /, Account$/ }));
@@ -86,6 +95,11 @@ test('a sign-out stopped by an unsynced change leaves the open document editable
   const after = screen.getByRole('textbox', { name: 'Plan' });
   expect(after.textContent).toBe('Keep this');
   expect(after.getAttribute('contenteditable')).toBe('true');
+  // A second lease shares the held entry: its doc is the editor's, and still open.
+  const lease = content.manager.acquire(id, userId);
+  expect(collaborationDoc(after)).toBe(lease.session.doc);
+  expect(lease.session.doc.isDestroyed).toBe(false);
+  lease.release();
 });
 
 test('back from the provider, a signed-in user stays on sign-in until the session is theirs', async () => {

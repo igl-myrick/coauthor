@@ -1,0 +1,81 @@
+import type { Uuid } from '@coauthor/shared';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import type * as Y from 'yjs';
+import type { ConnectionState } from '../content/connection-state';
+import type { ContentLease, ContentManager } from '../content/content-manager';
+
+export type ContentState =
+  { status: 'loading' } | { status: 'loaded'; doc: Y.Doc } | { status: 'failed' };
+
+// One object each, so useSyncExternalStore sees a stable state while no lease is held.
+const WAITING: ConnectionState = { kind: 'waiting' };
+const LOADING: ContentState = { status: 'loading' };
+const noSubscription = () => () => undefined;
+const waiting = () => WAITING;
+
+/** A lease whose content has settled, with what it was acquired for. */
+type Settled = {
+  manager: ContentManager;
+  documentId: Uuid;
+  userId: Uuid;
+  lease: ContentLease;
+  value: ContentState;
+};
+
+/**
+ * Borrows the document's content from the manager while mounted, for `userId` (the device's
+ * user), and gives it back on unmount or when the document changes. The doc and the lease's
+ * connection are handed out once its stored content is in the doc (the manager connects only
+ * then); until then the connection reads `waiting`. Under StrictMode's double mount the
+ * manager hands the second lease the same entry, so the editor gets that entry's doc.
+ */
+export function useContentLease(
+  manager: ContentManager,
+  documentId: Uuid,
+  userId: Uuid,
+): { content: ContentState; connection: ConnectionState; setOnServer: () => void } {
+  const [settled, setSettled] = useState<Settled | null>(null);
+
+  useEffect(() => {
+    const lease = manager.acquire(documentId, userId);
+    const held = { manager, documentId, userId, lease };
+    let current = true;
+    lease.session.loaded.then(
+      () => {
+        if (current) setSettled({ ...held, value: { status: 'loaded', doc: lease.session.doc } });
+      },
+      (error: unknown) => {
+        if (!current) return;
+        console.warn('Opening document content failed', error);
+        setSettled({ ...held, value: { status: 'failed' } });
+      },
+    );
+    return () => {
+      current = false;
+      lease.release();
+    };
+  }, [manager, documentId, userId]);
+
+  // A lease settled for other arguments is never handed out.
+  const own =
+    settled !== null &&
+    settled.manager === manager &&
+    settled.documentId === documentId &&
+    settled.userId === userId
+      ? settled
+      : null;
+  const lease = own?.lease ?? null;
+
+  const subscribe = useCallback(
+    (listener: () => void) => (lease === null ? noSubscription() : lease.subscribe(listener)),
+    [lease],
+  );
+  const getState = useCallback(() => (lease === null ? waiting() : lease.getState()), [lease]);
+  const connection = useSyncExternalStore(subscribe, getState);
+
+  const setOnServer = useCallback(() => {
+    lease?.setOnServer();
+  }, [lease]);
+
+  return { content: own?.value ?? LOADING, connection, setOnServer };
+}
