@@ -11,13 +11,15 @@ export async function signIn(page: Page, user: TestUser): Promise<void> {
   await expect(page.getByRole('heading', { level: 1, name: 'All documents' })).toBeVisible();
 }
 
-/** Creates a document from the list and gives it a title. */
+/** Creates a document from the list and gives it a title, saved at once (leaving the field saves). */
 export async function createDocument(page: Page, title: string): Promise<void> {
   await page
     .getByRole('navigation', { name: 'Main' })
     .getByRole('button', { name: 'New document' })
     .click();
-  await page.getByRole('textbox', { name: 'Title', exact: true }).fill(title);
+  const field = page.getByRole('textbox', { name: 'Title', exact: true });
+  await field.fill(title);
+  await field.press('Tab');
 }
 
 /** The document's page: the editor, named by the document's title. */
