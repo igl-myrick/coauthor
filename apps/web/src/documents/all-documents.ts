@@ -34,15 +34,15 @@ export async function readAllDocuments(
 ): Promise<DocumentListItem[]> {
   // `null` can't be indexed, so live documents are found in memory.
   const documents = await db.documents
-    .filter((doc) => doc.deletedAt === null && doc.purgedAt === null)
+    .filter((document) => document.deletedAt === null && document.purgedAt === null)
     .toArray();
   const states = await db.documentUserState.where('userId').equals(userId).toArray();
   const archived = new Set(states.filter((s) => s.archived).map((s) => s.documentId));
-  const live = documents.filter((doc) => !archived.has(doc.id));
+  const live = documents.filter((document) => !archived.has(document.id));
 
   const grants = await db.accessGrants
     .where('[resourceType+resourceId]')
-    .anyOf(live.map((doc) => ['document', doc.id]))
+    .anyOf(live.map((document) => ['document', document.id]))
     .toArray();
   const ownerOf = new Map<Uuid, Uuid>();
   const othersOf = new Map<Uuid, AccessGrantRecord[]>();
@@ -65,28 +65,35 @@ export async function readAllDocuments(
     if (person !== null) people.set(person.id, person);
   }
 
-  const ownerName = (doc: DocumentRecord): string => {
-    const owner = ownerOf.get(doc.id);
+  const ownerName = (document: DocumentRecord): string => {
+    const owner = ownerOf.get(document.id);
     if (owner === undefined) return 'Unknown user';
     if (owner === userId) return 'You';
     return people.get(owner)?.displayName ?? 'Unknown user';
   };
 
-  const collaborators = (doc: DocumentRecord): ListCollaborator[] =>
-    (othersOf.get(doc.id) ?? [])
+  const collaborators = (document: DocumentRecord): ListCollaborator[] =>
+    (othersOf.get(document.id) ?? [])
       .map((grant) => ({ id: grant.principalId, person: people.get(grant.principalId) ?? null }))
       .sort(compareByName);
 
   return live
-    .map((doc) => ({ doc, key: Date.parse(doc.contentEditedAt ?? doc.createdAt) }))
-    .sort((a, b) => b.key - a.key || (a.doc.id < b.doc.id ? 1 : a.doc.id > b.doc.id ? -1 : 0))
-    .map(({ doc }) => ({
-      id: doc.id,
-      title: doc.title,
-      ownerName: ownerName(doc),
-      lastEdited: doc.contentEditedAt,
-      isOwner: ownerOf.get(doc.id) === userId,
-      collaborators: collaborators(doc),
+    .map((document) => ({
+      document,
+      key: Date.parse(document.contentEditedAt ?? document.createdAt),
+    }))
+    .sort(
+      (a, b) =>
+        b.key - a.key ||
+        (a.document.id < b.document.id ? 1 : a.document.id > b.document.id ? -1 : 0),
+    )
+    .map(({ document }) => ({
+      id: document.id,
+      title: document.title,
+      ownerName: ownerName(document),
+      lastEdited: document.contentEditedAt,
+      isOwner: ownerOf.get(document.id) === userId,
+      collaborators: collaborators(document),
     }));
 }
 

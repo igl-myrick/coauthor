@@ -46,10 +46,10 @@ const bannerTexts = () =>
     .map((banner) => banner.textContent);
 
 async function sharedDocument(role: Role, title = 'Notes') {
-  const doc = await putDocument(db, { title });
-  await putGrant(db, doc.id, uuidv7(), 'owner');
-  await putGrant(db, doc.id, userId, role);
-  return doc;
+  const document = await putDocument(db, { title });
+  await putGrant(db, document.id, uuidv7(), 'owner');
+  await putGrant(db, document.id, userId, role);
+  return document;
 }
 
 /** Writes content to a document's stored content, as another session would. */
@@ -98,8 +98,8 @@ test.each([
   ['commenter', false, [COMMENTER]],
   ['viewer', false, [VIEWER]],
 ] as const)('a %s gets the right editor, title and banner', async (role, editable, banners) => {
-  const doc = await sharedDocument(role);
-  renderApp(db, path(doc.id));
+  const document = await sharedDocument(role);
+  renderApp(db, path(document.id));
 
   const area = await editorArea('Notes');
   await waitFor(() => {
@@ -114,8 +114,8 @@ test.each([
 });
 
 test('no grant on this device is read-only with no banner', async () => {
-  const doc = await putDocument(db);
-  renderApp(db, path(doc.id));
+  const document = await putDocument(db);
+  renderApp(db, path(document.id));
   const area = await editorArea('Notes');
   await waitFor(() => {
     expect(area.getAttribute('contenteditable')).toBe('false');
@@ -124,14 +124,16 @@ test('no grant on this device is read-only with no banner', async () => {
 });
 
 test('a role lowered while open turns the editor read-only', async () => {
-  const doc = await sharedDocument('editor');
-  renderApp(db, path(doc.id));
+  const document = await sharedDocument('editor');
+  renderApp(db, path(document.id));
   const area = await editorArea('Notes');
   await waitFor(() => {
     expect(area.getAttribute('contenteditable')).toBe('true');
   });
 
-  await act(() => db.accessGrants.update(['document', doc.id, 'user', userId], { role: 'viewer' }));
+  await act(() =>
+    db.accessGrants.update(['document', document.id, 'user', userId], { role: 'viewer' }),
+  );
 
   await waitFor(() => {
     expect(area.getAttribute('contenteditable')).toBe('false');
@@ -176,9 +178,9 @@ test('an unknown document is not on this device', async () => {
 });
 
 test('a purged document is not on this device', async () => {
-  const doc = await putDocument(db, { purgedAt: '2026-12-02T09:00:00.000Z' });
-  await putGrant(db, doc.id, userId, 'owner');
-  renderApp(db, path(doc.id));
+  const document = await putDocument(db, { purgedAt: '2026-12-02T09:00:00.000Z' });
+  await putGrant(db, document.id, userId, 'owner');
+  renderApp(db, path(document.id));
   expect(await screen.findByText("This document isn't on this device.")).toBeDefined();
 });
 
@@ -219,11 +221,11 @@ test('a document removed while open shows that it is gone, without an error', as
 });
 
 test('content this app cannot read shows the update banner first', async () => {
-  const doc = await sharedDocument('viewer');
-  await storeContent(doc.id, (content) => {
+  const document = await sharedDocument('viewer');
+  await storeContent(document.id, (content) => {
     content.getXmlFragment(CONTENT_FIELD).insert(0, [new Y.XmlElement('callout')]);
   });
-  renderApp(db, path(doc.id));
+  renderApp(db, path(document.id));
 
   await waitFor(() => {
     expect(bannerTexts()).toEqual([`${OUTDATED}Update`, VIEWER]);
@@ -253,10 +255,10 @@ test.each([
   installMatchMedia(false, 375);
   let id: Uuid = uuidv7();
   if (message === 'This document is in Trash.') {
-    const doc = await putDocument(db, { deletedAt: '2026-12-02T09:00:00.000Z' });
-    await putGrant(db, doc.id, uuidv7(), 'owner');
-    await putGrant(db, doc.id, userId, 'editor');
-    id = doc.id;
+    const document = await putDocument(db, { deletedAt: '2026-12-02T09:00:00.000Z' });
+    await putGrant(db, document.id, uuidv7(), 'owner');
+    await putGrant(db, document.id, userId, 'editor');
+    id = document.id;
   }
   renderApp(db, path(id));
   expect(await screen.findByText(message)).toBeDefined();
@@ -311,15 +313,15 @@ test('leaving a document releases its lease; another document acquires anew', as
 });
 
 test('a refusal through the app turns the screen read-only with its banner', async () => {
-  const doc = await sharedDocument('editor');
-  const { content } = renderApp(db, path(doc.id));
+  const document = await sharedDocument('editor');
+  const { content } = renderApp(db, path(document.id));
   const area = await editorArea('Notes');
   await waitFor(() => {
     expect(area.getAttribute('contenteditable')).toBe('true');
   });
 
   act(() => {
-    content.setState(doc.id, { kind: 'refused', reason: 'forbidden' });
+    content.setState(document.id, { kind: 'refused', reason: 'forbidden' });
   });
 
   await waitFor(() => {

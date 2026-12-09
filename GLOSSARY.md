@@ -8,7 +8,7 @@ A collaborative, offline-capable document editor. These are the words for its co
 
 **Document**:
 One rich-text work with its own title, content, comments and access grants.
-_Avoid_: file, page, note, doc
+_Avoid_: file, page, note, doc (in code, `doc` names only a Yjs `Y.Doc`, Yjs's own term, never a document's metadata row)
 
 **Copy**:
 A new, independent document made from another document's current content, with no link back to its source.
