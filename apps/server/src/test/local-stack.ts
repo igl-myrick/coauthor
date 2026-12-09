@@ -3,6 +3,7 @@
 // setup both use it. Never for a hosted project.
 import { execSync } from 'node:child_process';
 import { readdir } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import postgres from 'postgres';
 import { LOCAL_COLLAB_PASSWORD } from '../local-login';
@@ -109,4 +110,32 @@ export async function createConfirmedUser(
   });
   if (!res.ok) throw new Error(`Creating a user failed: ${res.status} ${await res.text()}`);
   return ((await res.json()) as { id: string }).id;
+}
+
+function tryListen(port: number, host: string): Promise<NodeJS.ErrnoException | null> {
+  return new Promise((resolve) => {
+    const probe = createServer();
+    probe.once('error', (error: NodeJS.ErrnoException) => {
+      resolve(error);
+    });
+    probe.listen(port, host, () => {
+      probe.close(() => {
+        resolve(null);
+      });
+    });
+  });
+}
+
+/**
+ * Fails, naming the port, when anything holds it on loopback or on all interfaces. On Windows
+ * a server on all interfaces can bind beside one on 127.0.0.1, and the browser would then
+ * reach the other one.
+ */
+export async function assertPortFree(port: number): Promise<void> {
+  for (const host of ['127.0.0.1', '::']) {
+    const error = await tryListen(port, host);
+    if (error?.code === 'EADDRINUSE') {
+      throw new Error(`Port ${port} is already in use: stop whatever holds it, then run again.`);
+    }
+  }
 }

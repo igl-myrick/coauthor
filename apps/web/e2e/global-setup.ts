@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { createCollabServer } from '@coauthor/server';
 import {
   ADMIN_DATABASE_URL,
+  assertPortFree,
   checkLocalDatabase,
   createConfirmedUser,
   enableLocalLogin,
@@ -29,6 +30,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   const users: TestUsers = { ana: await newUser('Ana E2E'), ben: await newUser('Ben E2E') };
   process.env[USERS_ENV] = JSON.stringify(users);
 
+  await assertPortFree(E2E_COLLAB_PORT);
   const server = createCollabServer({
     databaseUrl: serverDatabaseUrlFor(ADMIN_DATABASE_URL),
     supabaseUrl: localProject().supabaseUrl,

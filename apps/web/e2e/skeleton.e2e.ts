@@ -34,11 +34,12 @@ test('A shares a document with B and both edit it live', async ({ browser }) => 
   await expect(withAccess.getByRole('listitem').filter({ hasText: ben.displayName })).toContainText(
     'Editor',
   );
+  // The grant has reached the server (checked while the dialog, and so the list, is open).
+  await expect(withAccess.getByText('Waiting to sync')).toHaveCount(0, { timeout: ONE_SYNC });
   await dialog.getByRole('button', { name: 'Close' }).click();
 
-  // Everything A did has reached the server before B looks.
+  // A's content has reached the collab server before B looks.
   await expect(pageA.getByText('Saved', { exact: true })).toBeVisible({ timeout: ONE_SYNC });
-  await expect(withAccess.getByText('Waiting to sync')).toHaveCount(0);
 
   // B finds the document and sees A's line.
   await signIn(pageB, ben);
