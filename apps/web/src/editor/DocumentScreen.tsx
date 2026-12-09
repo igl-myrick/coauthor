@@ -9,6 +9,7 @@ import { displayTitle } from '../documents/display-title';
 import { ContentEditor } from './ContentEditor';
 import { DocumentBanner, type BannerKind } from './DocumentBanner';
 import { DocumentHeader } from './DocumentHeader';
+import { DocumentStatus } from './DocumentStatus';
 import { TitleField } from './TitleField';
 import { useContentLease } from './use-content-lease';
 import './DocumentScreen.css';
@@ -77,6 +78,7 @@ export function DocumentScreen({
           editable={rules.titleEditable}
           onEnter={() => editor?.commands.focus('start')}
         />
+        <DocumentStatus connection={connection} loaded={lease.content.status === 'loaded'} />
       </DocumentHeader>
       <div className="document-body">
         {rules.banners.map((kind) => (

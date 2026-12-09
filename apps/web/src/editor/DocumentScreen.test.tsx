@@ -149,6 +149,21 @@ test.each(['forbidden', 'trashed'] as const)('refused %s locks an owner too', as
   expect(area.textContent).toBe('Body text');
 });
 
+test('the header says where the connection stands', async () => {
+  const document = await putDocument(db);
+  await openEditable(document);
+  const statusLine = () =>
+    screen.getAllByRole('status').find((region) => region.classList.contains('document-status'));
+  setState(document.id, { kind: 'connected', readOnly: false, synced: true, unsyncedChanges: 0 });
+  await waitFor(() => {
+    expect(statusLine()?.textContent).toBe('Saved');
+  });
+  setState(document.id, { kind: 'offline' });
+  await waitFor(() => {
+    expect(statusLine()?.textContent).toBe('Offline · changes saved on this device');
+  });
+});
+
 test('refused invalid_name is read-only with no banner', async () => {
   const document = await putDocument(db);
   const area = await openEditable(document);
