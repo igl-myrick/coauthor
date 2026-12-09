@@ -1,0 +1,40 @@
+.share-dialog {
+  width: min(32rem, calc(100vw - 2 * var(--ply-space)));
+  max-height: calc(100vh - 2 * var(--ply-space-lg));
+  padding: var(--ply-space-lg);
+  border: 1px solid var(--co-border-strong);
+  border-radius: var(--ply-radius-lg);
+  background: var(--ply-bg-surface);
+  color: var(--ply-color-body);
+}
+
+.share-dialog[data-layout='phone'] {
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.share-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ply-space-sm);
+  margin-block-end: var(--ply-space);
+}
+
+.share-dialog-header h2 {
+  margin: 0;
+  overflow: hidden;
+  font-size: 1.125rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.share-dialog h3 {
+  margin: var(--ply-space) 0 var(--ply-space-sm);
+  font-size: 0.875rem;
+}

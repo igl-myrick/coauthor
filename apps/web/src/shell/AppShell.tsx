@@ -5,6 +5,7 @@ import { NewDocumentButton } from '../documents/NewDocumentButton';
 import { AccountMenu } from './AccountMenu';
 import { useLayout } from './layout';
 import { PhoneNavigation } from './PhoneNavigation';
+import { ShareDialog } from '../sharing/ShareDialog';
 import { Rail } from './Rail';
 import './AppShell.css';
 
@@ -28,6 +29,7 @@ export function AppShell() {
     return (
       <div className="app-shell" data-layout="phone">
         <PhoneNavigation account={<AccountMenu collapsed={false} />}>{main}</PhoneNavigation>
+        <ShareDialog />
       </div>
     );
   }
@@ -43,6 +45,7 @@ export function AppShell() {
         account={<AccountMenu collapsed={collapsed} />}
       />
       {main}
+      <ShareDialog />
     </div>
   );
 }
