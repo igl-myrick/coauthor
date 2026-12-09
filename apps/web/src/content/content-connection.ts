@@ -169,9 +169,10 @@ export function createContentConnection(options: {
     },
     close() {
       if (closed) return;
+      // First, so nothing the teardown triggers can change the state.
+      closed = true;
       clearRetry();
       dropProvider();
-      closed = true;
       listeners.clear();
     },
   };

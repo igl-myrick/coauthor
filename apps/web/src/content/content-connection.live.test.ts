@@ -63,7 +63,11 @@ function connect(
   socket: HocuspocusProviderWebsocket,
   documentId: string,
   getToken: () => Promise<string | null>,
-  options: { doc?: Y.Doc; onOutdated?: (version: number) => void } = {},
+  options: {
+    doc?: Y.Doc;
+    onOutdated?: (version: number) => void;
+    retryDelays?: readonly number[];
+  } = {},
 ): { connection: ContentConnection; doc: Y.Doc } {
   const doc = options.doc ?? new Y.Doc();
   const connection = createContentConnection({
@@ -72,7 +76,7 @@ function connect(
     socket,
     getToken,
     onOutdated: options.onOutdated ?? (() => {}),
-    retryDelays: [50, 100],
+    retryDelays: options.retryDelays ?? [50, 100],
   });
   cleanups.push(() => {
     connection.close();
@@ -173,14 +177,24 @@ test.each([
     await trashDocument(documentId);
   }
   const socket = socketTo(port);
-  const { connection } = connect(socket, documentId, tokenOf(other));
+  const getToken = vi.fn(tokenOf(other));
+  const { connection } = connect(socket, documentId, getToken);
   connection.start();
   expect(await until(connection, (s) => s.kind === 'refused')).toEqual({ kind: 'refused', reason });
+  const tokenCalls = getToken.mock.calls.length;
 
-  // A reconnecting socket must not try again.
+  // A reconnecting socket must not try again: a provider still attached would authenticate
+  // again, asking for a token. (`connect` does nothing until the close has landed.)
   socket.disconnect();
+  await vi.waitFor(() => {
+    expect(socket.status).toBe('disconnected');
+  });
   void socket.connect();
+  await vi.waitFor(() => {
+    expect(socket.status).toBe('connected');
+  });
   await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(getToken).toHaveBeenCalledTimes(tokenCalls);
   expect(connection.getState()).toEqual({ kind: 'refused', reason });
   connection.start();
   expect(connection.getState()).toEqual({ kind: 'refused', reason });
@@ -283,7 +297,10 @@ test.each([
     second.doc.getText('t').insert(0, text);
   } else if (path === 'paused by a refused token, then started') {
     let token = 'garbage';
-    const { connection, doc } = connect(socket, documentId, () => Promise.resolve(token));
+    // A long retry delay, so `start` is what reconnects.
+    const { connection, doc } = connect(socket, documentId, () => Promise.resolve(token), {
+      retryDelays: [60_000],
+    });
     connection.start();
     await until(connection, (s) => s.kind === 'paused');
     token = owner.token;
