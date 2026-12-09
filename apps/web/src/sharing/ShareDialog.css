@@ -1,0 +1,132 @@
+.share-dialog {
+  width: min(32rem, calc(100vw - 2 * var(--ply-space)));
+  max-height: calc(100vh - 2 * var(--ply-space-lg));
+  /* The body carries the padding, so the dialog element is hit only on its backdrop. */
+  padding: 0;
+  border: 1px solid var(--co-border-strong);
+  border-radius: var(--ply-radius-lg);
+  background: var(--ply-bg-surface);
+  color: var(--ply-color-body);
+}
+
+.share-dialog[data-layout='phone'] {
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.share-dialog-body {
+  box-sizing: border-box;
+  min-height: 100%;
+  padding: var(--ply-space-lg);
+}
+
+.share-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ply-space-sm);
+  margin-block-end: var(--ply-space);
+}
+
+.share-dialog-header h2 {
+  margin: 0;
+  overflow: hidden;
+  font-size: 1.125rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.share-dialog h3 {
+  margin: var(--ply-space) 0 var(--ply-space-sm);
+  font-size: 0.875rem;
+}
+
+.share-dialog-search {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--ply-space-sm);
+}
+
+.share-dialog-field {
+  flex: 1;
+  min-width: 0;
+}
+
+.share-dialog-search label {
+  display: block;
+  margin-block-end: var(--ply-space-xs);
+  font-size: 0.875rem;
+}
+
+.share-dialog-search input,
+.share-dialog-search select {
+  width: 100%;
+}
+
+.share-dialog-note {
+  margin: var(--ply-space-sm) 0 0;
+  color: var(--ply-color-secondary);
+  font-size: 0.875rem;
+}
+
+.share-dialog-results,
+.share-dialog-people ul {
+  margin: var(--ply-space-sm) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.share-dialog-person {
+  display: flex;
+  align-items: center;
+  gap: var(--ply-space-sm);
+  padding-block: var(--ply-space-xs);
+}
+
+.share-dialog-person-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.share-dialog-person-name,
+.share-dialog-person-email {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.share-dialog-person-email,
+.share-dialog-person-state {
+  color: var(--ply-color-secondary);
+  font-size: 0.875rem;
+}
+
+.share-dialog-person-state[data-tone='danger'] {
+  color: var(--co-danger);
+}
+
+.share-dialog[data-layout='phone'] .share-dialog-search {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.share-dialog-person-role {
+  flex: none;
+  color: var(--ply-color-secondary);
+  font-size: 0.875rem;
+}
+
+.share-dialog-note[data-tone='danger'] {
+  color: var(--co-danger);
+}
+
+.share-dialog-results[data-stale] {
+  opacity: 0.6;
+}

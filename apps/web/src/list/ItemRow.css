@@ -3,7 +3,7 @@
  * shared with the column labels). Phone: two lines, at least 56 px tall.
  */
 .item-row {
-  --item-row-columns: 18px minmax(0, 1fr) minmax(0, 12rem) 9rem;
+  --item-row-columns: 18px minmax(0, 1fr) minmax(0, 12rem) 9rem 32px;
   position: relative;
   display: grid;
   grid-template-columns: var(--item-row-columns);
@@ -74,7 +74,7 @@
 }
 
 .item-row[data-layout='phone'] {
-  grid-template-columns: 18px minmax(0, 1fr);
+  grid-template-columns: 18px minmax(0, 1fr) auto;
   row-gap: 2px;
   min-height: 56px;
 }
@@ -91,4 +91,43 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 13px;
+}
+
+/* Desktop adds the collaborators column between owner and last edited. */
+.item-row[data-collaborators] {
+  --item-row-columns: 18px minmax(0, 1fr) minmax(0, 12rem) 6.5rem 9rem 32px;
+}
+
+.item-row[data-collaborators] .item-row-edited {
+  order: 2;
+}
+
+.item-row-collaborators {
+  display: flex;
+  order: 1;
+  min-width: 0;
+}
+
+.item-row-menu {
+  /* Above the link that covers the row, so the menu never opens the item. */
+  position: relative;
+  z-index: 1;
+  display: flex;
+  justify-content: flex-end;
+  order: 3;
+}
+
+.item-row-badge {
+  order: 4;
+}
+
+.item-row[data-layout='phone'] .item-row-menu {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+}
+
+/* The "⋯" is the row's last column: its popover opens leftward, toward the row. */
+.item-row-menu .menu-popover[data-variant='popover'] {
+  right: 0;
+  left: auto;
 }

@@ -12,6 +12,7 @@ import { memoryStorage, testDatabase } from '../test/render-app';
 import { putDocument } from '../test/seed';
 import { openContentSession } from './content-session';
 import { DocumentScreen } from './DocumentScreen';
+import { UiStoreProvider } from '../UiStoreProvider';
 
 let db: LocalDatabase;
 let userId: Uuid;
@@ -45,14 +46,16 @@ const bannerTexts = () =>
 
 function renderScreen(document: DocumentRecord, role: Role | null = 'owner') {
   return render(
-    <DocumentScreen
-      db={db}
-      content={fake.manager}
-      outdated={outdated}
-      userId={userId}
-      document={document}
-      role={role}
-    />,
+    <UiStoreProvider>
+      <DocumentScreen
+        db={db}
+        content={fake.manager}
+        outdated={outdated}
+        userId={userId}
+        document={document}
+        role={role}
+      />
+    </UiStoreProvider>,
   );
 }
 

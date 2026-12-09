@@ -1,6 +1,7 @@
 import { Check, CloudOff, RefreshCw } from 'lucide-react';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState } from 'react';
 import type { ConnectionState } from '../content/connection-state';
+import { useOnline } from '../net/use-online';
 import './DocumentStatus.css';
 
 export type StatusTone = 'success' | 'syncing' | 'warning';
@@ -42,23 +43,6 @@ export function statusFor(connection: ConnectionState, online: boolean): Status 
     case 'refused':
       return connection.reason === 'invalid_name' ? UNREACHABLE : null;
   }
-}
-
-function subscribeOnline(onChange: () => void): () => void {
-  window.addEventListener('online', onChange);
-  window.addEventListener('offline', onChange);
-  return () => {
-    window.removeEventListener('online', onChange);
-    window.removeEventListener('offline', onChange);
-  };
-}
-
-function useOnline(): boolean {
-  return useSyncExternalStore(
-    subscribeOnline,
-    () => navigator.onLine,
-    () => true,
-  );
 }
 
 /**

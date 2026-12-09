@@ -9,6 +9,7 @@ import { render, screen } from '@testing-library/react';
 import { expect, test } from 'vitest';
 import type { DocumentListItem } from './all-documents';
 import { DocumentList } from './DocumentList';
+import { UiStoreProvider } from '../UiStoreProvider';
 
 /** Renders the list inside a router of its own: rows hold `Link`s. */
 async function renderList(items: DocumentListItem[] | undefined, query = '') {
@@ -19,7 +20,11 @@ async function renderList(items: DocumentListItem[] | undefined, query = '') {
     routeTree: rootRoute,
     history: createMemoryHistory({ initialEntries: ['/'] }),
   });
-  const view = render(<RouterProvider router={router} />);
+  const view = render(
+    <UiStoreProvider>
+      <RouterProvider router={router} />
+    </UiStoreProvider>,
+  );
   await router.load();
   return view;
 }
@@ -29,6 +34,8 @@ const item = (title: string): DocumentListItem => ({
   title,
   ownerName: 'You',
   lastEdited: null,
+  isOwner: true,
+  collaborators: [],
 });
 
 test('loading is busy and shows no rows', async () => {
@@ -74,4 +81,17 @@ test('rows show owner and last edited', async () => {
   expect(row.textContent).toContain('Owner: You');
   expect(row.textContent).toContain('Last edited: Not edited yet');
   expect(screen.getByRole('list', { name: 'All documents' })).toBeTruthy();
+});
+
+test('rows show their collaborators', async () => {
+  const ben = uuidv7();
+  await renderList([
+    {
+      ...item('Shared'),
+      collaborators: [{ id: ben, person: { id: ben, displayName: 'Ben', avatarUrl: null } }],
+    },
+    item('Alone'),
+  ]);
+  expect(await screen.findByRole('img', { name: 'Collaborators: Ben' })).toBeTruthy();
+  expect(screen.getAllByRole('img', { name: /^Collaborators/ })).toHaveLength(1);
 });

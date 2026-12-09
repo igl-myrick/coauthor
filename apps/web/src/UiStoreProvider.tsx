@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from 'react';
-import { createUiStore, UiStoreContext } from './ui-store';
+import { createUiStore, UiStoreContext, type UiStore } from './ui-store';
 
-// One store per provider, so each app instance (and each test) gets its own.
-export function UiStoreProvider({ children }: { children: ReactNode }) {
-  const [store] = useState(createUiStore);
-  return <UiStoreContext value={store}>{children}</UiStoreContext>;
+// One store per provider, so each app instance (and each test) gets its own. Tests may pass
+// the store to drive it from outside.
+export function UiStoreProvider({ store, children }: { store?: UiStore; children: ReactNode }) {
+  const [own] = useState(() => store ?? createUiStore());
+  return <UiStoreContext value={own}>{children}</UiStoreContext>;
 }

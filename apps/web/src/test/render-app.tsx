@@ -8,6 +8,7 @@ import { createSignInProblemStore } from '../auth/sign-in-problem';
 import { createOutdatedStore } from '../content/outdated-store';
 import { createQueryClient } from '../query-client';
 import { createAppRouter } from '../router';
+import { createUiStore } from '../ui-store';
 import { fakeContentManager } from './fake-content';
 import { fakeSupabase } from './fake-supabase';
 
@@ -57,6 +58,7 @@ export function renderApp(db: LocalDatabase, path: string, supabase = fakeSupaba
     },
     { history: createMemoryHistory({ initialEntries: [path] }) },
   );
-  render(<App router={router} queryClient={createQueryClient()} />);
-  return { router, supabase, signInProblems, sessionStatus, content, outdated };
+  const uiStore = createUiStore();
+  render(<App router={router} queryClient={createQueryClient()} uiStore={uiStore} />);
+  return { router, supabase, signInProblems, sessionStatus, content, outdated, uiStore };
 }
