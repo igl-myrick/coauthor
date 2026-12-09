@@ -73,7 +73,7 @@ The start script (maintainer picked A, 2026-12-08):
 ```ts
 type ContentManager = {
   /** Borrows a document's content. The first borrow opens it; later ones share it. */
-  acquire(documentId: Uuid): ContentLease;
+  acquire(documentId: Uuid, userId: Uuid): ContentLease; // the user it is borrowed for (ruling, Task 6)
   /** Stops every connection and keeps every doc (session dropped, sign-out starting). */
   pause(): void;
   /** Reconnects for this user; for another user, closes everything and adopts the new one. */
@@ -150,12 +150,13 @@ Closing destroys the provider first (detaching it from the shared socket), then 
 
 **When pull removes a document** (purge, revoke, leave): persistence detaches itself (1.2) and the route shows the missing state, which releases the lease. An entry left lingering closes on the refusal the server sends or at the end of the grace period. The doc it holds is no longer persisted, so nothing it receives is saved. **(call)**
 
-**The socket.** It disconnects when no provider is attached (`closeAll`, or the last entry closing) and connects again on the next provider. **(call)**
+**The socket.** It disconnects when the last entry closes and connects again on the next provider. `closeAll`, and a `resume` that closes another user's entries, destroy it instead, and the next connect builds a new one: its queue can hold what closed documents sent while offline, which must not go out on a later session's connection (final review). It stays up while paused. **(call)**
 
 **Session** (call, after the builder check). In this app `SIGNED_OUT` also fires when Supabase drops the session (a refused refresh), and local editing must go on then. So the manager has two operations, and its entries belong to one user:
 
 - **`pause()`** destroys every provider and keeps every doc and lease. Entries show `paused`. Called on `SIGNED_OUT`, and by `signOut` before it tries to clear the device. If `signOut` stops with `UnsyncedChangesError`, the session is still there and `resume()` follows, so the open screen carries on.
-- **`resume(userId)`** recreates providers for eligible entries, but only when `userId` is the user the manager's entries were opened for. Called on `SIGNED_IN` and `TOKEN_REFRESHED`. A different user means the device is being switched (`bindUser` clears it): the manager calls `closeAll()` instead and adopts the new user, so user A's docs are never authenticated with user B's token.
+- **`resume(userId)`** recreates providers for eligible entries, but only entries acquired for `userId`; it closes every entry acquired for anyone else, including entries acquired before the manager had a user (ruling, Task 6). Called on `SIGNED_IN` and on `TOKEN_REFRESHED` for the device's bound user only (`content-auth.ts`, which also hands out a token only for that user). So user A's docs are never authenticated with user B's token.
+- **Starting:** until the app knows the session (before the first `resume` or `pause`), entries read `waiting`, so the status line says "Syncing…" or "Offline", not "Not syncing" (final review).
 - **`closeAll()`** closes every entry, leased or not. Called after `signOut` has cleared the device, and on a user switch; in both cases the signed-in guard has already left the document screen, or is about to. The manager's user is set by `main.tsx` from `onSignedIn(userId)`.
 
 `getToken` reads `supabase.auth.getSession()` and returns `null` without a session; the manager stays `paused` instead of connecting with an empty token.
@@ -173,7 +174,7 @@ Closing destroys the provider first (detaching it from the shared socket), then 
 
 ### The document screen
 
-`DocumentScreen` replaces `useContentSession` with `useContentLease(documentId)` (name: call), which acquires from the manager in an effect, releases on clean-up, and returns the 2.3a content state (`loading`, `loaded` with `doc`, `failed`) plus the connection state. It calls `setOnServer()` once the row has a `changeSeq`.
+`DocumentScreen` replaces `useContentSession` with `useContentLease(manager, documentId, userId)` (name: call), which acquires from the manager in an effect, releases on clean-up, and returns the 2.3a content state (`loading`, `loaded` with `doc`, `failed`) plus the connection state. It calls `setOnServer()` once the row has a `changeSeq`.
 
 **Content editable** when all of: the local role is owner or editor (2.3a), the document isn't trashed (2.3a), the app isn't outdated, the connection isn't `refused`, and the connection isn't `connected` read-only. **The server's read-only answer is final:** it locks the editor even when the local grant says editor. **(The reverse, the server saying read-write while the local grant says viewer, keeps the editor read-only until pull brings the new grant: the local grant is never upgraded by the connection. (call))**
 
@@ -215,7 +216,7 @@ A new `DocumentStatus` component in the header, after the title, with `role="sta
 ### Server start script (`apps/server`)
 
 - **`src/main.ts`**: reads `configFromEnv(process.env)`, creates the server, listens, logs the port, and on `SIGINT`/`SIGTERM` calls `destroy()` (which stores pending changes) and exits. The work is in an exported `startServer(env)` so tests can call it. **(call)**
-- **`vite.config.ts`** builds `src/main.ts` for Node (`build.ssr`), into `dist/main.js`, with `@coauthor/*` packages bundled and everything else external. `vite` is a dev dependency; the built file needs only the server's own runtime dependencies.
+- **`vite.config.ts`** builds `src/main.ts` for Node (`build.ssr`), into `dist/main.js`, with `@coauthor/*` packages bundled, and the server's own npm dependencies external. Workspace packages' own dependencies (Tiptap and ProseMirror, through `@coauthor/editor`) are inlined, since pnpm keeps them out of the server's reach (final review). `vite` is a dev dependency; the built file needs only the server's own runtime dependencies.
 - **Scripts:** `build` (`vite build`), `start` (`node --env-file-if-exists=.env.local dist/main.js`), and `dev`, a small Node script (`scripts/dev.mjs`, plain JavaScript) that runs Vite's build in watch mode and restarts `node dist/main.js` after each rebuild. **(call: one process, no runner package.)** `pnpm dev` at the root then runs the web app and the server together through Turborepo's existing `dev` task.
 - **Local login for `collab_server`:** the `dev` script first runs the same `alter role collab_server login password '<local-only value>'` the test setup runs, against local Supabase only (the URL is the local default, and the script refuses any other host). The statement moves into one shared module both use. **(call)**
 - **`apps/server/.env.example`**: `DATABASE_URL` (as `collab_server` with the local password), `SUPABASE_URL`, `PORT=1234`.
@@ -273,7 +274,7 @@ No migration, no Dexie version block, no `packages/shared` change, no schema cha
 - `unavailable`: a server whose database URL is wrong refuses with `unavailable`; the manager retries on its delay and connects once a working server listens on the same port.
 - Outdated: a manager with `schemaVersion: 0` sets the store's `serverVersion`, and its connection is read-only.
 - Release: a released document with unsynced changes stays open until the server has them, and the server then holds them; one with none closes at once; re-acquiring during the grace period reuses the entry; the order is provider, persistence, doc.
-- `closeAll` destroys every provider and disconnects the socket.
+- `closeAll` destroys every provider and the socket.
 - Token as a function: a reconnect after the token is refreshed authenticates with the new token.
 
 **Outdated store** (jsdom): outdated only while `CONTENT_SCHEMA_VERSION` is lower; persisted across a new store; a `storage` event from another tab updates it; it never lowers the stored version.

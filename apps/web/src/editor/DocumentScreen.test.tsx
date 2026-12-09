@@ -221,7 +221,7 @@ test('a read-write answer never upgrades a local viewer', async () => {
   expect(bannerTexts()).toEqual([VIEWER]);
 });
 
-test('with a content error, a read-only answer shows only the outdated banner', async () => {
+test('with a content error, a read-only answer shows only the outdated banner and locks the title', async () => {
   const document = await putDocument(db);
   const session = openContentSession(db, document.id);
   await session.loaded;
@@ -236,8 +236,12 @@ test('with a content error, a read-only answer shows only the outdated banner', 
 
   await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
   expect(bannerTexts()).toEqual([`${OUTDATED}Update`]);
-  // Outdated, the read-only answer is about the version: the title stays editable.
-  expect(screen.getByRole('textbox', { name: 'Title' })).toBeDefined();
+  // The app itself isn't outdated, so the read-only answer is about the role: the server
+  // would refuse a rename, and the title is locked.
+  await waitFor(() => {
+    expect(screen.getByRole('heading', { level: 1, name: document.title })).toBeDefined();
+  });
+  expect(screen.queryByRole('textbox', { name: 'Title' })).toBeNull();
 });
 
 test('while outdated, a read-only answer shows only the outdated banner', async () => {

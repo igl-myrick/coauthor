@@ -137,8 +137,9 @@ function screenRules({
   const outdated = appOutdated || contentError;
   const contentEditable = localEditable && !outdated && refusal === null && !serverReadOnly;
   // The title is metadata: being outdated doesn't lock it. A read-only answer to an outdated
-  // app is about its version, so the server would still accept a rename.
-  const titleEditable = localEditable && refusal === null && !(serverReadOnly && !outdated);
+  // app (the server's verdict, in the store) is about its version, so the server would still
+  // accept a rename; to an app that only can't read this content, it is about the role.
+  const titleEditable = localEditable && refusal === null && !(serverReadOnly && !appOutdated);
 
   const banners: BannerKind[] = [];
   if (outdated) banners.push('outdated');

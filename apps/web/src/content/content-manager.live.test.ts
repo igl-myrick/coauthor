@@ -1,4 +1,5 @@
 // The app-wide content manager against an in-process collab server and local Supabase.
+import { HocuspocusProviderWebsocket } from '@hocuspocus/provider';
 import { createCollabServer, type CollabServer } from '@coauthor/server';
 import {
   createSignedInUser,
@@ -190,14 +191,20 @@ test('nothing connects before setOnServer, or before resume', async () => {
   await sleep(300);
   expect(lease.getState()).toEqual({ kind: 'waiting' });
 
-  // On the server, but no user yet: paused.
+  // On the server, but no session known yet (the app is starting): waiting, not "Not
+  // syncing". Once the session is known to have ended: paused.
   const unresumed = managerFor(server.port, tokenOf(owner));
   const pausedLease = unresumed.acquire(documentId, owner.id);
-  expect(pausedLease.getState()).toEqual({ kind: 'paused' });
+  expect(pausedLease.getState()).toEqual({ kind: 'waiting' });
   pausedLease.setOnServer();
   await pausedLease.session.loaded;
   await sleep(300);
+  expect(pausedLease.getState()).toEqual({ kind: 'waiting' });
+  const seenPaused: string[] = [];
+  pausedLease.subscribe(() => seenPaused.push(pausedLease.getState().kind));
+  unresumed.pause();
   expect(pausedLease.getState()).toEqual({ kind: 'paused' });
+  expect(seenPaused).toEqual(['paused']);
 
   expect(seen).not.toContain('connecting');
   expect(server.openSockets.size).toBe(0);
@@ -433,6 +440,52 @@ test('the last document closing, then another opening at once, connects', async 
   lease.session.doc.getText('t').insert(0, 'after the socket came back');
   await until(lease, isSettled);
   expect(await serverText(server.port, second)).toContain('after the socket came back');
+});
+
+test('what one user left queued offline never goes out on the next user’s connection', async () => {
+  const first = await startServer();
+  const port = first.port;
+  let currentUser = owner;
+  const manager = managerFor(port, () => Promise.resolve(currentUser.token));
+  const ownersDoc = await seedDocument(owner.id);
+  const lease = await openLive(manager, ownersDoc, owner);
+  await until(lease, isSettled);
+
+  // Offline: the edit waits in the socket's queue.
+  await first.stop();
+  await until(lease, (state) => state.kind === 'offline');
+  lease.session.doc.getText('t').insert(0, 'queued offline');
+  // The provider batches updates; let the batch reach the queue.
+  await sleep(200);
+  manager.closeAll();
+
+  // What goes out from here on. A message starts with its routing key, which holds its
+  // document's ID in plain text.
+  const sent: string[] = [];
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- called with its own `this` below
+  const sendThrough = HocuspocusProviderWebsocket.prototype.send;
+  const send = vi.spyOn(HocuspocusProviderWebsocket.prototype, 'send').mockImplementation(function (
+    this: HocuspocusProviderWebsocket,
+    message: unknown,
+  ) {
+    if (message instanceof Uint8Array) sent.push(new TextDecoder('latin1').decode(message));
+    sendThrough.call(this, message);
+  });
+  cleanups.push(() => {
+    send.mockRestore();
+  });
+
+  // Another user signs in on this device, and the server comes back.
+  currentUser = other;
+  await startServer(port);
+  const othersDoc = await seedDocument(other.id);
+  manager.resume(other.id);
+  const otherLease = manager.acquire(othersDoc, other.id);
+  otherLease.setOnServer();
+  await until(otherLease, isSynced);
+  await sleep(300);
+  expect(sent.some((message) => message.includes(othersDoc))).toBe(true);
+  expect(sent.filter((message) => message.includes(ownersDoc))).toEqual([]);
 });
 
 test('a socket reconnect authenticates with a refreshed token', async () => {

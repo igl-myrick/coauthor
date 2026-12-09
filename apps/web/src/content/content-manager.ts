@@ -56,6 +56,7 @@ type Entry = {
 
 // One object, so `getState` stays stable for useSyncExternalStore while paused.
 const PAUSED: ConnectionState = { kind: 'paused' };
+const WAITING: ConnectionState = { kind: 'waiting' };
 
 export function createContentManager(options: {
   db: LocalDatabase;
@@ -72,6 +73,8 @@ export function createContentManager(options: {
   const entries = new Map<Uuid, Entry>();
   let userId: Uuid | null = null;
   let paused = true;
+  /** Whether the app has said the session ended; until then, at start, it is just not known. */
+  let sessionEnded = false;
   let socket: HocuspocusProviderWebsocket | null = null;
   /** Whether an entry needs the socket up; it is down only when none does. */
   let socketWanted = false;
@@ -102,6 +105,17 @@ export function createContentManager(options: {
   function disconnectSocket(): void {
     socketWanted = false;
     socket?.disconnect();
+  }
+
+  /**
+   * Ends the socket for good; the next connect builds a new one. Its queue can hold what
+   * closed documents sent while offline, which `disconnect` keeps between reconnect attempts,
+   * and none of it may go out on a later session's connection.
+   */
+  function destroySocket(): void {
+    socketWanted = false;
+    socket?.destroy();
+    socket = null;
   }
 
   function notify(entry: Entry): void {
@@ -209,7 +223,7 @@ export function createContentManager(options: {
 
   function closeAll(): void {
     for (const entry of [...entries.values()]) closeEntry(entry);
-    disconnectSocket();
+    destroySocket();
   }
 
   return {
@@ -241,7 +255,9 @@ export function createContentManager(options: {
           if (entry.closed) return PAUSED;
           const state = entry.connection.getState();
           const waits = paused || entry.userId !== userId;
-          return waits && state.kind !== 'refused' ? PAUSED : state;
+          if (!waits || state.kind === 'refused') return state;
+          // Starting, before any session is known: waiting, not "Not syncing".
+          return userId === null && !sessionEnded ? WAITING : PAUSED;
         },
         release() {
           if (released || entry.closed) return;
@@ -251,7 +267,13 @@ export function createContentManager(options: {
       };
     },
     pause() {
-      if (paused) return;
+      const ended = sessionEnded;
+      sessionEnded = true;
+      if (paused) {
+        // At start, no session: what entries show turns from waiting to paused.
+        if (!ended && userId === null) for (const entry of entries.values()) notify(entry);
+        return;
+      }
       paused = true;
       for (const entry of [...entries.values()]) {
         // An entry that never started keeps `waiting` for when the pause ends.
@@ -262,9 +284,15 @@ export function createContentManager(options: {
     resume(next) {
       // Nothing opened for anyone else outlives this, including entries acquired before the
       // manager had a user: `next`'s token must never open them.
+      let closedOthers = false;
       for (const entry of [...entries.values()]) {
-        if (entry.userId !== next) closeEntry(entry);
+        if (entry.userId === next) continue;
+        closeEntry(entry);
+        closedOthers = true;
       }
+      // What they left queued on the socket must not go out with `next`'s session.
+      if (closedOthers) destroySocket();
+      sessionEnded = false;
       // What every remaining entry shows changes when it was paused, or waiting for `next`.
       const shownChanges = paused || userId !== next;
       userId = next;
