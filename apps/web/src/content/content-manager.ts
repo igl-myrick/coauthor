@@ -13,11 +13,15 @@ import { createContentConnection, type ContentConnection } from './content-conne
 import type { OutdatedStore } from './outdated-store';
 
 export type ContentManager = {
-  /** Borrows a document's content. The first borrow opens it; later ones share it. */
-  acquire(documentId: Uuid): ContentLease;
+  /**
+   * Borrows a document's content for `userId`, the device's user. The first borrow opens it;
+   * later ones for the same user share it. It connects only while the manager is resumed
+   * for that user.
+   */
+  acquire(documentId: Uuid, userId: Uuid): ContentLease;
   /** Stops every connection and keeps every doc (session dropped, sign-out starting). */
   pause(): void;
-  /** Reconnects for this user; for another user, closes everything and adopts the new one. */
+  /** Connects this user's documents; closes every document opened for anyone else. */
   resume(userId: Uuid): void;
   /** Closes everything at once (device cleared, user switched, tests). */
   closeAll(): void;
@@ -38,6 +42,8 @@ export const DEFAULT_RELEASE_GRACE_MS = 30_000;
 
 type Entry = {
   readonly documentId: Uuid;
+  /** The user it was opened for; only their token ever connects it. */
+  readonly userId: Uuid;
   readonly session: ContentSession;
   readonly connection: ContentConnection;
   readonly listeners: Set<() => void>;
@@ -103,7 +109,14 @@ export function createContentManager(options: {
   }
 
   function eligible(entry: Entry): boolean {
-    return !paused && !entry.closed && entry.loaded && entry.onServer && !isRefused(entry);
+    return (
+      !paused &&
+      entry.userId === userId &&
+      !entry.closed &&
+      entry.loaded &&
+      entry.onServer &&
+      !isRefused(entry)
+    );
   }
 
   /** Refused for good: not retried while the entry lives, whatever pauses and resumes. */
@@ -147,10 +160,11 @@ export function createContentManager(options: {
     }, releaseGraceMs);
   }
 
-  function openEntry(documentId: Uuid): Entry {
+  function openEntry(documentId: Uuid, owner: Uuid): Entry {
     const session = openContentSession(db, documentId);
     const entry: Entry = {
       documentId,
+      userId: owner,
       session,
       connection: createContentConnection({
         documentId,
@@ -199,8 +213,12 @@ export function createContentManager(options: {
   }
 
   return {
-    acquire(documentId) {
-      const entry = entries.get(documentId) ?? openEntry(documentId);
+    acquire(documentId, owner) {
+      const held = entries.get(documentId);
+      // Held for another user: the device has switched, and that entry is stale.
+      if (held !== undefined && held.userId !== owner) closeEntry(held);
+      const entry =
+        held !== undefined && held.userId === owner ? held : openEntry(documentId, owner);
       if (entry.closeTimer !== null) clearTimeout(entry.closeTimer);
       entry.closeTimer = null;
       entry.leases += 1;
@@ -222,7 +240,8 @@ export function createContentManager(options: {
           // A closed entry's session ended (closeAll, another user): its last state is stale.
           if (entry.closed) return PAUSED;
           const state = entry.connection.getState();
-          return paused && state.kind !== 'refused' ? PAUSED : state;
+          const waits = paused || entry.userId !== userId;
+          return waits && state.kind !== 'refused' ? PAUSED : state;
         },
         release() {
           if (released || entry.closed) return;
@@ -241,13 +260,18 @@ export function createContentManager(options: {
       }
     },
     resume(next) {
-      if (userId !== null && userId !== next) closeAll();
+      // Nothing opened for anyone else outlives this, including entries acquired before the
+      // manager had a user: `next`'s token must never open them.
+      for (const entry of [...entries.values()]) {
+        if (entry.userId !== next) closeEntry(entry);
+      }
+      // What every remaining entry shows changes when it was paused, or waiting for `next`.
+      const shownChanges = paused || userId !== next;
       userId = next;
-      const wasPaused = paused;
       paused = false;
       // Also when not paused: a connection paused by a refused token starts again now.
       for (const entry of [...entries.values()]) {
-        if (wasPaused) notify(entry);
+        if (shownChanges) notify(entry);
         startIfEligible(entry);
       }
     },

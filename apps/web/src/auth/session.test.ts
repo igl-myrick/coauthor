@@ -231,7 +231,9 @@ describe('signOut', () => {
     const { content, calls } = recordingContent();
     db.close();
 
-    await expect(signOut(supabase.client, db, content, userId)).rejects.toBeDefined();
+    await expect(signOut(supabase.client, db, content, userId)).rejects.toMatchObject({
+      name: 'DatabaseClosedError',
+    });
 
     expect(supabase.auth.signOut).not.toHaveBeenCalled();
     expect(calls).toEqual(['pause', `resume:${userId}`]);

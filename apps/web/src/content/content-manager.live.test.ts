@@ -149,7 +149,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Opens `documentId` on a fresh device and resolves once it is synced with the server. */
 async function openLive(manager: ContentManager, documentId: string, user: User) {
-  const lease = manager.acquire(documentId);
+  const lease = manager.acquire(documentId, user.id);
   lease.setOnServer();
   manager.resume(user.id);
   await until(lease, isSynced);
@@ -182,7 +182,7 @@ test('nothing connects before setOnServer, or before resume', async () => {
   const documentId = await seedDocument(owner.id);
 
   const manager = managerFor(server.port, tokenOf(owner));
-  const lease = manager.acquire(documentId);
+  const lease = manager.acquire(documentId, owner.id);
   const seen: string[] = [];
   lease.subscribe(() => seen.push(lease.getState().kind));
   manager.resume(owner.id);
@@ -192,7 +192,7 @@ test('nothing connects before setOnServer, or before resume', async () => {
 
   // On the server, but no user yet: paused.
   const unresumed = managerFor(server.port, tokenOf(owner));
-  const pausedLease = unresumed.acquire(documentId);
+  const pausedLease = unresumed.acquire(documentId, owner.id);
   expect(pausedLease.getState()).toEqual({ kind: 'paused' });
   pausedLease.setOnServer();
   await pausedLease.session.loaded;
@@ -211,8 +211,8 @@ test('a second acquire shares the same doc', async () => {
   const { port } = await startServer();
   const documentId = await seedDocument(owner.id);
   const manager = managerFor(port, tokenOf(owner));
-  const first = manager.acquire(documentId);
-  const second = manager.acquire(documentId);
+  const first = manager.acquire(documentId, owner.id);
+  const second = manager.acquire(documentId, owner.id);
   expect(second.session.doc).toBe(first.session.doc);
 
   // Releasing one lease keeps the doc for the other.
@@ -246,7 +246,7 @@ test('released with nothing unsynced, a document closes at once', async () => {
   expect(lease.session.doc.isDestroyed).toBe(true);
 
   // Never connected at all, it closes at once too.
-  const waiting = manager.acquire(await seedDocument(owner.id));
+  const waiting = manager.acquire(await seedDocument(owner.id), owner.id);
   waiting.release();
   expect(waiting.session.doc.isDestroyed).toBe(true);
 });
@@ -259,7 +259,7 @@ test('acquired again while it lingers, a document is the same doc and stays open
 
   lease.session.doc.getText('t').insert(0, 'kept');
   lease.release();
-  const again = manager.acquire(documentId);
+  const again = manager.acquire(documentId, owner.id);
   expect(again.session.doc).toBe(lease.session.doc);
 
   // Past both the sync and the grace period, it is still open.
@@ -296,7 +296,7 @@ test('resume for another user closes the first user’s documents and connects n
   let token = owner.token;
   const manager = managerFor(server.port, () => Promise.resolve(token));
   const lease = await openLive(manager, documentId, owner);
-  const notStarted = manager.acquire(await seedDocument(owner.id));
+  const notStarted = manager.acquire(await seedDocument(owner.id), owner.id);
 
   manager.pause();
   token = other.token;
@@ -312,6 +312,46 @@ test('resume for another user closes the first user’s documents and connects n
   // The new user's own documents connect.
   const theirs = await seedDocument(other.id);
   await openLive(manager, theirs, other);
+});
+
+// From Task 7 the document screen acquires as it mounts, before the session has a user:
+// if the session that then signs in is someone else's, their token must not open it.
+test('resume for another user closes documents acquired before any resume, and connects none', async () => {
+  const server = await startServer();
+  const documentId = await seedDocument(owner.id);
+  // The other user could open it: a connection with their token would be admitted.
+  await seedGrant(documentId, other.id, 'editor');
+  const manager = managerFor(server.port, tokenOf(other));
+  const lease = manager.acquire(documentId, owner.id);
+  lease.setOnServer();
+  await lease.session.loaded;
+
+  manager.resume(other.id);
+  expect(lease.session.doc.isDestroyed).toBe(true);
+  expect(lease.getState()).toEqual({ kind: 'paused' });
+
+  await sleep(300);
+  expect(server.asked).toEqual([]);
+  expect(server.admitted).toEqual([]);
+});
+
+test('a document acquired for a user the manager is not resumed for waits for that user', async () => {
+  const server = await startServer();
+  const documentId = await seedDocument(owner.id);
+  let token = other.token;
+  const manager = managerFor(server.port, () => Promise.resolve(token));
+  manager.resume(other.id);
+  const lease = manager.acquire(documentId, owner.id);
+  lease.setOnServer();
+  await lease.session.loaded;
+  await sleep(300);
+  expect(lease.getState()).toEqual({ kind: 'paused' });
+  expect(server.asked).toEqual([]);
+
+  token = owner.token;
+  manager.resume(owner.id);
+  await until(lease, isSynced);
+  expect(server.admitted).toEqual([{ documentName: `doc:${documentId}`, userId: owner.id }]);
 });
 
 test('closeAll closes every doc and the socket', async () => {
@@ -337,7 +377,7 @@ test('a refused document stays refused across pause and resume', async () => {
   const server = await startServer();
   const documentId = await seedDocument(owner.id);
   const manager = managerFor(server.port, tokenOf(other));
-  const lease = manager.acquire(documentId);
+  const lease = manager.acquire(documentId, other.id);
   lease.setOnServer();
   manager.resume(other.id);
   await until(lease, (s) => s.kind === 'refused');
@@ -355,7 +395,7 @@ test('without a token a document stays paused, and connects once there is one', 
   const documentId = await seedDocument(owner.id);
   let token: string | null = null;
   const manager = managerFor(server.port, () => Promise.resolve(token));
-  const lease = manager.acquire(documentId);
+  const lease = manager.acquire(documentId, owner.id);
   lease.setOnServer();
   manager.resume(owner.id);
   await lease.session.loaded;
@@ -384,7 +424,7 @@ test('the last document closing, then another opening at once, connects', async 
   const [serverSide] = server.openSockets;
   serverSide?.pause();
   first.release();
-  const lease = manager.acquire(second);
+  const lease = manager.acquire(second, owner.id);
   lease.setOnServer();
   await lease.session.loaded;
   await sleep(100);

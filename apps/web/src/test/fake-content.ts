@@ -1,6 +1,8 @@
 // A content manager for UI tests: real content (so the editor loads and saves as in the
 // app), no collab server. Tests drive each document's connection state with `setState` and
-// read what the app asked of the manager from `calls` and `onServerCalls`.
+// read what the app asked of the manager from `calls` and `onServerCalls`. Like the real
+// manager, documents belong to the user they were acquired for, and a resume for another
+// user closes them; `pause` only records.
 import type { Uuid } from '@coauthor/shared';
 import type { LocalDatabase } from '@coauthor/sync';
 import type { ConnectionState } from '../content/connection-state';
@@ -8,6 +10,7 @@ import type { ContentLease, ContentManager } from '../content/content-manager';
 import { openContentSession, type ContentSession } from '../editor/content-session';
 
 type Entry = {
+  readonly userId: Uuid;
   readonly session: ContentSession;
   readonly listeners: Set<() => void>;
   state: ConnectionState;
@@ -36,11 +39,17 @@ export function fakeContentManager(db: LocalDatabase): {
   }
 
   const manager: ContentManager = {
-    acquire(documentId): ContentLease {
+    acquire(documentId, userId): ContentLease {
       calls.push(`acquire:${documentId}`);
       let entry = entries.get(documentId);
+      // As the real manager: an entry held for another user is stale, and closes.
+      if (entry !== undefined && entry.userId !== userId) {
+        close(documentId, entry);
+        entry = undefined;
+      }
       if (entry === undefined) {
         entry = {
+          userId,
           session: openContentSession(db, documentId),
           listeners: new Set(),
           state: WAITING,
@@ -80,6 +89,10 @@ export function fakeContentManager(db: LocalDatabase): {
     },
     resume(userId) {
       calls.push(`resume:${userId}`);
+      // As the real manager: nothing opened for another user outlives a resume.
+      for (const [documentId, entry] of [...entries]) {
+        if (entry.userId !== userId) close(documentId, entry);
+      }
     },
     closeAll() {
       calls.push('closeAll');
