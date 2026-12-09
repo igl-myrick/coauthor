@@ -9,18 +9,36 @@ export type UiState = {
   shareDocumentId: Uuid | null;
   openShare: (id: Uuid) => void;
   closeShare: () => void;
+  /**
+   * A New document press is in progress. Shared by every New document button, so pressing
+   * one and then another before the first finishes creates one document.
+   */
+  creatingDocument: boolean;
+  /** Claims the create; `false` when one is already in progress. */
+  startCreatingDocument: () => boolean;
+  finishCreatingDocument: () => void;
 };
 
 export type UiStore = StoreApi<UiState>;
 
 export function createUiStore(): UiStore {
-  return createStore<UiState>()((set) => ({
+  return createStore<UiState>()((set, get) => ({
     shareDocumentId: null,
     openShare: (id) => {
       set({ shareDocumentId: id });
     },
     closeShare: () => {
       set({ shareDocumentId: null });
+    },
+    creatingDocument: false,
+    // Reads and sets the store synchronously, so a second press in the same tick sees it.
+    startCreatingDocument: () => {
+      if (get().creatingDocument) return false;
+      set({ creatingDocument: true });
+      return true;
+    },
+    finishCreatingDocument: () => {
+      set({ creatingDocument: false });
     },
   }));
 }
