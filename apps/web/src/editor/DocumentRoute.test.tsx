@@ -1,0 +1,259 @@
+import 'fake-indexeddb/auto';
+import { CONTENT_FIELD } from '@coauthor/editor';
+import { openContentSession } from './content-session';
+import { uuidv7, type Role, type Uuid } from '@coauthor/shared';
+import { bindUser, createDocument, purgeDocument, type LocalDatabase } from '@coauthor/sync';
+import type { Editor } from '@tiptap/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import * as Y from 'yjs';
+import { installMatchMedia } from '../test/match-media';
+import { renderApp, testDatabase } from '../test/render-app';
+import { putDocument, putGrant } from '../test/seed';
+
+let db: LocalDatabase;
+let userId: Uuid;
+
+beforeEach(async () => {
+  db = testDatabase();
+  userId = uuidv7();
+  await bindUser(db, userId);
+});
+
+afterEach(async () => {
+  await db.delete();
+});
+
+const path = (id: Uuid) => `/documents/${id}`;
+const VIEWER = 'You can view this document';
+const COMMENTER = 'You can view and comment on this document';
+const OUTDATED = 'Update coauthor to keep editing';
+
+/** The editor's editable area; its accessible name is the document's display title. */
+const editorArea = (name: string) => screen.findByRole('textbox', { name });
+const editorOf = (area: HTMLElement) => (area as HTMLElement & { editor: Editor }).editor;
+// The document's banners, not the app's other status regions (the rail's status line).
+const bannerTexts = () =>
+  screen
+    .queryAllByRole('status')
+    .filter((region) => region.classList.contains('document-banner'))
+    .map((banner) => banner.textContent);
+
+async function sharedDocument(role: Role, title = 'Notes') {
+  const doc = await putDocument(db, { title });
+  await putGrant(db, doc.id, uuidv7(), 'owner');
+  await putGrant(db, doc.id, userId, role);
+  return doc;
+}
+
+/** Writes content to a document's stored content, as another session would. */
+async function storeContent(documentId: Uuid, write: (doc: Y.Doc) => void) {
+  const session = openContentSession(db, documentId);
+  await session.loaded;
+  write(session.doc);
+  session.close();
+}
+
+test('a new document opens editable with no banner', async () => {
+  const id = await createDocument(db, { title: '' });
+  renderApp(db, path(id));
+
+  const area = await editorArea('Untitled document');
+  await waitFor(() => {
+    expect(area.getAttribute('contenteditable')).toBe('true');
+  });
+  expect(screen.getByRole('textbox', { name: 'Title' })).toBeDefined();
+  expect(bannerTexts()).toEqual([]);
+});
+
+test('typed text is there after leaving and coming back', async () => {
+  const id = await createDocument(db, { title: 'Plan' });
+  const { router } = renderApp(db, path(id));
+  const area = await editorArea('Plan');
+  await waitFor(() => {
+    expect(area.getAttribute('contenteditable')).toBe('true');
+  });
+  act(() => {
+    editorOf(area).commands.insertContent('Remember this');
+  });
+
+  await act(() => router.navigate({ to: '/' }));
+  await screen.findByRole('heading', { level: 1, name: 'All documents' });
+  await act(() => router.navigate({ to: '/documents/$documentId', params: { documentId: id } }));
+
+  await waitFor(async () => {
+    expect((await editorArea('Plan')).textContent).toBe('Remember this');
+  });
+});
+
+test.each([
+  ['owner', true, []],
+  ['editor', true, []],
+  ['commenter', false, [COMMENTER]],
+  ['viewer', false, [VIEWER]],
+] as const)('a %s gets the right editor, title and banner', async (role, editable, banners) => {
+  const doc = await sharedDocument(role);
+  renderApp(db, path(doc.id));
+
+  const area = await editorArea('Notes');
+  await waitFor(() => {
+    expect(area.getAttribute('contenteditable')).toBe(String(editable));
+  });
+  if (editable) {
+    expect(screen.getByRole('textbox', { name: 'Title' })).toBeDefined();
+  } else {
+    expect(screen.getByRole('heading', { level: 1, name: 'Notes' })).toBeDefined();
+  }
+  expect(bannerTexts()).toEqual(banners);
+});
+
+test('no grant on this device is read-only with no banner', async () => {
+  const doc = await putDocument(db);
+  renderApp(db, path(doc.id));
+  const area = await editorArea('Notes');
+  await waitFor(() => {
+    expect(area.getAttribute('contenteditable')).toBe('false');
+  });
+  expect(bannerTexts()).toEqual([]);
+});
+
+test('a role lowered while open turns the editor read-only', async () => {
+  const doc = await sharedDocument('editor');
+  renderApp(db, path(doc.id));
+  const area = await editorArea('Notes');
+  await waitFor(() => {
+    expect(area.getAttribute('contenteditable')).toBe('true');
+  });
+
+  await act(() => db.accessGrants.update(['document', doc.id, 'user', userId], { role: 'viewer' }));
+
+  await waitFor(() => {
+    expect(area.getAttribute('contenteditable')).toBe('false');
+  });
+  expect(bannerTexts()).toEqual([VIEWER]);
+});
+
+test('going straight from one document to another binds the new one', async () => {
+  const first = await createDocument(db, { title: 'First' });
+  const second = await createDocument(db, { title: 'Second' });
+  await storeContent(second, (doc) => {
+    const paragraph = new Y.XmlElement('paragraph');
+    paragraph.insert(0, [new Y.XmlText('Second body')]);
+    doc.getXmlFragment(CONTENT_FIELD).insert(0, [paragraph]);
+  });
+  const { router } = renderApp(db, path(first));
+  const firstArea = await editorArea('First');
+  await waitFor(() => {
+    expect(firstArea.getAttribute('contenteditable')).toBe('true');
+  });
+  act(() => {
+    editorOf(firstArea).commands.insertContent('First body');
+  });
+
+  await act(() =>
+    router.navigate({ to: '/documents/$documentId', params: { documentId: second } }),
+  );
+
+  await waitFor(async () => {
+    expect((await editorArea('Second')).textContent).toBe('Second body');
+  });
+  let stored = '';
+  await storeContent(second, (doc) => {
+    stored = doc.getXmlFragment(CONTENT_FIELD).toJSON();
+  });
+  expect(stored).not.toContain('First body');
+});
+
+test('an unknown document is not on this device', async () => {
+  renderApp(db, path(uuidv7()));
+  expect(await screen.findByText("This document isn't on this device.")).toBeDefined();
+});
+
+test('a purged document is not on this device', async () => {
+  const doc = await putDocument(db, { purgedAt: '2026-12-02T09:00:00.000Z' });
+  await putGrant(db, doc.id, userId, 'owner');
+  renderApp(db, path(doc.id));
+  expect(await screen.findByText("This document isn't on this device.")).toBeDefined();
+});
+
+test('a trashed document is read-only for its owner and closed to others', async () => {
+  const deleted = { deletedAt: '2026-12-02T09:00:00.000Z', deletedBy: userId };
+  const owned = await putDocument(db, { ...deleted, title: 'Mine' });
+  await putGrant(db, owned.id, userId, 'owner');
+  const shared = await putDocument(db, { ...deleted, title: 'Theirs' });
+  await putGrant(db, shared.id, uuidv7(), 'owner');
+  await putGrant(db, shared.id, userId, 'editor');
+
+  const { router } = renderApp(db, path(owned.id));
+  const area = await editorArea('Mine');
+  await waitFor(() => {
+    expect(area.getAttribute('contenteditable')).toBe('false');
+  });
+  expect(bannerTexts()).toEqual([]);
+
+  await act(() =>
+    router.navigate({ to: '/documents/$documentId', params: { documentId: shared.id } }),
+  );
+  expect(await screen.findByText('This document is in Trash.')).toBeDefined();
+  expect(screen.queryByRole('textbox', { name: 'Theirs' })).toBeNull();
+});
+
+test('a document removed while open shows that it is gone, without an error', async () => {
+  const errors = vi.spyOn(console, 'error');
+  const id = await createDocument(db, { title: 'Doomed' });
+  renderApp(db, path(id));
+  await editorArea('Doomed');
+
+  await act(() => purgeDocument(db, id));
+
+  expect(await screen.findByText("This document isn't on this device.")).toBeDefined();
+  expect(screen.queryByRole('textbox', { name: 'Doomed' })).toBeNull();
+  expect(errors).not.toHaveBeenCalled();
+  errors.mockRestore();
+});
+
+test('content this app cannot read shows the update banner first', async () => {
+  const doc = await sharedDocument('viewer');
+  await storeContent(doc.id, (content) => {
+    content.getXmlFragment(CONTENT_FIELD).insert(0, [new Y.XmlElement('callout')]);
+  });
+  renderApp(db, path(doc.id));
+
+  await waitFor(() => {
+    expect(bannerTexts()).toEqual([OUTDATED, VIEWER]);
+  });
+});
+
+test('on a phone the document header is the one top bar', async () => {
+  installMatchMedia(false, 375);
+  const id = await createDocument(db, { title: 'Pocket' });
+  renderApp(db, path(id));
+  await editorArea('Pocket');
+
+  const header = screen.getByRole('banner');
+  const buttons = screen.getAllByRole('button', { name: 'Open navigation' });
+  expect(buttons).toHaveLength(1);
+  expect(within(header).getByRole('button', { name: 'Open navigation' })).toBe(buttons[0]);
+  expect(within(header).getByRole('textbox', { name: 'Title' })).toBeDefined();
+
+  fireEvent.click(buttons[0] as HTMLElement);
+  expect(screen.getByRole('navigation', { name: 'Main' })).toBeDefined();
+});
+
+test.each([
+  ['a missing document', "This document isn't on this device."],
+  ['a trashed document of someone else', 'This document is in Trash.'],
+])('on a phone %s still has the menu button', async (_label, message) => {
+  installMatchMedia(false, 375);
+  let id: Uuid = uuidv7();
+  if (message === 'This document is in Trash.') {
+    const doc = await putDocument(db, { deletedAt: '2026-12-02T09:00:00.000Z' });
+    await putGrant(db, doc.id, uuidv7(), 'owner');
+    await putGrant(db, doc.id, userId, 'editor');
+    id = doc.id;
+  }
+  renderApp(db, path(id));
+  expect(await screen.findByText(message)).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
+  expect(screen.getByRole('link', { name: 'All documents' })).toBeDefined();
+});

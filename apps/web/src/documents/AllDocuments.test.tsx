@@ -76,7 +76,9 @@ test('a row opens its document', async () => {
   await waitFor(() => {
     expect(router.state.location.pathname).toBe(`/documents/${id}`);
   });
-  expect(await screen.findByRole('heading', { level: 1, name: 'Untitled document' })).toBeTruthy();
+  // The owner gets the document screen: the title field and the editor.
+  expect(await screen.findByRole('textbox', { name: 'Title' })).toBeTruthy();
+  expect(await screen.findByRole('textbox', { name: 'Untitled document' })).toBeTruthy();
 });
 
 test('an unknown document id says so', async () => {

@@ -1,0 +1,137 @@
+import type { Uuid } from '@coauthor/shared';
+import { renameDocument, type LocalDatabase } from '@coauthor/sync';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { displayTitle } from '../documents/display-title';
+import './TitleField.css';
+
+/** How long after the last keystroke the title is written. */
+export const RENAME_DELAY_MS = 500;
+
+/** The `documents.title` limit (`char_length(title) <= 500`). */
+const MAX_TITLE_LENGTH = 500;
+
+/**
+ * The document's title: an input for editors and owners, a heading otherwise. A rename is
+ * written through `packages/sync` after a pause in typing, and at once on blur, Enter and
+ * unmount, so one burst of typing queues one change rather than one per keystroke.
+ */
+export function TitleField({
+  db,
+  documentId,
+  title,
+  editable,
+  onEnter,
+}: {
+  db: LocalDatabase;
+  documentId: Uuid;
+  /** The document row's current title. */
+  title: string;
+  editable: boolean;
+  onEnter?: () => void;
+}) {
+  // What the user typed and hasn't seen stored yet; `null` shows the row's title.
+  const [draft, setDraft] = useState<string | null>(null);
+  const [focused, setFocused] = useState(false);
+  const [seenTitle, setSeenTitle] = useState(title);
+  const [seenEditable, setSeenEditable] = useState(editable);
+  const pending = useRef<{ value: string; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const latest = useRef({ db, documentId, title });
+  useEffect(() => {
+    latest.current = { db, documentId, title };
+  }, [db, documentId, title]);
+
+  /** Writes what is waiting; returns whether a rename was sent. */
+  const flush = (): boolean => {
+    const write = pending.current;
+    if (write === null) return false;
+    clearTimeout(write.timer);
+    pending.current = null;
+    const { db: database, documentId: id, title: stored } = latest.current;
+    if (write.value === stored) return false;
+    renameDocument(database, id, write.value).catch((error: unknown) => {
+      // Signed out in another tab: the signed-in guard takes over. The typed value stays.
+      console.warn('Renaming the document failed', error);
+    });
+    return true;
+  };
+
+  // Leaving the page writes what is still waiting.
+  useEffect(
+    () => () => {
+      flush();
+    },
+    [],
+  );
+
+  // Losing edit rights drops what is waiting: the server would refuse it.
+  useEffect(() => {
+    if (editable || pending.current === null) return;
+    clearTimeout(pending.current.timer);
+    pending.current = null;
+  }, [editable]);
+
+  // When the row's title changes (our write landed, or a pulled rename) and the user isn't
+  // typing, the field shows the row again.
+  if (title !== seenTitle) {
+    setSeenTitle(title);
+    if (!focused) setDraft(null);
+  }
+  // The input goes away without a blur when edit rights are lost; start afresh if they return.
+  if (editable !== seenEditable) {
+    setSeenEditable(editable);
+    if (!editable) {
+      setFocused(false);
+      setDraft(null);
+    }
+  }
+
+  if (!editable)
+    return (
+      <h1 className="title-field title-field-heading" dir="auto">
+        {displayTitle(title)}
+      </h1>
+    );
+
+  // While a draft exists, what was typed stays put even if a pulled rename arrives.
+  const value = draft ?? title;
+
+  const onChange = (next: string) => {
+    const limited = next.slice(0, MAX_TITLE_LENGTH);
+    setDraft(limited);
+    if (pending.current !== null) clearTimeout(pending.current.timer);
+    pending.current = { value: limited, timer: setTimeout(flush, RENAME_DELAY_MS) };
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    // Enter also confirms an input method's candidate (Japanese, Chinese, Korean).
+    if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    flush();
+    onEnter?.();
+  };
+
+  return (
+    <input
+      className="title-field title-field-input"
+      aria-label="Title"
+      // Right-to-left titles (Arabic, Hebrew) take their direction from their own text.
+      dir="auto"
+      placeholder="Untitled document"
+      maxLength={MAX_TITLE_LENGTH}
+      value={value}
+      onChange={(event) => {
+        onChange(event.target.value);
+      }}
+      onFocus={() => {
+        setFocused(true);
+      }}
+      onBlur={() => {
+        setFocused(false);
+        // Nothing sent: show the row (it may have been renamed meanwhile). Sent: the draft
+        // stays until the write lands, or stays put if it fails.
+        if (!flush()) setDraft(null);
+      }}
+      onKeyDown={onKeyDown}
+    />
+  );
+}

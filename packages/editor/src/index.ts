@@ -9,3 +9,4 @@ export {
   contentExtensions,
   contentSchema,
 } from './content-extensions';
+export { editorExtensions } from './editor-extensions';

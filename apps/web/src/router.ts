@@ -21,4 +21,8 @@ declare module '@tanstack/react-router' {
   interface Register {
     router: ReturnType<typeof createAppRouter>;
   }
+  interface StaticDataRouteOption {
+    /** On phones, the route draws its own top bar with `PhoneMenuButton`; the shell's is hidden. */
+    ownTopBar?: boolean;
+  }
 }

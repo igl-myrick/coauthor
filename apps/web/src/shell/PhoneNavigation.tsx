@@ -1,10 +1,21 @@
-import { Menu as MenuIcon } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useMatches } from '@tanstack/react-router';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
+import { PhoneMenuButton } from './PhoneMenuButton';
+import { PhoneMenuContext, type PhoneMenu } from './phone-menu-context';
 import { Rail } from './Rail';
 
 /**
  * The phone's top bar and the drawer it opens, around the page (`children`). While the drawer
  * is open, the top bar and the page are inert, so focus and a screen reader stay in the drawer.
+ * A route with `staticData.ownTopBar` draws its own top bar instead, with `PhoneMenuButton`.
  */
 export function PhoneNavigation({
   account,
@@ -17,6 +28,12 @@ export function PhoneNavigation({
   const drawerId = useId();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
+  const setButton = useCallback((button: HTMLButtonElement | null) => {
+    buttonRef.current = button;
+  }, []);
+  const ownTopBar = useMatches({
+    select: (matches) => matches.some((match) => match.staticData.ownTopBar === true),
+  });
 
   useEffect(() => {
     if (open) drawerRef.current?.querySelector<HTMLElement>('a[href]')?.focus();
@@ -35,25 +52,24 @@ export function PhoneNavigation({
     close(true);
   };
 
+  const menu: PhoneMenu = {
+    open,
+    drawerId,
+    toggle: () => {
+      setOpen(!open);
+    },
+    setButton,
+  };
+
   return (
-    <>
+    <PhoneMenuContext value={menu}>
       <div className="app-phone-page" inert={open}>
-        <header className="app-top-bar">
-          <button
-            ref={buttonRef}
-            type="button"
-            className="app-top-bar-button"
-            aria-expanded={open}
-            aria-controls={drawerId}
-            onClick={() => {
-              setOpen(!open);
-            }}
-          >
-            <MenuIcon size={18} strokeWidth={1.75} aria-hidden />
-            <span className="sr-only">Open navigation</span>
-          </button>
-          <p className="app-top-bar-brand">coauthor</p>
-        </header>
+        {!ownTopBar && (
+          <header className="app-top-bar">
+            <PhoneMenuButton />
+            <p className="app-top-bar-brand">coauthor</p>
+          </header>
+        )}
         {children}
       </div>
       {open && (
@@ -78,6 +94,6 @@ export function PhoneNavigation({
           </div>
         </>
       )}
-    </>
+    </PhoneMenuContext>
   );
 }
