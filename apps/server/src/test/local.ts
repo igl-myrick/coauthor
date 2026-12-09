@@ -5,6 +5,7 @@ import postgres from 'postgres';
 import { afterAll, inject } from 'vitest';
 // The keys `inject` reads are declared there; this makes them visible wherever the kit is used.
 import type {} from './global-setup';
+import { createConfirmedUser } from './local-stack';
 
 export const supabaseUrl = inject('supabaseUrl');
 export const anonKey = inject('anonKey');
@@ -34,13 +35,11 @@ async function authPost(path: string, key: string, body: unknown): Promise<unkno
 async function createAuthUser(): Promise<{ id: string; email: string; password: string }> {
   const email = `server-${randomBytes(6).toString('hex')}@example.com`;
   const password = randomBytes(18).toString('base64url');
-  const created = (await authPost('/admin/users', serviceRoleKey, {
-    email,
-    password,
-    email_confirm: true,
-    user_metadata: { full_name: 'Server Test User' },
-  })) as { id: string };
-  return { id: created.id, email, password };
+  const id = await createConfirmedUser(
+    { supabaseUrl, serviceRoleKey },
+    { email, password, displayName: 'Server Test User' },
+  );
+  return { id, email, password };
 }
 
 /** Creates a confirmed user (and so its profile) without signing in. Returns its ID. */
