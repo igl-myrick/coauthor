@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { installMatchMedia } from '../test/match-media';
 import { Menu, type MenuEntry } from './Menu';
 
@@ -187,4 +187,79 @@ test('the button can carry a longer name than the menu', () => {
   );
   fireEvent.click(screen.getByRole('button', { name: 'Ada Lovelace, Account' }));
   expect(screen.getByRole('menu', { name: 'Account' })).toBeDefined();
+});
+
+describe('the popover', () => {
+  // jsdom has no Popover API; these stand in for the browser's.
+  let showPopover: ReturnType<typeof vi.fn>;
+  beforeEach(() => {
+    showPopover = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, 'showPopover', {
+      configurable: true,
+      value: showPopover,
+    });
+  });
+  afterEach(() => {
+    Reflect.deleteProperty(HTMLElement.prototype, 'showPopover');
+    vi.restoreAllMocks();
+  });
+
+  // By class: jsdom hides a [popover] it can't show, so it has no role to find it by.
+  const popover = () => {
+    const element = document.querySelector('.menu-popover');
+    if (!(element instanceof HTMLElement)) throw new Error('no popover');
+    return element;
+  };
+
+  /** Puts the menu button at `left`, its top edge at `top`, in a window `height` tall. */
+  const placeButton = (left: number, top: number, height = 400) => {
+    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(height);
+    vi.spyOn(menuButton(), 'getBoundingClientRect').mockReturnValue(
+      DOMRect.fromRect({ x: left, y: top, width: 44, height: 44 }),
+    );
+  };
+
+  test('opens in the top layer, so a scrolling ancestor (the short rail) cannot clip it', () => {
+    renderMenu();
+    fireEvent.click(menuButton());
+
+    expect(popover().getAttribute('popover')).toBe('manual');
+    expect(showPopover).toHaveBeenCalledTimes(1);
+    expect(showPopover.mock.contexts[0]).toBe(popover());
+  });
+
+  test('sits above its button, at its start edge', () => {
+    renderMenu();
+    placeButton(12, 300);
+
+    fireEvent.click(menuButton());
+
+    expect(popover().style.getPropertyValue('--menu-left')).toBe('12px');
+    // From the window's bottom edge to the button's top edge.
+    expect(popover().style.getPropertyValue('--menu-bottom')).toBe('100px');
+  });
+
+  test('follows its button when the window resizes or scrolls', () => {
+    renderMenu();
+    placeButton(12, 300);
+    fireEvent.click(menuButton());
+
+    placeButton(12, 200, 360);
+    fireEvent(window, new Event('resize'));
+    expect(popover().style.getPropertyValue('--menu-bottom')).toBe('160px');
+
+    placeButton(12, 150, 360);
+    fireEvent.scroll(window);
+    expect(popover().style.getPropertyValue('--menu-bottom')).toBe('210px');
+  });
+
+  test('the phone sheet stays as it was, outside the top layer', () => {
+    installMatchMedia(false, 375);
+    renderMenu();
+    fireEvent.click(menuButton());
+
+    expect(popover().dataset.variant).toBe('sheet');
+    expect(popover().hasAttribute('popover')).toBe(false);
+    expect(showPopover).not.toHaveBeenCalled();
+  });
 });

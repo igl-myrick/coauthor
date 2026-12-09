@@ -15,10 +15,19 @@
   animation: menu-fade 120ms ease-out;
 }
 
+/*
+ * In the top layer (Menu.tsx), above its button: --menu-left and --menu-bottom come from the
+ * button's position. inset and margin undo the browser's centering of [popover]; a window
+ * too short for the whole menu scrolls it.
+ */
 .menu-popover[data-variant='popover'] {
-  position: absolute;
-  bottom: calc(100% + var(--ply-space-xs));
-  left: 0;
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  left: var(--menu-left);
+  bottom: calc(var(--menu-bottom) + var(--ply-space-xs));
+  max-height: calc(100dvh - var(--menu-bottom) - 2 * var(--ply-space-xs));
+  overflow-y: auto;
 }
 
 .menu-popover[data-variant='sheet'] {

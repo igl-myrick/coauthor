@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import accountMenuCss from './AccountMenu.css?raw';
 import appShellCss from './AppShell.css?raw';
+import menuCss from './Menu.css?raw';
 import railCss from './Rail.css?raw';
 import statusLineCss from './StatusLine.css?raw';
 
@@ -29,4 +30,18 @@ test('the rail paints above the main area', () => {
 test('a short window lets the collapsed rail scroll', () => {
   const block = /@media \(max-height: 519px\)\s*\{([\s\S]*?)\n\}/.exec(railCss);
   expect(block?.[1]).toMatch(/\.rail\[data-collapsed='true'\]\s*\{[^}]*overflow-y:\s*auto/);
+});
+
+test('the menu popover is placed against the window, not inside the rail', () => {
+  // In the top layer (Menu.tsx), from its button's position: the short window's scrolling
+  // rail can't clip it. The browser's [popover] centering is undone.
+  const rule = /\.menu-popover\[data-variant='popover'\]\s*\{([^}]*)\}/.exec(menuCss);
+  expect(rule?.[1]).toMatch(/position:\s*fixed/);
+  expect(rule?.[1]).toMatch(/inset:\s*auto/);
+  expect(rule?.[1]).toMatch(/margin:\s*0/);
+  expect(rule?.[1]).toMatch(/left:\s*var\(--menu-left\)/);
+  expect(rule?.[1]).toMatch(/bottom:\s*calc\(var\(--menu-bottom\) \+ var\(--ply-space-xs\)\)/);
+  // A window too short for the whole menu scrolls it instead of cutting it off.
+  expect(rule?.[1]).toMatch(/max-height:/);
+  expect(rule?.[1]).toMatch(/overflow-y:\s*auto/);
 });
