@@ -13,18 +13,31 @@ import { PhoneMenuContext, type PhoneMenu } from './phone-menu-context';
 import { Rail } from './Rail';
 
 /**
- * The phone's top bar and the drawer it opens, around the page (`children`). While the drawer
- * is open, the top bar and the page are inert, so focus and a screen reader stay in the drawer.
- * A route with `staticData.ownTopBar` draws its own top bar instead, with `PhoneMenuButton`.
+ * The page (`children`) in every layout, and on a phone the top bar and the drawer it opens.
+ * It stays mounted when the layout changes, with the page in the same place, so crossing the
+ * phone width (rotating a phone) never remounts the routed screen. Off a phone it adds only
+ * the page's wrapper, and `PhoneMenuButton` renders nothing.
+ *
+ * While the drawer is open, the top bar and the page are inert, so focus and a screen reader
+ * stay in the drawer. A route with `staticData.ownTopBar` draws its own top bar instead, with
+ * `PhoneMenuButton`.
  */
 export function PhoneNavigation({
+  phone,
   account,
   children,
 }: {
+  /** The phone layout: the top bar and the drawer show. */
+  phone: boolean;
   account: ReactNode;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
+  const [drawerOpen, setOpen] = useState(false);
+  // Leaving the phone width closes the drawer; it stays closed on coming back.
+  const open = phone && drawerOpen;
+  useEffect(() => {
+    if (!phone) setOpen(false);
+  }, [phone]);
   const drawerId = useId();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
@@ -63,19 +76,21 @@ export function PhoneNavigation({
     close(true);
   };
 
-  const menu: PhoneMenu = {
-    open,
-    drawerId,
-    toggle: () => {
-      setOpen(!open);
-    },
-    setButton,
-  };
+  const menu: PhoneMenu | null = phone
+    ? {
+        open,
+        drawerId,
+        toggle: () => {
+          setOpen(!open);
+        },
+        setButton,
+      }
+    : null;
 
   return (
     <PhoneMenuContext value={menu}>
-      <div className="app-phone-page" inert={open}>
-        {!ownTopBar && (
+      <div className="app-page" inert={open}>
+        {phone && !ownTopBar && (
           <header className="app-top-bar">
             <PhoneMenuButton />
             <p className="app-top-bar-brand">coauthor</p>

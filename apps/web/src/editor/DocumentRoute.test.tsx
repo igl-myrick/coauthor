@@ -327,3 +327,39 @@ test('a refusal through the app turns the screen read-only with its banner', asy
   });
   expect(bannerTexts()).toEqual(["You don't have access to this document"]);
 });
+
+test.each([
+  ['into', 1280, 375],
+  ['out of', 375, 1280],
+])(
+  'turning a window %s the phone width keeps the open document and its share dialog',
+  async (_label, from, to) => {
+    const media = installMatchMedia(false, from);
+    const id = await createDocument(db, { title: 'Turn' });
+    const { uiStore } = renderApp(db, path(id));
+    const area = await editorArea('Turn');
+    await waitFor(() => {
+      expect(area.getAttribute('contenteditable')).toBe('true');
+    });
+    act(() => {
+      editorOf(area).commands.insertContent('Hello');
+    });
+    act(() => {
+      uiStore.getState().openShare(id);
+    });
+    const field = within(await screen.findByRole('dialog')).getByRole('searchbox', {
+      name: 'Add people',
+    });
+    fireEvent.change(field, { target: { value: 'ali' } });
+
+    act(() => {
+      media.setWidth(to);
+    });
+
+    // The same editor, with its undo history; the same dialog, with what was typed.
+    expect(screen.getByRole('textbox', { name: 'Turn' })).toBe(area);
+    expect(editorOf(area).can().undo()).toBe(true);
+    expect(screen.getByRole('searchbox', { name: 'Add people' })).toBe(field);
+    expect((field as HTMLInputElement).value).toBe('ali');
+  },
+);
