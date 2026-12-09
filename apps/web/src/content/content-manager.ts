@@ -103,7 +103,12 @@ export function createContentManager(options: {
   }
 
   function eligible(entry: Entry): boolean {
-    return !paused && !entry.closed && entry.loaded && entry.onServer;
+    return !paused && !entry.closed && entry.loaded && entry.onServer && !isRefused(entry);
+  }
+
+  /** Refused for good: not retried while the entry lives, whatever pauses and resumes. */
+  function isRefused(entry: Entry): boolean {
+    return entry.connection.getState().kind === 'refused';
   }
 
   function startIfEligible(entry: Entry): void {
@@ -151,7 +156,14 @@ export function createContentManager(options: {
         documentId,
         doc: session.doc,
         socket: openSocket(),
-        getToken,
+        // Without a session there is nothing to send: pause rather than authenticate with
+        // an empty token and retry it. The provider is gone before it could send anything;
+        // `resume` starts the connection again.
+        getToken: async () => {
+          const token = await getToken();
+          if (token === null) entry.connection.pause();
+          return token;
+        },
         onOutdated: (serverVersion) => {
           outdated.report(serverVersion);
         },
@@ -206,7 +218,12 @@ export function createContentManager(options: {
             entry.listeners.delete(listener);
           };
         },
-        getState: () => (paused ? PAUSED : entry.connection.getState()),
+        getState() {
+          // A closed entry's session ended (closeAll, another user): its last state is stale.
+          if (entry.closed) return PAUSED;
+          const state = entry.connection.getState();
+          return paused && state.kind !== 'refused' ? PAUSED : state;
+        },
         release() {
           if (released || entry.closed) return;
           released = true;
@@ -219,7 +236,7 @@ export function createContentManager(options: {
       paused = true;
       for (const entry of [...entries.values()]) {
         // An entry that never started keeps `waiting` for when the pause ends.
-        if (entry.loaded && entry.onServer) entry.connection.pause();
+        if (entry.loaded && entry.onServer && !isRefused(entry)) entry.connection.pause();
         notify(entry);
       }
     },

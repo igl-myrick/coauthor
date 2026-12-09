@@ -325,9 +325,50 @@ test('closeAll closes every doc and the socket', async () => {
   manager.closeAll();
   expect(a.session.doc.isDestroyed).toBe(true);
   expect(b.session.doc.isDestroyed).toBe(true);
+  // A spent lease no longer reports the connection it had.
+  expect(a.getState()).toEqual({ kind: 'paused' });
+  expect(b.getState()).toEqual({ kind: 'paused' });
   await vi.waitFor(() => {
     expect(server.openSockets.size).toBe(0);
   });
+});
+
+test('a refused document stays refused across pause and resume', async () => {
+  const server = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const manager = managerFor(server.port, tokenOf(other));
+  const lease = manager.acquire(documentId);
+  lease.setOnServer();
+  manager.resume(other.id);
+  await until(lease, (s) => s.kind === 'refused');
+  expect(server.asked).toHaveLength(1);
+
+  manager.pause();
+  manager.resume(other.id);
+  await sleep(300);
+  expect(server.asked).toHaveLength(1);
+  expect(lease.getState()).toEqual({ kind: 'refused', reason: 'forbidden' });
+});
+
+test('without a token a document stays paused, and connects once there is one', async () => {
+  const server = await startServer();
+  const documentId = await seedDocument(owner.id);
+  let token: string | null = null;
+  const manager = managerFor(server.port, () => Promise.resolve(token));
+  const lease = manager.acquire(documentId);
+  lease.setOnServer();
+  manager.resume(owner.id);
+  await lease.session.loaded;
+  await until(lease, (s) => s.kind === 'paused');
+
+  // Longer than every retry delay: nothing was sent, and nothing is retried.
+  await sleep(300);
+  expect(server.asked).toEqual([]);
+  expect(lease.getState()).toEqual({ kind: 'paused' });
+
+  token = owner.token;
+  manager.resume(owner.id);
+  await until(lease, isSynced);
 });
 
 test('the last document closing, then another opening at once, connects', async () => {
@@ -364,7 +405,7 @@ test('a socket reconnect authenticates with a refreshed token', async () => {
   expect(first.admitted).toEqual([{ documentName: `doc:${documentId}`, userId: owner.id }]);
 
   // A second valid token (another user's, so the server shows which one it got), then the
-  // server restarts and the socket reconnects by itself.
+  // server restarts and the socket reconnects by itself. Real refreshes keep the same user.
   token = other.token;
   await first.stop();
   await until(lease, (s) => s.kind === 'offline');
