@@ -1,17 +1,14 @@
 // Before the server's tests: local Supabase must be up with every migration applied.
 // Turns on login for `collab_server` with a local-only password, and hands the local
 // project's URL and keys to the tests.
-import { execSync } from 'node:child_process';
-import { readdir } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
-import postgres from 'postgres';
 import type { TestProject } from 'vitest/node';
-import { enableLocalLogin, LOCAL_COLLAB_PASSWORD } from '../local-login';
-
-const DB_URL =
-  process.env['SUPABASE_DB_URL'] ?? 'postgresql://postgres:postgres@127.0.0.1:54322/postgres';
-const REPO_ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
-const MIGRATIONS_DIR = fileURLToPath(new URL('../../../../supabase/migrations', import.meta.url));
+import {
+  ADMIN_DATABASE_URL,
+  checkLocalDatabase,
+  enableLocalLogin,
+  localProject,
+  serverDatabaseUrlFor,
+} from './local-stack';
 
 declare module 'vitest' {
   export interface ProvidedContext {
@@ -23,70 +20,12 @@ declare module 'vitest' {
   }
 }
 
-async function newestMigrationVersion(): Promise<string | null> {
-  const files = await readdir(MIGRATIONS_DIR);
-  const versions = files
-    .map((f) => /^(\d{14})_.*\.sql$/.exec(f)?.[1])
-    .filter((v): v is string => v !== undefined)
-    .sort();
-  return versions.at(-1) ?? null;
-}
-
-/** The local project's URL and keys: from the environment, else from `supabase status`. */
-function localProject(): { supabaseUrl: string; anonKey: string; serviceRoleKey: string } {
-  const env = process.env;
-  const fromEnv = {
-    supabaseUrl: env['SUPABASE_URL'],
-    anonKey: env['SUPABASE_ANON_KEY'],
-    serviceRoleKey: env['SUPABASE_SERVICE_ROLE_KEY'],
-  };
-  if (fromEnv.supabaseUrl && fromEnv.anonKey && fromEnv.serviceRoleKey) {
-    return {
-      supabaseUrl: fromEnv.supabaseUrl,
-      anonKey: fromEnv.anonKey,
-      serviceRoleKey: fromEnv.serviceRoleKey,
-    };
-  }
-  // Through a shell, since pnpm is a .cmd script on Windows. The command is a constant.
-  const out = execSync('pnpm exec supabase status -o env', {
-    cwd: REPO_ROOT,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'ignore'],
-  });
-  const vars = new Map([...out.matchAll(/^([A-Z_]+)="(.*)"$/gm)].map((m) => [m[1], m[2]]));
-  const supabaseUrl = vars.get('API_URL');
-  const anonKey = vars.get('ANON_KEY');
-  const serviceRoleKey = vars.get('SERVICE_ROLE_KEY');
-  if (!supabaseUrl || !anonKey || !serviceRoleKey) {
-    throw new Error('Could not read the local project keys from `supabase status`.');
-  }
-  return { supabaseUrl, anonKey, serviceRoleKey };
-}
-
 export default async function setup(project: TestProject): Promise<void> {
-  const sql = postgres(DB_URL, { max: 1, connect_timeout: 5, onnotice: () => {} });
-  try {
-    try {
-      await sql`select 1`;
-    } catch (cause) {
-      throw new Error('Local Supabase is not running. Run: pnpm supabase start', { cause });
-    }
-    const [row] = await sql<{ version: string | null }[]>`
-      select max(version) as version from supabase_migrations.schema_migrations`;
-    if ((row?.version ?? null) !== (await newestMigrationVersion())) {
-      throw new Error('Local database is behind supabase/migrations. Run: pnpm supabase db reset');
-    }
-  } finally {
-    await sql.end();
-  }
-  await enableLocalLogin(DB_URL);
-
-  const serverUrl = new URL(DB_URL);
-  serverUrl.username = 'collab_server';
-  serverUrl.password = LOCAL_COLLAB_PASSWORD;
+  await checkLocalDatabase(ADMIN_DATABASE_URL);
+  await enableLocalLogin(ADMIN_DATABASE_URL);
   const local = localProject();
-  project.provide('adminDatabaseUrl', DB_URL);
-  project.provide('serverDatabaseUrl', serverUrl.toString());
+  project.provide('adminDatabaseUrl', ADMIN_DATABASE_URL);
+  project.provide('serverDatabaseUrl', serverDatabaseUrlFor(ADMIN_DATABASE_URL));
   project.provide('supabaseUrl', local.supabaseUrl);
   project.provide('anonKey', local.anonKey);
   project.provide('serviceRoleKey', local.serviceRoleKey);

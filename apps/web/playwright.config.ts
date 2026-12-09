@@ -1,0 +1,48 @@
+// End-to-end tests (task 2.5): `pnpm test:e2e`. Local Supabase must be running. Email sign-in
+// exists only in dev builds, so the app under test is `vite dev`.
+import { localProject, type LocalProject } from '@coauthor/server/local-stack';
+import { defineConfig } from '@playwright/test';
+import { E2E_COLLAB_PORT, E2E_WEB_PORT } from './e2e/ports';
+
+function readProject(): LocalProject {
+  try {
+    return localProject();
+  } catch (cause) {
+    throw new Error('Local Supabase is not running. Run: pnpm supabase start', { cause });
+  }
+}
+
+const project = readProject();
+// Test workers inherit these, so they don't ask `supabase status` again.
+process.env['SUPABASE_URL'] = project.supabaseUrl;
+process.env['SUPABASE_ANON_KEY'] = project.anonKey;
+process.env['SUPABASE_PUBLISHABLE_KEY'] = project.publishableKey;
+process.env['SUPABASE_SERVICE_ROLE_KEY'] = project.serviceRoleKey;
+
+const webUrl = `http://127.0.0.1:${E2E_WEB_PORT}`;
+const inCi = process.env['CI'] !== undefined;
+
+export default defineConfig({
+  testDir: './e2e',
+  testMatch: '**/*.e2e.ts',
+  globalSetup: './e2e/global-setup.ts',
+  fullyParallel: false,
+  forbidOnly: inCi,
+  retries: inCi ? 1 : 0,
+  reporter: inCi ? [['list'], ['html', { open: 'never' }]] : 'list',
+  use: { baseURL: webUrl, trace: 'on-first-retry' },
+  projects: [
+    { name: 'chromium', use: { browserName: 'chromium' }, testMatch: ['skeleton.e2e.ts'] },
+    { name: 'firefox', use: { browserName: 'firefox' }, testMatch: ['share-space-key.e2e.ts'] },
+  ],
+  webServer: {
+    command: `pnpm exec vite --host 127.0.0.1 --port ${E2E_WEB_PORT} --strictPort`,
+    url: webUrl,
+    reuseExistingServer: false,
+    env: {
+      VITE_SUPABASE_URL: project.supabaseUrl,
+      VITE_SUPABASE_PUBLISHABLE_KEY: project.publishableKey,
+      VITE_COLLAB_URL: `ws://127.0.0.1:${E2E_COLLAB_PORT}`,
+    },
+  },
+});

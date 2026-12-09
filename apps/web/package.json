@@ -7,7 +7,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@coauthor/editor": "workspace:*",
@@ -29,6 +30,7 @@
   },
   "devDependencies": {
     "@coauthor/server": "workspace:*",
+    "@playwright/test": "1.65.2",
     "@tanstack/router-plugin": "1.170.0",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",

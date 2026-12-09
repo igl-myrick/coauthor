@@ -5,7 +5,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./testing": "./src/test/local.ts",
-    "./global-setup": "./src/test/global-setup.ts"
+    "./global-setup": "./src/test/global-setup.ts",
+    "./local-stack": "./src/test/local-stack.ts"
   },
   "scripts": {
     "build": "vite build",
