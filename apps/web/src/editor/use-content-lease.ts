@@ -27,7 +27,8 @@ type Settled = {
  * user), and gives it back on unmount or when the document changes. The doc and the lease's
  * connection are handed out once its stored content is in the doc (the manager connects only
  * then); until then the connection reads `waiting`. Under StrictMode's double mount the
- * manager hands the second lease the same entry, so the editor gets that entry's doc.
+ * first release waits a microtask, so the second acquire finds the entry still held and the
+ * editor binds to that one doc.
  */
 export function useContentLease(
   manager: ContentManager,
@@ -52,7 +53,11 @@ export function useContentLease(
     );
     return () => {
       current = false;
-      lease.release();
+      // Released a microtask late: StrictMode re-runs this effect at once, and its acquire
+      // must find the entry still held, or the manager closes it and opens a fresh doc.
+      queueMicrotask(() => {
+        lease.release();
+      });
     };
   }, [manager, documentId, userId]);
 

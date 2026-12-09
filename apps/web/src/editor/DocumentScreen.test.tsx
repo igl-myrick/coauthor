@@ -200,8 +200,29 @@ test('a read-write answer never upgrades a local viewer', async () => {
   const document = await putDocument(db);
   const area = await openEditable(document, 'viewer');
   setState(document.id, { kind: 'connected', readOnly: false, synced: true, unsyncedChanges: 0 });
+  // Let any later render and effect land before looking.
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
   expect(area.getAttribute('contenteditable')).toBe('false');
   expect(bannerTexts()).toEqual([VIEWER]);
+});
+
+test('with a content error, a read-only answer shows only the outdated banner', async () => {
+  const document = await putDocument(db);
+  const session = openContentSession(db, document.id);
+  await session.loaded;
+  session.doc.getXmlFragment(CONTENT_FIELD).insert(0, [new Y.XmlElement('callout')]);
+  session.close();
+  renderScreen(document);
+  await waitFor(() => {
+    expect(bannerTexts()).toEqual([`${OUTDATED}Update`]);
+  });
+
+  setState(document.id, READ_ONLY);
+
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  expect(bannerTexts()).toEqual([`${OUTDATED}Update`]);
+  // Outdated, the read-only answer is about the version: the title stays editable.
+  expect(screen.getByRole('textbox', { name: 'Title' })).toBeDefined();
 });
 
 test('while outdated, a read-only answer shows only the outdated banner', async () => {

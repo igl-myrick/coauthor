@@ -131,19 +131,20 @@ function screenRules({
   const refusal = connection.kind === 'refused' ? connection.reason : null;
   const serverReadOnly = connection.kind === 'connected' && connection.readOnly;
 
-  const contentEditable =
-    localEditable && !appOutdated && !contentError && refusal === null && !serverReadOnly;
+  // Outdated per the design table: the store, or content this app can't read.
+  const outdated = appOutdated || contentError;
+  const contentEditable = localEditable && !outdated && refusal === null && !serverReadOnly;
   // The title is metadata: being outdated doesn't lock it. A read-only answer to an outdated
   // app is about its version, so the server would still accept a rename.
-  const titleEditable = localEditable && refusal === null && !(serverReadOnly && !appOutdated);
+  const titleEditable = localEditable && refusal === null && !(serverReadOnly && !outdated);
 
   const banners: BannerKind[] = [];
-  if (appOutdated || contentError) banners.push('outdated');
+  if (outdated) banners.push('outdated');
   if (refusal === 'forbidden' || refusal === 'not_found') banners.push('no-access');
   else if (refusal === 'trashed') banners.push('trashed');
   else if (refusal === null) {
     if (role === 'viewer' || role === 'commenter') banners.push(role);
-    else if (serverReadOnly && localEditable && !appOutdated) banners.push('viewer');
+    else if (serverReadOnly && localEditable && !outdated) banners.push('viewer');
   }
   return { contentEditable, titleEditable, banners };
 }

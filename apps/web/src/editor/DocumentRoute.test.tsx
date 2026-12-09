@@ -297,6 +297,7 @@ test('leaving a document releases its lease; another document acquires anew', as
     router.navigate({ to: '/documents/$documentId', params: { documentId: second } }),
   );
   await editorArea('Second');
+  // The route shows its frame while the next row loads, so the first lease is back by then.
   expect(content.calls).toEqual([`acquire:${first}`, `release:${first}`, `acquire:${second}`]);
 
   await act(() => router.navigate({ to: '/' }));
