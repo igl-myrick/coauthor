@@ -7,6 +7,7 @@ import {
   type BindResult,
   type LocalDatabase,
 } from '@coauthor/sync';
+import type { ContentManager } from '../content/content-manager';
 import type { SignInProblem } from './sign-in-problem';
 
 export type AuthSessionEvents = {
@@ -100,8 +101,25 @@ export function startAuthSession(
  * `UnsyncedChangesError` and changes nothing while changes are unsynced; asking the user
  * to discard them is task 5.4. Works offline: the local session is removed before the
  * server is told.
+ *
+ * Open documents stop syncing before the clear starts (`pause`), so none sends to the
+ * server while the device empties. If the clear stops, the session is still there and they
+ * carry on (`resume`); once it is done, every document closes (`closeAll`).
  */
-export async function signOut(supabase: SupabaseClient, db: LocalDatabase): Promise<void> {
-  await clearLocalData(db);
+export async function signOut(
+  supabase: SupabaseClient,
+  db: LocalDatabase,
+  content: Pick<ContentManager, 'pause' | 'resume' | 'closeAll'>,
+  userId: Uuid,
+): Promise<void> {
+  content.pause();
+  try {
+    await clearLocalData(db);
+  } catch (error) {
+    // Nothing was cleared (unsynced changes, or the database failed): carry on syncing.
+    content.resume(userId);
+    throw error;
+  }
+  content.closeAll();
   await supabase.auth.signOut({ scope: 'local' });
 }

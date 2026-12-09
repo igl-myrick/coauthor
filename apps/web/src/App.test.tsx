@@ -1,7 +1,8 @@
 import 'fake-indexeddb/auto';
-import { bindUser, type LocalDatabase } from '@coauthor/sync';
+import { bindUser, createDocument, type LocalDatabase } from '@coauthor/sync';
 import { uuidv7 } from '@coauthor/shared';
-import { act, fireEvent, screen } from '@testing-library/react';
+import type { Editor } from '@tiptap/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { renderApp, testDatabase } from './test/render-app';
 
@@ -56,6 +57,35 @@ test('a signed-in user whose session ended is told, and can sign in again', asyn
 
   expect(await screen.findByRole('button', { name: 'Continue with Google' })).toBeDefined();
   expect(router.state.location.pathname).toBe('/sign-in');
+});
+
+// Review focus 2 of the editor-live plan. The editor still runs on its own content session
+// here, so the manager's part is checked through the fake's calls; Task 7 extends this once
+// the document screen borrows its content from the manager.
+test('a sign-out stopped by an unsynced change leaves the open document editable, with its text', async () => {
+  const userId = uuidv7();
+  await bindUser(db, userId);
+  const id = await createDocument(db, { title: 'Plan' });
+  const { content } = renderApp(db, `/documents/${id}`);
+  const area = await screen.findByRole('textbox', { name: 'Plan' });
+  await waitFor(() => {
+    expect(area.getAttribute('contenteditable')).toBe('true');
+  });
+  act(() => {
+    (area as HTMLElement & { editor: Editor }).editor.commands.insertContent('Keep this');
+  });
+  content.calls.length = 0;
+
+  fireEvent.click(screen.getByRole('button', { name: /, Account$/ }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Sign out' }));
+
+  expect((await screen.findByRole('alert')).textContent).toBe(
+    "1 change hasn't synced yet. You can sign out once it has.",
+  );
+  expect(content.calls).toEqual(['pause', `resume:${userId}`]);
+  const after = screen.getByRole('textbox', { name: 'Plan' });
+  expect(after.textContent).toBe('Keep this');
+  expect(after.getAttribute('contenteditable')).toBe('true');
 });
 
 test('back from the provider, a signed-in user stays on sign-in until the session is theirs', async () => {

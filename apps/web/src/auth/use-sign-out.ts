@@ -18,7 +18,8 @@ export function useSignOut(): {
   pending: boolean;
   message: string | null;
 } {
-  const { supabase, db } = useRouteContext({ from: '__root__' });
+  // Under the signed-in layout (the account menu): its user is the one signing out.
+  const { supabase, db, content, userId } = useRouteContext({ from: '/_signed-in' });
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -27,7 +28,7 @@ export function useSignOut(): {
     setMessage(null);
     setPending(true);
     try {
-      await signOutDevice(supabase, db);
+      await signOutDevice(supabase, db, content, userId);
       // The signed-in guard now finds no user and sends this tab to sign-in.
       await router.invalidate();
     } catch (error) {

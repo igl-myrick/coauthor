@@ -1,0 +1,101 @@
+// A content manager for UI tests: real content (so the editor loads and saves as in the
+// app), no collab server. Tests drive each document's connection state with `setState` and
+// read what the app asked of the manager from `calls` and `onServerCalls`.
+import type { Uuid } from '@coauthor/shared';
+import type { LocalDatabase } from '@coauthor/sync';
+import type { ConnectionState } from '../content/connection-state';
+import type { ContentLease, ContentManager } from '../content/content-manager';
+import { openContentSession, type ContentSession } from '../editor/content-session';
+
+type Entry = {
+  readonly session: ContentSession;
+  readonly listeners: Set<() => void>;
+  state: ConnectionState;
+  leases: number;
+};
+
+const WAITING: ConnectionState = { kind: 'waiting' };
+
+export function fakeContentManager(db: LocalDatabase): {
+  manager: ContentManager;
+  /** Sets a held document's connection state and tells its subscribers. */
+  setState(documentId: Uuid, state: ConnectionState): void;
+  /** The document of every `setOnServer` call, in order. */
+  onServerCalls: Uuid[];
+  /** `acquire:<id>`, `release:<id>`, `pause`, `resume:<userId>`, `closeAll`, in order. */
+  calls: string[];
+} {
+  const entries = new Map<Uuid, Entry>();
+  const onServerCalls: Uuid[] = [];
+  const calls: string[] = [];
+
+  function close(documentId: Uuid, entry: Entry): void {
+    entries.delete(documentId);
+    entry.listeners.clear();
+    entry.session.close();
+  }
+
+  const manager: ContentManager = {
+    acquire(documentId): ContentLease {
+      calls.push(`acquire:${documentId}`);
+      let entry = entries.get(documentId);
+      if (entry === undefined) {
+        entry = {
+          session: openContentSession(db, documentId),
+          listeners: new Set(),
+          state: WAITING,
+          leases: 0,
+        };
+        entries.set(documentId, entry);
+      }
+      const held = entry;
+      held.leases += 1;
+      let released = false;
+      return {
+        session: held.session,
+        setOnServer() {
+          onServerCalls.push(documentId);
+        },
+        subscribe(listener) {
+          held.listeners.add(listener);
+          return () => {
+            held.listeners.delete(listener);
+          };
+        },
+        getState() {
+          return held.state;
+        },
+        release() {
+          if (released) return;
+          released = true;
+          calls.push(`release:${documentId}`);
+          held.leases -= 1;
+          // As the real manager with nothing left to send: the last release closes it.
+          if (held.leases === 0 && entries.get(documentId) === held) close(documentId, held);
+        },
+      };
+    },
+    pause() {
+      calls.push('pause');
+    },
+    resume(userId) {
+      calls.push(`resume:${userId}`);
+    },
+    closeAll() {
+      calls.push('closeAll');
+      for (const [documentId, entry] of [...entries]) close(documentId, entry);
+    },
+  };
+
+  return {
+    manager,
+    setState(documentId, state) {
+      const entry = entries.get(documentId);
+      if (entry === undefined) throw new Error(`${documentId} is not held`);
+      entry.state = state;
+      for (const listener of entry.listeners) listener();
+    },
+    onServerCalls,
+    calls,
+  };
+}

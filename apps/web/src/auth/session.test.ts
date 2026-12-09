@@ -8,6 +8,7 @@ import {
 } from '@coauthor/sync';
 import { uuidv7 } from '@coauthor/shared';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import type { ContentManager } from '../content/content-manager';
 import { fakeSupabase } from '../test/fake-supabase';
 import { testDatabase } from '../test/render-app';
 import { signOut, startAuthSession, type AuthSessionEvents } from './session';
@@ -71,7 +72,7 @@ describe('startAuthSession', () => {
     await vi.waitFor(() => {
       expect(supabase.rpc).toHaveBeenCalledTimes(1);
     });
-    await signOut(supabase.client, db);
+    await signOut(supabase.client, db, recordingContent().content, userId);
 
     supabase.emit('SIGNED_IN', userId);
 
@@ -178,25 +179,61 @@ describe('startAuthSession', () => {
   });
 });
 
-describe('signOut', () => {
-  test('clears local data, then ends the session on this device', async () => {
-    await bindUser(db, uuidv7());
+/** Stands in for the content manager; `calls` records what `signOut` asked of it, in order. */
+function recordingContent() {
+  const calls: string[] = [];
+  const content: Pick<ContentManager, 'pause' | 'resume' | 'closeAll'> = {
+    pause: () => {
+      calls.push('pause');
+    },
+    resume: (userId) => {
+      calls.push(`resume:${userId}`);
+    },
+    closeAll: () => {
+      calls.push('closeAll');
+    },
+  };
+  return { content, calls };
+}
 
-    await signOut(supabase.client, db);
+describe('signOut', () => {
+  test('pauses the connections, clears local data, closes every document and ends the session', async () => {
+    const userId = uuidv7();
+    await bindUser(db, userId);
+    const { content, calls } = recordingContent();
+
+    await signOut(supabase.client, db, content, userId);
 
     expect(await signedInUserId(db)).toBeUndefined();
     expect(supabase.auth.signOut).toHaveBeenCalledWith({ scope: 'local' });
+    expect(calls).toEqual(['pause', 'closeAll']);
   });
 
-  test('refuses while changes are unsynced, keeping the data and the session', async () => {
+  test('refuses while changes are unsynced, keeping the data, the session and the connections', async () => {
     const userId = uuidv7();
     await bindUser(db, userId);
     await createDocument(db, { title: 'Draft' });
+    const { content, calls } = recordingContent();
 
-    await expect(signOut(supabase.client, db)).rejects.toBeInstanceOf(UnsyncedChangesError);
+    await expect(signOut(supabase.client, db, content, userId)).rejects.toBeInstanceOf(
+      UnsyncedChangesError,
+    );
 
     expect(await signedInUserId(db)).toBe(userId);
     expect(await db.documents.count()).toBe(1);
     expect(supabase.auth.signOut).not.toHaveBeenCalled();
+    expect(calls).toEqual(['pause', `resume:${userId}`]);
+  });
+
+  test('a clear that fails for another reason resumes the connections too', async () => {
+    const userId = uuidv7();
+    await bindUser(db, userId);
+    const { content, calls } = recordingContent();
+    db.close();
+
+    await expect(signOut(supabase.client, db, content, userId)).rejects.toBeDefined();
+
+    expect(supabase.auth.signOut).not.toHaveBeenCalled();
+    expect(calls).toEqual(['pause', `resume:${userId}`]);
   });
 });
