@@ -32,12 +32,10 @@ export function PhoneNavigation({
   account: ReactNode;
   children: ReactNode;
 }) {
-  const [drawerOpen, setOpen] = useState(false);
-  // Leaving the phone width closes the drawer; it stays closed on coming back.
-  const open = phone && drawerOpen;
-  useEffect(() => {
-    if (!phone) setOpen(false);
-  }, [phone]);
+  const [open, setOpen] = useState(false);
+  // Leaving the phone width closes the drawer; it stays closed on coming back. Adjusted
+  // while rendering (React's pattern for state derived from a changing prop).
+  if (!phone && open) setOpen(false);
   const drawerId = useId();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
