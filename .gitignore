@@ -12,3 +12,7 @@ Thumbs.db
 # Local agent settings and scratch
 .claude/settings.local.json
 .superpowers/
+
+# Playwright output
+apps/web/test-results/
+apps/web/playwright-report/
