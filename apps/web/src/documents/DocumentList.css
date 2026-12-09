@@ -1,7 +1,7 @@
 /* The All documents list: column labels in the rows' grid, then the rows. */
 .document-list-columns {
   display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) minmax(0, 12rem) 9rem;
+  grid-template-columns: 18px minmax(0, 1fr) minmax(0, 12rem) 9rem 32px;
   gap: var(--ply-space-sm);
   padding: 0 var(--ply-space-md) var(--ply-space-xs);
   border-bottom: 1px solid var(--ply-border-color);
@@ -18,4 +18,8 @@
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.document-list-columns[data-collaborators] {
+  grid-template-columns: 18px minmax(0, 1fr) minmax(0, 12rem) 6.5rem 9rem 32px;
 }

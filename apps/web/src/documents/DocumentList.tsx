@@ -2,12 +2,14 @@ import { Link } from '@tanstack/react-router';
 import { FileText } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { ItemRow } from '../list/ItemRow';
+import { AvatarStack } from '../people/AvatarStack';
 import { formatLastEdited } from '../list/last-edited';
 import { ListEmpty } from '../list/ListEmpty';
 import { ListSkeleton } from '../list/ListSkeleton';
 import { useLayout } from '../shell/layout';
 import type { DocumentListItem } from './all-documents';
 import { displayTitle } from './display-title';
+import { DocumentRowMenu } from './DocumentRowMenu';
 import './DocumentList.css';
 
 /**
@@ -23,7 +25,8 @@ export function DocumentList({
   query: string;
   emptyAction?: ReactNode;
 }) {
-  const wide = useLayout() !== 'phone';
+  const layout = useLayout();
+  const wide = layout !== 'phone';
   const needle = query.trim().toLocaleLowerCase();
   const shown = items?.filter((item) => item.title.toLocaleLowerCase().includes(needle));
 
@@ -45,11 +48,17 @@ export function DocumentList({
     body = (
       <>
         {wide && (
-          <div className="document-list-columns" aria-hidden="true">
+          <div
+            className="document-list-columns"
+            data-collaborators={layout === 'desktop' ? '' : undefined}
+            aria-hidden="true"
+          >
             <span />
             <span>Name</span>
             <span>Owner</span>
+            {layout === 'desktop' && <span>Collaborators</span>}
             <span>Last edited</span>
+            <span />
           </div>
         )}
         <ul className="document-list-rows" aria-label="All documents">
@@ -68,6 +77,8 @@ export function DocumentList({
               }
               owner={item.ownerName}
               lastEdited={formatLastEdited(item.lastEdited, now)}
+              collaborators={<AvatarStack people={item.collaborators} />}
+              menu={<DocumentRowMenu item={item} />}
             />
           ))}
         </ul>
