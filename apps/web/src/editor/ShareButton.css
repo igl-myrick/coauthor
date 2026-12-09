@@ -1,0 +1,6 @@
+.share-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--ply-space-xs);
+}

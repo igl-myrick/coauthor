@@ -10,6 +10,7 @@ import { ContentEditor } from './ContentEditor';
 import { DocumentBanner, type BannerKind } from './DocumentBanner';
 import { DocumentHeader } from './DocumentHeader';
 import { DocumentStatus } from './DocumentStatus';
+import { ShareButton } from './ShareButton';
 import { TitleField } from './TitleField';
 import { useContentLease } from './use-content-lease';
 import './DocumentScreen.css';
@@ -79,6 +80,7 @@ export function DocumentScreen({
           onEnter={() => editor?.commands.focus('start')}
         />
         <DocumentStatus connection={connection} loaded={lease.content.status === 'loaded'} />
+        <ShareButton documentId={document.id} role={role} trashed={document.deletedAt !== null} />
       </DocumentHeader>
       <div className="document-body">
         {rules.banners.map((kind) => (
