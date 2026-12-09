@@ -18,3 +18,8 @@ test('a row menu opens toward the row, not past the window edge', () => {
   expect(rule?.[1]).toMatch(/right:\s*0/);
   expect(rule?.[1]).toMatch(/left:\s*auto/);
 });
+
+test("a row's focus ring follows the focus color, so high contrast changes it too", () => {
+  const rule = /\.item-row-link:focus-visible::after\s*\{([^}]*)\}/.exec(itemRowCss);
+  expect(rule?.[1]).toMatch(/outline:\s*2px solid var\(--ply-color-focus\)/);
+});
