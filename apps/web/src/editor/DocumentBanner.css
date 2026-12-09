@@ -15,11 +15,15 @@
   flex: none;
 }
 
-.document-banner[data-kind='outdated'] {
+.document-banner[data-kind='outdated'],
+.document-banner[data-kind='not-saved-offline'],
+.document-banner[data-kind='not-saved-online'] {
   border-color: var(--co-warning);
 }
 
-.document-banner[data-kind='outdated'] svg {
+.document-banner[data-kind='outdated'] svg,
+.document-banner[data-kind='not-saved-offline'] svg,
+.document-banner[data-kind='not-saved-online'] svg {
   color: var(--co-warning);
 }
 

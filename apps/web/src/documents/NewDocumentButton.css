@@ -50,8 +50,15 @@
   inset-block-start: calc(100% + var(--ply-space-xs));
 }
 
-.new-document-wrap[data-icon-only='true'] .new-document:hover .new-document-label,
-.new-document-wrap[data-icon-only='true'] .new-document:focus-visible .new-document-label {
+/* Escape hides it until focus or the pointer moves on (useDismissibleTooltips). */
+.app-shell:not([data-tooltips-dismissed])
+  .new-document-wrap[data-icon-only='true']
+  .new-document:hover
+  .new-document-label,
+.app-shell:not([data-tooltips-dismissed])
+  .new-document-wrap[data-icon-only='true']
+  .new-document:focus-visible
+  .new-document-label {
   width: auto;
   height: auto;
   clip-path: none;

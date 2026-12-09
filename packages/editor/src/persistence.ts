@@ -30,6 +30,14 @@ export type PersistenceHandle = {
   whenSynced: Promise<void>;
   /** Stops saving the doc. Stored content stays. Idempotent. */
   detach(): Promise<void>;
+  /**
+   * Whether saving an edit on this device has failed since the content loaded (storage full,
+   * database closed). Sticky while attached: the failed edit stays in the doc, never
+   * discarded, but isn't stored on the device. A failed load rejects `whenSynced` instead.
+   */
+  readonly saveFailed: boolean;
+  /** Calls `listener` with each failed save after the content loaded. Returns an unsubscribe. */
+  onSaveError(listener: (error: unknown) => void): () => void;
 };
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -50,7 +58,11 @@ export function attachPersistence(db: ContentDatabase, doc: Y.Doc, key: string):
   if (!KEY.test(key)) throw new Error(`Not a content key: ${JSON.stringify(key)}`);
 
   let detached = false;
+  let loaded = false;
+  let saveFailed = false;
+  const saveErrorListeners = new Set<(error: unknown) => void>();
   let stored: Y.Doc | undefined;
+  let stopSaveErrors: (() => void) | undefined;
   let settle: { resolve(): void; reject(error: unknown): void } | undefined;
   const whenSynced = new Promise<void>((resolve, reject) => {
     settle = { resolve, reject };
@@ -69,6 +81,8 @@ export function attachPersistence(db: ContentDatabase, doc: Y.Doc, key: string):
     if (detached) return Promise.resolve();
     detached = true;
     settle?.reject(reason);
+    saveErrorListeners.clear();
+    stopSaveErrors?.();
     doc.off('update', toStored);
     doc.off('destroy', onCallerDestroy);
     if (stored) {
@@ -98,6 +112,18 @@ export function attachPersistence(db: ContentDatabase, doc: Y.Doc, key: string):
 
     const current = DexieYProvider.getOrCreateDocument(db, 'contents', 'doc', key);
     const provider = DexieYProvider.load(current);
+    // `y-dexie` reports a failed write of an update here. Before the load, the same errors
+    // reject `whenLoaded`, and the handle detaches.
+    const onProviderError = (error: unknown) => {
+      if (!loaded || detached) return;
+      saveFailed = true;
+      for (const listener of [...saveErrorListeners]) listener(error);
+    };
+    provider.on('error', onProviderError);
+    // The provider is shared by every attach of this key, so this one's listener goes with it.
+    stopSaveErrors = () => {
+      provider.off('error', onProviderError);
+    };
     stored = current;
     current.on('destroy', onStoredDestroy);
     await provider.whenLoaded;
@@ -107,11 +133,25 @@ export function attachPersistence(db: ContentDatabase, doc: Y.Doc, key: string):
     Y.applyUpdate(current, Y.encodeStateAsUpdate(doc), BRIDGE);
     current.on('update', toCaller);
     doc.on('update', toStored);
+    loaded = true;
     settle?.resolve();
   };
   load().catch((error: unknown) => void detach(error));
 
-  return { whenSynced, detach: () => detach() };
+  return {
+    whenSynced,
+    detach: () => detach(),
+    get saveFailed() {
+      return saveFailed;
+    },
+    onSaveError(listener) {
+      if (detached) return () => undefined;
+      saveErrorListeners.add(listener);
+      return () => {
+        saveErrorListeners.delete(listener);
+      };
+    },
+  };
 }
 
 /** Deletes the update rows left for `key`, unless its row exists again (it was re-attached). */

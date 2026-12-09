@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { Dexie, type Table } from 'dexie';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import {
   attachPersistence,
@@ -319,5 +319,82 @@ describe('content persistence', () => {
     await expect(clearPersistence(db, `${id}:comments`)).rejects.toThrow(/document ID/);
     await expect(clearPersistence(db, id.toUpperCase())).rejects.toThrow(/document ID/);
     expect(await read(id)).toBe('kept');
+  });
+
+  describe('a failed save', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('is reported when the device has no room, and the content stays in the doc', async () => {
+      const id = crypto.randomUUID();
+      const doc = new Y.Doc();
+      const handle = attachPersistence(db, doc, id);
+      await handle.whenSynced;
+      const errors: unknown[] = [];
+      handle.onSaveError((error) => errors.push(error));
+      expect(handle.saveFailed).toBe(false);
+      const full = new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+      vi.spyOn(updates(), 'add').mockRejectedValue(full);
+
+      doc.getText('t').insert(0, 'kept');
+      await wait();
+
+      expect(errors).toEqual([full]);
+      expect(handle.saveFailed).toBe(true);
+      // Editing goes on, and nothing is discarded.
+      doc.getText('t').insert(4, ' going');
+      expect(text(doc)).toBe('kept going');
+      await handle.detach();
+    });
+
+    it('is reported when the database closes', async () => {
+      const id = crypto.randomUUID();
+      const doc = new Y.Doc();
+      const handle = attachPersistence(db, doc, id);
+      await handle.whenSynced;
+      const failed = new Promise<unknown>((resolve) => handle.onSaveError(resolve));
+
+      db.close();
+      doc.getText('t').insert(0, 'kept');
+
+      expect(await failed).toMatchObject({ name: 'DatabaseClosedError' });
+      expect(handle.saveFailed).toBe(true);
+      expect(text(doc)).toBe('kept');
+      await handle.detach();
+    });
+
+    it('is not reported for a load that fails; whenSynced rejects instead', async () => {
+      const id = crypto.randomUUID();
+      db.close();
+      const handle = attachPersistence(db, new Y.Doc(), id);
+      const errors: unknown[] = [];
+      handle.onSaveError((error) => errors.push(error));
+
+      await expect(handle.whenSynced).rejects.toBeDefined();
+      expect(errors).toEqual([]);
+      expect(handle.saveFailed).toBe(false);
+    });
+
+    it('stops reporting once unsubscribed or detached', async () => {
+      const id = crypto.randomUUID();
+      const doc = new Y.Doc();
+      const handle = attachPersistence(db, doc, id);
+      await handle.whenSynced;
+      const errors: unknown[] = [];
+      const stop = handle.onSaveError((error) => errors.push(error));
+      vi.spyOn(updates(), 'add').mockRejectedValue(new Error('disk'));
+
+      stop();
+      doc.getText('t').insert(0, 'a');
+      await wait();
+      expect(errors).toEqual([]);
+
+      handle.onSaveError((error) => errors.push(error));
+      await handle.detach();
+      doc.getText('t').insert(0, 'b');
+      await wait();
+      expect(errors).toEqual([]);
+    });
   });
 });

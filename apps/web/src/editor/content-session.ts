@@ -11,6 +11,13 @@ export type ContentSession = {
   readonly doc: Y.Doc;
   /** Resolves once stored content is in `doc`; rejects if it can't load. */
   readonly loaded: Promise<void>;
+  /**
+   * Whether saving an edit on this device has failed since it loaded (content persistence's
+   * `saveFailed`). The edit stays in `doc` and still syncs while connected.
+   */
+  readonly saveFailed: boolean;
+  /** Calls `listener` on each failed save; returns an unsubscribe. For useSyncExternalStore. */
+  onSaveFailed(listener: () => void): () => void;
   /** Detaches persistence, then destroys the doc. Idempotent. */
   close(): void;
 };
@@ -20,10 +27,21 @@ export function openContentSession(db: LocalDatabase, documentId: Uuid): Content
   // The content key is the bare document ID (spec §7.1).
   const persistence = attachPersistence(db, doc, documentId);
   let closed = false;
+  persistence.onSaveError((error) => {
+    console.warn('Saving document content on this device failed', error);
+  });
 
   return {
     doc,
     loaded: persistence.whenSynced,
+    get saveFailed() {
+      return persistence.saveFailed;
+    },
+    onSaveFailed(listener) {
+      return persistence.onSaveError(() => {
+        listener();
+      });
+    },
     close() {
       if (closed) return;
       closed = true;

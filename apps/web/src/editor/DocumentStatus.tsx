@@ -24,7 +24,27 @@ const SYNCING_DELAY_MS = 1000;
  * The status line's words for a connection state (editor live design, "The status line").
  * `null` when the line says nothing: a refusal the banner explains.
  */
-export function statusFor(connection: ConnectionState, online: boolean): Status | null {
+export function statusFor(
+  connection: ConnectionState,
+  online: boolean,
+  savedOnDevice = true,
+): Status | null {
+  const status = connectionStatus(connection, online);
+  // After a failed save on this device (the banner says so), the line doesn't claim one.
+  if (status === null || savedOnDevice) return status;
+  let unsaved = NOT_SAVED_ON_DEVICE.get(status);
+  if (unsaved === undefined) {
+    unsaved = { ...status, text: status.text.replace(SAVED_ON_DEVICE, '') };
+    NOT_SAVED_ON_DEVICE.set(status, unsaved);
+  }
+  return unsaved;
+}
+
+const SAVED_ON_DEVICE = ' · changes saved on this device';
+// One object per status, so the shown status stays stable from render to render.
+const NOT_SAVED_ON_DEVICE = new WeakMap<Status, Status>();
+
+function connectionStatus(connection: ConnectionState, online: boolean): Status | null {
   switch (connection.kind) {
     case 'connected':
       // A read-only connection's unsynced count never counts down, so it is ignored.
@@ -89,12 +109,15 @@ const ICONS = { success: Check, syncing: RefreshCw, warning: CloudOff } as const
 export function DocumentStatus({
   connection,
   loaded,
+  savedOnDevice = true,
 }: {
   connection: ConnectionState;
   loaded: boolean;
+  /** False after a failed save on this device: the line stops saying changes are saved there. */
+  savedOnDevice?: boolean;
 }) {
   const online = useOnline();
-  const shown = useShownStatus(loaded ? statusFor(connection, online) : null);
+  const shown = useShownStatus(loaded ? statusFor(connection, online, savedOnDevice) : null);
   const [expanded, setExpanded] = useState(false);
 
   const Icon = shown === null ? null : ICONS[shown.tone];

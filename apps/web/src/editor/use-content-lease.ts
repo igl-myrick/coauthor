@@ -12,6 +12,7 @@ const WAITING: ConnectionState = { kind: 'waiting' };
 const LOADING: ContentState = { status: 'loading' };
 const noSubscription = () => () => undefined;
 const waiting = () => WAITING;
+const notFailed = () => false;
 
 /** A lease whose content has settled, with what it was acquired for. */
 type Settled = {
@@ -34,7 +35,13 @@ export function useContentLease(
   manager: ContentManager,
   documentId: Uuid,
   userId: Uuid,
-): { content: ContentState; connection: ConnectionState; setOnServer: () => void } {
+): {
+  content: ContentState;
+  connection: ConnectionState;
+  /** Saving an edit on this device has failed (content persistence); the edit is kept. */
+  saveFailed: boolean;
+  setOnServer: () => void;
+} {
   const [settled, setSettled] = useState<Settled | null>(null);
 
   useEffect(() => {
@@ -78,9 +85,20 @@ export function useContentLease(
   const getState = useCallback(() => (lease === null ? waiting() : lease.getState()), [lease]);
   const connection = useSyncExternalStore(subscribe, getState);
 
+  const subscribeSaveFailed = useCallback(
+    (listener: () => void) =>
+      lease === null ? noSubscription() : lease.session.onSaveFailed(listener),
+    [lease],
+  );
+  const getSaveFailed = useCallback(
+    () => (lease === null ? notFailed() : lease.session.saveFailed),
+    [lease],
+  );
+  const saveFailed = useSyncExternalStore(subscribeSaveFailed, getSaveFailed);
+
   const setOnServer = useCallback(() => {
     lease?.setOnServer();
   }, [lease]);
 
-  return { content: own?.value ?? LOADING, connection, setOnServer };
+  return { content: own?.value ?? LOADING, connection, saveFailed, setOnServer };
 }

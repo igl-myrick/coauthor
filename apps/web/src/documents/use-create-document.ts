@@ -1,13 +1,15 @@
 import { createDocument, NotSignedInError } from '@coauthor/sync';
 import { useNavigate, useRouteContext, useRouter } from '@tanstack/react-router';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
+import { useUiStore } from '../ui-store';
 
 const FAILED = "Couldn't create a document. Try again.";
 
 /**
  * Creates an untitled document through `packages/sync` and opens it. The write goes to
- * Dexie at once; the sync worker sends it later. A second press while one is in progress
- * does nothing, so a double press creates one document.
+ * Dexie at once; the sync worker sends it later. A press on any New document button while
+ * one is in progress does nothing (the guard is in the UI store, shared by every button),
+ * so a double press, or a press on two buttons, creates one document.
  */
 export function useCreateDocument(): {
   create: () => Promise<void>;
@@ -17,15 +19,13 @@ export function useCreateDocument(): {
   const { db } = useRouteContext({ from: '/_signed-in' });
   const navigate = useNavigate();
   const router = useRouter();
-  const [pending, setPending] = useState(false);
+  const pending = useUiStore((state) => state.creatingDocument);
+  const start = useUiStore((state) => state.startCreatingDocument);
+  const finish = useUiStore((state) => state.finishCreatingDocument);
   const [message, setMessage] = useState<string | null>(null);
-  // State updates land after the press; the ref stops a second press in the same tick.
-  const inProgress = useRef(false);
 
   const create = async () => {
-    if (inProgress.current) return;
-    inProgress.current = true;
-    setPending(true);
+    if (!start()) return;
     setMessage(null);
     try {
       const documentId = await createDocument(db, { title: '' });
@@ -36,8 +36,7 @@ export function useCreateDocument(): {
       // Signed out in another tab: the signed-in guard sends this tab to sign-in.
       if (error instanceof NotSignedInError) await router.invalidate();
     } finally {
-      inProgress.current = false;
-      setPending(false);
+      finish();
     }
   };
 

@@ -91,7 +91,7 @@ test('the drawer closes when a link is chosen', async () => {
   expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull();
 });
 
-test('the drawer closes when the backdrop is tapped', async () => {
+test('the drawer closes when the backdrop is tapped and focus returns to Open navigation', async () => {
   installMatchMedia(false, 375);
   renderApp(db, '/');
   fireEvent.click(await screen.findByRole('button', { name: 'Open navigation' }));
@@ -99,6 +99,7 @@ test('the drawer closes when the backdrop is tapped', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Close navigation' }));
 
   expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull();
+  expect(document.activeElement).toBe(openNavigation());
 });
 
 test('the drawer closes when the window leaves the phone width', async () => {
@@ -146,4 +147,60 @@ test('while the drawer is open, the page behind it is inert', async () => {
   expect(screen.getByRole('main').closest('[inert]')).not.toBeNull();
   expect(screen.getByRole('banner', { hidden: true }).closest('[inert]')).not.toBeNull();
   expect(rail().closest('[inert]')).toBeNull();
+});
+
+const shell = () => {
+  const element = document.querySelector('.app-shell');
+  if (!(element instanceof HTMLElement)) throw new Error('no app shell');
+  return element;
+};
+
+test('Escape hides a showing tooltip without moving focus or the pointer', async () => {
+  installMatchMedia(false, 900);
+  renderApp(db, '/');
+  const link = await screen.findByRole('link', { name: 'All documents' });
+  const collapse = screen.getByRole('button', { name: 'Expand navigation' });
+  link.focus();
+  fireEvent.pointerOver(collapse);
+  expect(shell().dataset.tooltipsDismissed).toBeUndefined();
+
+  const notCanceled = fireEvent.keyDown(link, { key: 'Escape' });
+
+  expect(shell().dataset.tooltipsDismissed).toBe('true');
+  expect(document.activeElement).toBe(link);
+  // The tooltips leave Escape to menus, the drawer and dialogs.
+  expect(notCanceled).toBe(true);
+
+  // Moving within the hovered control keeps them hidden.
+  const icon = collapse.querySelector('svg');
+  if (icon === null) throw new Error('no icon');
+  fireEvent.pointerOver(icon);
+  expect(shell().dataset.tooltipsDismissed).toBe('true');
+});
+
+test('a dismissed tooltip shows again when focus moves', async () => {
+  installMatchMedia(false, 900);
+  renderApp(db, '/');
+  const link = await screen.findByRole('link', { name: 'All documents' });
+  link.focus();
+  fireEvent.keyDown(link, { key: 'Escape' });
+
+  act(() => {
+    screen.getByRole('button', { name: 'Expand navigation' }).focus();
+  });
+
+  expect(shell().dataset.tooltipsDismissed).toBeUndefined();
+});
+
+test('a dismissed tooltip shows again when the pointer reaches another control', async () => {
+  installMatchMedia(false, 900);
+  renderApp(db, '/');
+  const link = await screen.findByRole('link', { name: 'All documents' });
+  fireEvent.pointerOver(link);
+  fireEvent.keyDown(document.body, { key: 'Escape' });
+  expect(shell().dataset.tooltipsDismissed).toBe('true');
+
+  fireEvent.pointerOver(screen.getByRole('button', { name: 'Expand navigation' }));
+
+  expect(shell().dataset.tooltipsDismissed).toBeUndefined();
 });
