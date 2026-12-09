@@ -11,7 +11,7 @@ import {
 } from '@coauthor/sync';
 import type { Editor } from '@tiptap/react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import * as Y from 'yjs';
 import { installMatchMedia } from '../test/match-media';
 import { renderApp, testDatabase } from '../test/render-app';
@@ -363,3 +363,63 @@ test.each([
     expect((field as HTMLInputElement).value).toBe('ali');
   },
 );
+
+describe('a failed save on this device', () => {
+  const NOT_SAVED_OFFLINE = "Couldn't save changes on this device. Go online to sync them.";
+  const NOT_SAVED_ONLINE =
+    "Couldn't save changes on this device. Keep this document open until they sync.";
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** Opens a new document and makes its next save on the device fail. */
+  async function failingDocument() {
+    const id = await createDocument(db, { title: 'Full' });
+    const app = renderApp(db, path(id));
+    const area = await editorArea('Full');
+    await waitFor(() => {
+      expect(area.getAttribute('contenteditable')).toBe('true');
+    });
+    const full = new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+    vi.spyOn(db.table('$contents.doc_updates'), 'add').mockRejectedValue(full);
+    return { id, app, area };
+  }
+
+  test('shows a banner offline, keeps editing, and keeps what was typed', async () => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    const { area } = await failingDocument();
+
+    act(() => {
+      editorOf(area).commands.insertContent('Kept');
+    });
+
+    const banner = await screen.findByRole('alert');
+    expect(banner.classList.contains('document-banner')).toBe(true);
+    expect(banner.textContent).toBe(NOT_SAVED_OFFLINE);
+    expect(area.getAttribute('contenteditable')).toBe('true');
+    expect(area.textContent).toBe('Kept');
+    // The status line no longer says the changes are saved on this device.
+    expect(screen.getByText('Offline')).toBeDefined();
+    expect(screen.queryByText(/changes saved on this device/)).toBeNull();
+  });
+
+  test('online, the banner says to keep the document open', async () => {
+    const { id, app, area } = await failingDocument();
+    act(() => {
+      app.content.setState(id, {
+        kind: 'connected',
+        readOnly: false,
+        synced: false,
+        unsyncedChanges: 1,
+      });
+    });
+
+    act(() => {
+      editorOf(area).commands.insertContent('Kept');
+    });
+
+    expect((await screen.findByRole('alert')).textContent).toBe(NOT_SAVED_ONLINE);
+    expect(area.getAttribute('contenteditable')).toBe('true');
+  });
+});
