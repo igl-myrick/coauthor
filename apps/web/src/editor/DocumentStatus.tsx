@@ -45,7 +45,6 @@ export function statusFor(connection: ConnectionState, online: boolean): Status 
   }
 }
 
-
 /**
  * The status shown, which holds "Saved" for a second when changes become unsynced, so typing
  * doesn't make the line (and screen readers) flicker. Every other change shows at once.
