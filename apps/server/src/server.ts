@@ -1,6 +1,6 @@
 // The collaboration server (spec §7): Hocuspocus with admission checks on every
 // connection, and content stored through the database's content functions.
-import { CONTENT_SCHEMA_VERSION } from '@coauthor/editor';
+import { CONTENT_SCHEMA_VERSION } from '@coauthor/editor/version';
 import { Database } from '@hocuspocus/extension-database';
 import { Server, type Hocuspocus } from '@hocuspocus/server';
 import postgres from 'postgres';

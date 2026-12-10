@@ -5,13 +5,7 @@ import { HighlightColor } from './highlight-color';
 import { isAllowedLinkUri } from './links';
 import { TextColor, TextStyleWithColor } from './text-color';
 
-/**
- * The content schema's version. Increment it in the same change that adds a node, mark or
- * attribute: clients with a lower version become read-only, because they would otherwise delete
- * or strip what they don't know (docs/adr/0004). Renaming or removing anything needs an
- * approved migration plan instead (CLAUDE.md).
- */
-export const CONTENT_SCHEMA_VERSION = 1;
+export { CONTENT_SCHEMA_VERSION } from './version';
 
 /** The V1 content schema, shared by the web app and the server. */
 export const contentExtensions: Extensions = [

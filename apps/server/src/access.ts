@@ -1,7 +1,7 @@
 // Whether a user may open a document on the collaboration server, and in which mode
 // (spec §7.2, ADR 0004). The role comes from the database's `effective_role`, through
 // `collab_access`; this module only maps it to a mode.
-import { CONTENT_SCHEMA_VERSION } from '@coauthor/editor';
+import { CONTENT_SCHEMA_VERSION } from '@coauthor/editor/version';
 import type postgres from 'postgres';
 import { parseDocumentName, type DocumentKind, type FinalRefusalReason } from '@coauthor/shared';
 
