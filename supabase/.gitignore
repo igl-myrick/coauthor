@@ -6,3 +6,6 @@
 .env.keys
 .env.local
 .env.*.local
+
+# Local JWT signing keys (config.jsonc's signing_keys_path): never commit
+signing_keys.json
