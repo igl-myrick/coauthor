@@ -1,6 +1,6 @@
 # Hosted Supabase (task 3.2)
 
-Status: draft · 2026-12-10
+Status: approved by the maintainer · 2026-12-10
 
 ## Intent
 
