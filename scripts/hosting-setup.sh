@@ -235,7 +235,9 @@ say "docs/superpowers/specs/2026-12-04-v1-slice-plan-design.md §3.3. Check they
 open_url "https://vercel.com/docs/plans/hobby"
 open_url "https://render.com/docs/free"
 open_url "https://supabase.com/pricing"
-step "Compare each page with §3.3 (spin-down, hours, pause after a week, pool size 15)."
+open_url "https://supabase.com/docs/guides/platform/compute-and-disk"
+step "Compare each page with §3.3 (spin-down, hours, pause after a week)."
+step "Pool size: on the compute-and-disk page, the Nano row should say Default Pool Size 15."
 if ! confirm "Do the terms still match §3.3?"; then
   warn "Stop and tell Claude what changed before going on."; exit 1
 fi
