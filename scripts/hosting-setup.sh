@@ -243,9 +243,9 @@ fi
 stage "Supabase: connection details (read-only)"
 open_url "https://supabase.com/dashboard/projects"
 step "Open the coauthor project. Note its region (Project Settings → General)."
-say "render.yaml puts the server in Render's 'oregon' region, which can't change later."
-if ! confirm "Is the Supabase project in a US West region (near Oregon)?"; then
-  warn "Stop: ask Claude to set render.yaml's region (virginia, ohio, frankfurt or"
+say "render.yaml puts the server in Render's 'ohio' region, which can't change later."
+if ! confirm "Is the Supabase project in US East (Ohio)?"; then
+  warn "Stop: ask Claude to set render.yaml's region (oregon, virginia, frankfurt or"
   warn "singapore) to match, then re-run this wizard."; exit 1
 fi
 step "Click Connect (top bar) → Session pooler. Keep that URI handy: port 5432,"

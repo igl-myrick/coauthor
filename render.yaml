@@ -10,8 +10,8 @@ services:
     name: coauthor-collab
     runtime: node
     plan: free
-    # Can't be changed after creation; keep it next to the Supabase project's region.
-    region: oregon
+    # Can't be changed after creation; next to the Supabase project (US East, Ohio).
+    region: ohio
     autoDeployTrigger: commit
     buildCommand: corepack pnpm install --frozen-lockfile && corepack pnpm --filter @coauthor/server build
     # Node directly, not through pnpm, so Render's SIGTERM reaches the server and it stores
