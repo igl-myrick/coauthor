@@ -245,7 +245,10 @@ step "Project Settings → JWT Keys. The Current key must be ECC (P-256) or RSA.
 step "If the current one is the Legacy JWT secret: create a Standby key (ECC), then Rotate."
 note "  Rotating signs everyone out, which is harmless now. Rotate the legacy secret, don't"
 note "  revoke it: revoking can turn off the legacy API keys, and nothing here needs that."
-pause "Is the current key ECC or RSA?"
+if ! confirm "Is the Current key ECC or RSA (not Legacy JWT secret)?"; then
+  warn "Rotate to an asymmetric key first (above), then re-run. The server can only verify"
+  warn "tokens signed with one."; exit 1
+fi
 if keys=$(curl -fsS --max-time 10 "$SUPABASE_URL/auth/v1/.well-known/jwks.json" 2>/dev/null); then
   count=$(printf '%s' "$keys" | grep -o '"kty"' | wc -l | tr -d ' ')
   note "The project publishes $count public key(s)."
@@ -307,15 +310,16 @@ if ! confirm "Did the reset or push finish without errors?"; then
 fi
 
 stage "collab_server login"
-step "In your own terminal (not this one), make a password of letters and digits only:"
-note "  openssl rand -hex 24"
+step "In your own terminal (not this one), in your main coauthor checkout, run:"
+note "  node apps/server/src/collab-password.ts"
+say "It prints a new password (48 hex digits) and an alter role statement that carries only"
+say "the password's SCRAM hash, so the SQL editor's history and Postgres's logs never hold"
+say "the password itself."
 open_url "https://supabase.com/dashboard/project/$PROJECT_REF/sql/new"
-step "SQL Editor → new query, run (with your password in place of <password>):"
-note "  alter role collab_server login password '<password>';"
-step "Then delete that query snippet: the editor keeps its text in your history."
+step "SQL Editor → new query: paste the printed alter role line and run it."
 note "Keep the password handy for the next stage, then only in Render (and a password"
-note "manager if you like)."
-pause "Ran it and deleted the snippet?"
+note "manager if you like). Clear that terminal afterwards (cls or clear)."
+pause "Ran it? Press Enter"
 
 stage "Server DATABASE_URL"
 open_url "https://dashboard.render.com"
@@ -333,7 +337,10 @@ note "  git log origin/main --oneline -3      # the top line is the task 3.2 mer
 note "  git push origin origin/main:refs/heads/$RELEASE_BRANCH"
 note "(If the push is refused as non-fast-forward, stop and check why. Never force it.)"
 say "Render and Vercel both deploy from $RELEASE_BRANCH."
-pause "Pushed?"
+note "If the push says 'Everything up-to-date' ($RELEASE_BRANCH already has the merge, e.g. on a"
+note "re-run), nothing deploys: Render → coauthor-collab → Manual Deploy → Deploy latest commit,"
+note "so the DATABASE_URL from stage 7 takes effect."
+pause "Pushed (or deployed by hand)? Press Enter"
 
 stage "Render log"
 open_url "https://dashboard.render.com"
