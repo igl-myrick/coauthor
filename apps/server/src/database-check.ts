@@ -34,39 +34,62 @@ export async function checkDatabase(
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const payload = randomUUID();
 
+  // Bounded by the client's connect_timeout, which lasts until the server is ready.
   await step('connect', () => sql`select 1`);
 
+  // One deadline for everything after connect: a pooler can accept the connection and then
+  // stall on LISTEN or NOTIFY, and postgres.js has no query timeout.
+  const deadline = Date.now() + timeoutMs;
   let received: () => void = () => {};
   const arrived = new Promise<void>((resolve) => {
     received = resolve;
   });
-  const listener = await step('listen', () =>
-    sql.listen(CHANNEL, (value) => {
-      if (value === payload) received();
-    }),
+  const listener = await step(
+    'listen',
+    () =>
+      sql.listen(CHANNEL, (value) => {
+        if (value === payload) received();
+      }),
+    deadline,
   );
-  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await step('notify', () => sql.notify(CHANNEL, payload));
-    const timedOut = new Promise<'timeout'>((resolve) => {
-      timer = setTimeout(() => resolve('timeout'), timeoutMs);
-    });
-    if ((await Promise.race([arrived, timedOut])) === 'timeout') {
-      throw new DatabaseCheckError('timeout', {
-        message: `no notification within ${timeoutMs} ms`,
-      });
-    }
+    await step('notify', () => sql.notify(CHANNEL, payload), deadline);
+    await step('timeout', () => arrived, deadline);
   } finally {
-    clearTimeout(timer);
-    await listener.unlisten().catch(() => {});
+    // Bounded too: on a stalled connection UNLISTEN may never answer. Ending the client
+    // closes the listener anyway.
+    await withDeadline(listener.unlisten(), Date.now() + UNLISTEN_TIMEOUT_MS).catch(() => {});
   }
 }
 
-async function step<T>(name: DatabaseCheckStep, run: () => PromiseLike<T>): Promise<T> {
+const UNLISTEN_TIMEOUT_MS = 1000;
+
+class DeadlinePassed extends Error {}
+
+async function step<T>(
+  name: DatabaseCheckStep,
+  run: () => PromiseLike<T>,
+  deadline?: number,
+): Promise<T> {
   try {
-    return await run();
+    return deadline === undefined ? await run() : await withDeadline(run(), deadline);
   } catch (error) {
+    if (error instanceof DeadlinePassed) {
+      throw new DatabaseCheckError(name, { message: 'no answer before the deadline' });
+    }
     throw new DatabaseCheckError(name, causeOf(error));
+  }
+}
+
+async function withDeadline<T>(promise: PromiseLike<T>, deadline: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const passed = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new DeadlinePassed()), Math.max(0, deadline - Date.now()));
+  });
+  try {
+    return await Promise.race([promise, passed]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 

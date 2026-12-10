@@ -67,4 +67,34 @@ describe('checkDatabase', () => {
     const error = await failure(checkDatabase(sql, { timeoutMs: 50 }));
     expect(error.step).toBe('timeout');
   });
+
+  it('fails within the deadline when LISTEN never answers', async () => {
+    const sql = client(serverDatabaseUrl);
+    // A pooler that accepts the connection but stalls on LISTEN.
+    vi.spyOn(sql, 'listen').mockImplementation(
+      () => new Promise(() => {}) as unknown as ReturnType<postgres.Sql['listen']>,
+    );
+    const started = Date.now();
+    const error = await failure(checkDatabase(sql, { timeoutMs: 100 }));
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(error.step).toBe('listen');
+  });
+
+  it('fails within the deadline when NOTIFY never answers, even if UNLISTEN stalls too', async () => {
+    const sql = client(serverDatabaseUrl);
+    vi.spyOn(sql, 'notify').mockImplementation(
+      () => new Promise(() => {}) as unknown as ReturnType<postgres.Sql['notify']>,
+    );
+    const listen = sql.listen.bind(sql);
+    vi.spyOn(sql, 'listen').mockImplementation(
+      async (...args: Parameters<postgres.Sql['listen']>) => {
+        const listener = await listen(...args);
+        return { ...listener, unlisten: () => new Promise<void>(() => {}) };
+      },
+    );
+    const started = Date.now();
+    const error = await failure(checkDatabase(sql, { timeoutMs: 100 }));
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(error.step).toBe('notify');
+  });
 });
