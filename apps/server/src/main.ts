@@ -2,29 +2,36 @@
 import { pathToFileURL } from 'node:url';
 import { configFromEnv } from './config';
 import { createCollabServer } from './server';
+import { checkSigningKeys } from './signing-keys';
 
 export type RunningServer = {
   port: number;
+  /** How many signing keys the project published at startup (task 3.2). */
+  signingKeys: number;
   /** Stores pending changes, closes every connection and the database pool. */
   stop(): Promise<void>;
 };
 
 /** Starts the collaboration server from environment variables (see `.env.example`). */
 export async function startServer(env: Record<string, string | undefined>): Promise<RunningServer> {
-  const server = createCollabServer(configFromEnv(env));
+  const config = configFromEnv(env);
+  const server = createCollabServer(config);
+  let signingKeys: number;
   try {
     await server.checkDatabase();
+    signingKeys = await checkSigningKeys(config.supabaseUrl);
   } catch (error) {
     await server.destroy();
     throw error;
   }
   const { port } = await server.listen();
-  return { port, stop: () => server.destroy() };
+  return { port, signingKeys, stop: () => server.destroy() };
 }
 
 async function main(): Promise<void> {
   const server = await startServer(process.env);
   console.log('collab server: database reachable, LISTEN ok');
+  console.log(`collab server: signing keys found (${server.signingKeys})`);
   console.log(`collab server listening on port ${server.port}`);
   const shutdown = () => {
     void server.stop().then(
