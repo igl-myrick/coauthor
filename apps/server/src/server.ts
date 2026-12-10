@@ -6,7 +6,7 @@ import { Server, type Hocuspocus } from '@hocuspocus/server';
 import postgres from 'postgres';
 import type { DocumentKind, OutdatedSchemaMessage, RefusalReason } from '@coauthor/shared';
 import { checkAccess, type Access } from './access';
-import type { ServerConfig } from './config';
+import { DEFAULT_POOL_MAX, type ServerConfig } from './config';
 import { fetchState, storeState } from './storage';
 import { createKeys, verifyToken } from './token';
 
@@ -34,7 +34,10 @@ class RefusedError extends Error {
 }
 
 export function createCollabServer(config: ServerConfig): CollabServer {
-  const sql = postgres(config.databaseUrl, { max: 10, onnotice: () => {} });
+  const sql = postgres(config.databaseUrl, {
+    max: config.databasePoolMax ?? DEFAULT_POOL_MAX,
+    onnotice: () => {},
+  });
   const keys = config.keys ?? createKeys(config.supabaseUrl);
 
   const server = new Server<ConnectionContext>({

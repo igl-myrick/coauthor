@@ -30,4 +30,17 @@ describe('configFromEnv', () => {
   it.each(['abc', '1.5', '-1', '65536', ' 80', '0x50'])('rejects PORT %j', (port) => {
     expect(() => configFromEnv({ ...base, PORT: port })).toThrow(/PORT/);
   });
+
+  it('leaves the pool size to the default when DATABASE_POOL_MAX is unset or empty', () => {
+    expect(configFromEnv(base)).not.toHaveProperty('databasePoolMax');
+    expect(configFromEnv({ ...base, DATABASE_POOL_MAX: '' })).not.toHaveProperty('databasePoolMax');
+  });
+
+  it('reads DATABASE_POOL_MAX', () => {
+    expect(configFromEnv({ ...base, DATABASE_POOL_MAX: '3' }).databasePoolMax).toBe(3);
+  });
+
+  it.each(['0', 'abc', '1.5', '-1', '101'])('rejects DATABASE_POOL_MAX %j', (max) => {
+    expect(() => configFromEnv({ ...base, DATABASE_POOL_MAX: max })).toThrow(/DATABASE_POOL_MAX/);
+  });
 });
