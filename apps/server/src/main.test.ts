@@ -1,6 +1,15 @@
 import { expect, test } from 'vitest';
+import { DatabaseCheckError } from './database-check';
 import { startServer } from './main';
-import { serverDatabaseUrl, supabaseUrl } from './test/local';
+import { adminSql, serverDatabaseUrl, supabaseUrl } from './test/local';
+
+/** Backends that ran the startup check's LISTEN or UNLISTEN and are still connected. */
+async function checkBackends(): Promise<number> {
+  const [row] = await adminSql<[{ count: number }]>`
+    select count(*)::int as count from pg_stat_activity
+    where usename = 'collab_server' and query ilike '%listen%collab_startup_check%'`;
+  return row?.count ?? 0;
+}
 
 /** Resolves true if a WebSocket to `url` opens, false if it errors or closes first. */
 function opens(url: string): Promise<boolean> {
@@ -27,4 +36,28 @@ test('the start script listens on the configured port and stops', async () => {
 
   await server.stop();
   expect(await opens(`ws://127.0.0.1:${server.port}`)).toBe(false);
+});
+
+test('the start script fails before listening when the database is unreachable', async () => {
+  await expect(
+    startServer({
+      DATABASE_URL: 'postgresql://collab_server:x@127.0.0.1:1/postgres',
+      SUPABASE_URL: supabaseUrl,
+      PORT: '0',
+    }),
+  ).rejects.toBeInstanceOf(DatabaseCheckError);
+});
+
+test("the start script's database check leaves no connection open", async () => {
+  const server = await startServer({
+    DATABASE_URL: serverDatabaseUrl,
+    SUPABASE_URL: supabaseUrl,
+    PORT: '0',
+  });
+  try {
+    // A closed backend leaves pg_stat_activity shortly after it disconnects.
+    await expect.poll(checkBackends, { timeout: 2000 }).toBe(0);
+  } finally {
+    await server.stop();
+  }
 });
