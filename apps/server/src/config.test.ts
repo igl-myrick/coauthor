@@ -12,6 +12,13 @@ describe('configFromEnv', () => {
     });
   });
 
+  // Token verification builds the issuer from this URL; `…co/` would expect `…co//auth/v1`
+  // and refuse every token while the signing key check passed.
+  it('drops trailing slashes from SUPABASE_URL', () => {
+    const config = configFromEnv({ ...base, SUPABASE_URL: 'https://abc.supabase.co//' });
+    expect(config.supabaseUrl).toBe('https://abc.supabase.co');
+  });
+
   it('reads PORT, including 0', () => {
     expect(configFromEnv({ ...base, PORT: '0' }).port).toBe(0);
     expect(configFromEnv({ ...base, PORT: '8080' }).port).toBe(8080);
