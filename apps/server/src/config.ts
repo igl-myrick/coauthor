@@ -7,6 +7,8 @@ export type ServerConfig = {
   supabaseUrl: string;
   /** Port to listen on; 0 picks a free one. */
   port: number;
+  /** Most database connections the pool opens (default `DEFAULT_POOL_MAX`). */
+  databasePoolMax?: number;
   /** Milliseconds of quiet before a document's content is stored (default 2000). */
   debounce?: number;
   /** Longest a store waits while edits keep arriving (default 10000). */
@@ -16,6 +18,16 @@ export type ServerConfig = {
 };
 
 const DEFAULT_PORT = 1234;
+
+/**
+ * The hosted server connects through Supabase's shared pooler in session mode, where every
+ * client connection holds one of the project's pooled Postgres connections: 15 on the free
+ * (Nano) compute, as of 2026-12-10
+ * (https://supabase.com/docs/guides/platform/compute-and-disk). Four for queries, plus a
+ * listener each for the startup check and access changes (4.3), is 6 per instance, so two
+ * instances overlapping during a Render deploy still fit.
+ */
+export const DEFAULT_POOL_MAX = 4;
 
 /** Reads the server's configuration from environment variables. */
 export function configFromEnv(env: Record<string, string | undefined>): ServerConfig {
@@ -28,7 +40,22 @@ export function configFromEnv(env: Record<string, string | undefined>): ServerCo
   if (!databaseUrl || !supabaseUrl) {
     throw new Error(`Missing environment variables: ${missing.join(', ')}`);
   }
-  return { databaseUrl, supabaseUrl, port: parsePort(env['PORT']) };
+  const databasePoolMax = parsePoolMax(env['DATABASE_POOL_MAX']);
+  return {
+    databaseUrl,
+    supabaseUrl,
+    port: parsePort(env['PORT']),
+    ...(databasePoolMax === undefined ? {} : { databasePoolMax }),
+  };
+}
+
+function parsePoolMax(value: string | undefined): number | undefined {
+  if (!value) return undefined;
+  const max = /^[0-9]+$/.test(value) ? Number(value) : NaN;
+  if (!(max >= 1 && max <= 100)) {
+    throw new Error(`DATABASE_POOL_MAX must be an integer from 1 to 100, not ${value}`);
+  }
+  return max;
 }
 
 function parsePort(value: string | undefined): number {
