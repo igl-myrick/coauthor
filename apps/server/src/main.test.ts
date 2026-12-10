@@ -38,6 +38,21 @@ test('the start script listens on the configured port and stops', async () => {
   expect(await opens(`ws://127.0.0.1:${server.port}`)).toBe(false);
 });
 
+// Render's health check (render.yaml `healthCheckPath: /`).
+test('answers a plain HTTP GET on / with 200', async () => {
+  const server = await startServer({
+    DATABASE_URL: serverDatabaseUrl,
+    SUPABASE_URL: supabaseUrl,
+    PORT: '0',
+  });
+  try {
+    const response = await fetch(`http://127.0.0.1:${server.port}/`);
+    expect(response.status).toBe(200);
+  } finally {
+    await server.stop();
+  }
+});
+
 test('the start script fails before listening when the database is unreachable', async () => {
   await expect(
     startServer({

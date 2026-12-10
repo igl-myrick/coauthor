@@ -1,0 +1,36 @@
+# The collab server on Render (task 3.1; docs/superpowers/specs/2026-12-10-hosting-setup-design.md).
+#
+# - Secrets are entered in Render's dashboard only (`sync: false`); never put a value here.
+# - No `branch`: the service follows the Blueprint's branch, set in the dashboard. It is
+#   `production`, which only the maintainer advances. A release: push any new migrations to
+#   Supabase, then advance `production`.
+# - Node comes from `.nvmrc`; pnpm from `packageManager` in package.json, through Corepack.
+services:
+  - type: web
+    name: coauthor-collab
+    runtime: node
+    plan: free
+    # Can't be changed after creation; keep it next to the Supabase project's region.
+    region: oregon
+    autoDeployTrigger: commit
+    buildCommand: corepack pnpm install --frozen-lockfile && corepack pnpm --filter @coauthor/server build
+    # Node directly, not through pnpm, so Render's SIGTERM reaches the server and it stores
+    # pending changes before exiting.
+    startCommand: node apps/server/dist/main.js
+    healthCheckPath: /
+    envVars:
+      # Supabase's shared pooler in session mode (port 5432), never transaction mode (6543).
+      - key: DATABASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+    buildFilter:
+      paths:
+        - apps/server/**
+        - packages/editor/**
+        - packages/shared/**
+        - package.json
+        - pnpm-lock.yaml
+        - pnpm-workspace.yaml
+        - .nvmrc
+        - render.yaml
