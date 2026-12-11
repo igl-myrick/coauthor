@@ -43,7 +43,8 @@ export function configFromEnv(env: Record<string, string | undefined>): ServerCo
   const databasePoolMax = parsePoolMax(env['DATABASE_POOL_MAX']);
   return {
     databaseUrl,
-    supabaseUrl,
+    // One spelling for the key check, the JWKS fetch and the token issuer.
+    supabaseUrl: supabaseUrl.replace(/\/+$/, ''),
     port: parsePort(env['PORT']),
     ...(databasePoolMax === undefined ? {} : { databasePoolMax }),
   };

@@ -16,3 +16,6 @@ Thumbs.db
 # Playwright output
 apps/web/test-results/
 apps/web/playwright-report/
+
+# Secrets from the hosted setup (task 3.2). Google's OAuth client download:
+client_secret*.json

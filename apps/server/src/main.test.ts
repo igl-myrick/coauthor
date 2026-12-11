@@ -1,6 +1,9 @@
+import { createServer as createNetServer, type AddressInfo } from 'node:net';
 import { expect, test } from 'vitest';
 import { DatabaseCheckError } from './database-check';
 import { startServer } from './main';
+import { SigningKeyCheckError } from './signing-keys';
+import { startJwksServer } from './test/jwks-server';
 import { adminSql, serverDatabaseUrl, supabaseUrl } from './test/local';
 
 /** Backends that ran the startup check's LISTEN or UNLISTEN and are still connected. */
@@ -61,6 +64,42 @@ test('the start script fails before listening when the database is unreachable',
       PORT: '0',
     }),
   ).rejects.toBeInstanceOf(DatabaseCheckError);
+});
+
+/** A port nothing listens on right now. */
+async function freePort(): Promise<number> {
+  const probe = createNetServer();
+  await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
+  const { port } = probe.address() as AddressInfo;
+  await new Promise<void>((resolve) => probe.close(() => resolve()));
+  return port;
+}
+
+test('the start script reports the signing keys it found', async () => {
+  const server = await startServer({
+    DATABASE_URL: serverDatabaseUrl,
+    SUPABASE_URL: supabaseUrl,
+    PORT: '0',
+  });
+  try {
+    expect(server.signingKeys).toBeGreaterThanOrEqual(1);
+  } finally {
+    await server.stop();
+  }
+});
+
+test('the start script fails before listening when the project serves no signing keys', async () => {
+  const jwks = await startJwksServer(200, '{"keys":[]}');
+  const port = await freePort();
+  try {
+    await expect(
+      startServer({ DATABASE_URL: serverDatabaseUrl, SUPABASE_URL: jwks.base, PORT: String(port) }),
+    ).rejects.toBeInstanceOf(SigningKeyCheckError);
+    expect(await opens(`ws://127.0.0.1:${port}`)).toBe(false);
+    await expect.poll(checkBackends, { timeout: 2000 }).toBe(0);
+  } finally {
+    await jwks.close();
+  }
 });
 
 test("the start script's database check leaves no connection open", async () => {
