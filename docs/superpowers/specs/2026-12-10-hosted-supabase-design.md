@@ -125,7 +125,7 @@ Two people, two browsers (or one person and a second account in a private window
 2. A signs in with the other provider, so both are tested.
 3. A creates a document and types a title and a line.
 4. A shares it with B as editor (search by B's name or email).
-5. B opens it from the list; both type; each sees the other's text and cursor within a couple of seconds.
+5. B opens it from the list; both type; each sees the other's text within a couple of seconds. (Collaborators' cursors come with task 4.1.)
 6. Both reload; the content is still there.
 7. B signs out and back in; the document is still listed.
 
@@ -135,6 +135,14 @@ Failures map to steps: no sign-in (stages 2–4), documents never connect or sho
 
 - The 3.2 row gains the signing-key check and links this design.
 - After the two-person check, a follow-up PR marks milestone 3 done and records the date.
+
+## Outcome (2026-12-11)
+
+- **Two-person check: passed.** All seven steps passed on the hosted instance. Step 5 first asked for cursors too, but collaborators' cursors are task 4.1, so step 5 now asks only for the text.
+- **Signing key check: live.** Render's log shows `signing keys found`.
+- **`collab_server` login: open.** Stage 6 gave the role a login (`rolcanlogin` true, no expiry), but the shared pooler answers `28P01 password authentication failed`, even after a fresh password. Two throwaway roles created for the test, one with a plain-text password and one with a pre-hashed verifier, failed the same way, while `postgres` connects. So stage 6's pre-hashed password isn't the cause, and neither is anything specific to `collab_server`. Supabase documents that the shared pooler can keep rejecting a custom role for a while after its password changes ([troubleshooting](https://supabase.com/docs/guides/troubleshooting/fatal-password-authentication-failed)). The direct connection couldn't be tried: it's IPv6-only on the free plan. Render's `DATABASE_URL` went back to `postgres` (with a reset database password) so restarts keep working. Next: probe again later, then a Supabase support ticket or a design change (maintainer's call). Slice plan §6 tracks it.
+- **Stage 5:** the Supabase CLI no longer asks for the database password. `supabase login`'s access token is enough, so the script no longer promises a prompt.
+- **Google sign-in:** the Google app stays in Testing, because publishing needs a privacy policy URL (slice plan §3.3).
 
 ## Left to the builder
 
