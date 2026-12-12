@@ -9,18 +9,21 @@ const supportsPopover = (): boolean => typeof HTMLElement.prototype.showPopover 
  * A non-modal panel under a toolbar button: the color pickers and the link field. Like
  * `Menu`'s popover it opens in the top layer, placed from its anchor, so no ancestor clips
  * it; on phones it is a bottom sheet (design system §4.5). Rendered only while open.
- * Escape or a pointer down outside both the panel and its anchor dismisses it, and focus
- * goes back to the anchor.
+ * Escape or a pointer down outside both the panel and its anchor dismisses it. Escape also
+ * moves focus back: to the anchor, or wherever `returnFocus` says.
  */
 export function ToolbarPopover({
   anchorRef,
   label,
   onDismiss,
+  returnFocus,
   children,
 }: {
   anchorRef: RefObject<HTMLElement | null>;
   label: string;
   onDismiss: () => void;
+  /** Where Escape sends focus (default: the anchor). */
+  returnFocus?: () => void;
   children: ReactNode;
 }) {
   const layout = useLayout();
@@ -78,7 +81,8 @@ export function ToolbarPopover({
         event.preventDefault();
         event.stopPropagation();
         onDismissRef.current();
-        anchorRef.current?.focus();
+        if (returnFocus === undefined) anchorRef.current?.focus();
+        else returnFocus();
       }}
     >
       {children}

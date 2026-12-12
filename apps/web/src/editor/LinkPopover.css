@@ -1,0 +1,34 @@
+.link-popover {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ply-space-sm);
+  min-width: 18rem;
+}
+
+.link-popover-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ply-space-xs);
+  font-size: 13px;
+}
+
+.link-popover-field input {
+  min-height: 44px;
+  font-size: 14px;
+}
+
+.link-popover-error {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ply-color-danger);
+}
+
+.link-popover-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--ply-space-sm);
+}
+
+.link-popover-actions > button {
+  min-height: 44px;
+}
