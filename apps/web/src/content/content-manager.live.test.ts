@@ -694,4 +694,12 @@ test('another user who takes this user’s client ID in a reconnect gap doesn’
   });
   expect(adopted.at(-1)?.clientID).toBe(a.presence.clientId);
   await seesPresence(b, owner.id);
+
+  // Reconnecting after the move: the new provider still announces the doc's client ID, which
+  // must not throw, and the owner stays visible under the moved one.
+  ownerManager.pause();
+  await seesNoPresence(b, owner.id);
+  ownerManager.resume(owner.id);
+  await until(a, isSynced);
+  await seesPresence(b, owner.id);
 });

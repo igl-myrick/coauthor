@@ -313,5 +313,21 @@ test('going offline drops every remote state, the taken client ID’s too', () =
   handle.setLive(true);
   handle.setLive(false);
   expect([...awareness.getStates().keys()]).toEqual([handle.clientId]);
-  expect([...awareness.meta.keys()]).toEqual([handle.clientId]);
+  // The provider still sends the doc's client ID on connect, which needs a clock there; 0, so
+  // the taker's resend is taken.
+  expect(awareness.meta.get(doc.clientID)?.clock).toBe(0);
+  expect([...awareness.meta.keys()].sort()).toEqual([handle.clientId, doc.clientID].sort());
+});
+
+test('after a move, every later awareness keeps a clock for the doc’s client ID', () => {
+  const doc = new Y.Doc();
+  const handle = createPresenceHandle({ doc });
+  const first = providerAwareness(doc);
+  handle.adopt(first);
+  arrive(first, doc.clientID, { user: { id: B }, cursor: null });
+  handle.detach();
+  const next = providerAwareness(doc);
+  handle.adopt(next);
+  expect(next.getStates().has(doc.clientID)).toBe(false);
+  expect(next.meta.get(doc.clientID)?.clock).toBe(0);
 });

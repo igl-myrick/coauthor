@@ -47,6 +47,7 @@ function userIdOf(state: State): string | null {
 export function createPresenceHandle(options: { doc: Y.Doc; graceMs?: number }): PresenceHandle {
   /** This device's presence client ID: the doc's, until another connection takes it. */
   let clientId = options.doc.clientID;
+  const docClientId = options.doc.clientID;
   const graceMs = options.graceMs ?? PRESENCE_GRACE_MS;
   const listeners = new Set<() => void>();
   let current: PresenceAwareness | null = null;
@@ -128,6 +129,12 @@ export function createPresenceHandle(options: { doc: Y.Doc; graceMs?: number }):
    * never relays a client's own state back at a newer clock, so a remote state under it can
    * only be theirs. Move to a fresh client ID and publish there; the taker shows as anyone
    * else would.
+   *
+   * The provider keeps using the doc's client ID: `startSync` announces it on connect (so it
+   * keeps a clock here, see `adopt`), `onClose` removes every state but it, this device's moved
+   * one included (`setLive(true)` publishes it again), and page hide and `destroy` null it,
+   * which the server drops while the taker owns it. This device's moved state then leaves
+   * only when the server sees the socket close.
    */
   function move(awareness: PresenceAwareness): void {
     const taken = clientId;
@@ -198,7 +205,9 @@ export function createPresenceHandle(options: { doc: Y.Doc; graceMs?: number }):
       // A client ID moved off the doc's (`move`) stays moved in every later awareness.
       if (awareness.clientID !== clientId) {
         awareness.states.delete(awareness.clientID);
-        awareness.meta.delete(awareness.clientID);
+        // Not deleted: the provider announces the doc's client ID on connect and needs a clock
+        // there. 0, so whatever the server sends for it is taken.
+        awareness.meta.set(awareness.clientID, { clock: 0, lastUpdated: Date.now() });
         awareness.clientID = clientId;
       }
       // The awareness's own `{}` went out at nothing yet; what it publishes next is above
@@ -224,7 +233,12 @@ export function createPresenceHandle(options: { doc: Y.Doc; graceMs?: number }):
         // The provider removes peers' states on close but keeps their clocks, so the
         // server's resend at the same clock would be ignored until their next renewal. It
         // also skips the doc's client ID, which after a move is the taker's: drop it all.
-        for (const id of [...current.meta.keys()]) if (id !== clientId) current.meta.delete(id);
+        for (const id of [...current.meta.keys()]) {
+          if (id === clientId) continue;
+          // The doc's client ID keeps a clock after a move (see `adopt`), at 0.
+          if (id === docClientId) current.meta.set(id, { clock: 0, lastUpdated: Date.now() });
+          else current.meta.delete(id);
+        }
         for (const id of [...current.states.keys()]) if (id !== clientId) current.states.delete(id);
       }
       if (live === next) {

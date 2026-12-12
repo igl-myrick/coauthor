@@ -179,17 +179,26 @@ test('cursors converge across update orders', async () => {
   expect(positions[0]).toBe(positions[1]);
 });
 
-test('no caret before the content arrives', async () => {
+test('no caret into text this device hasn’t received yet', async () => {
   const origin = helloDoc();
-  const cursor = { anchor: at(origin, 2), head: at(origin, 2) };
+  const base = Y.encodeStateAsUpdate(origin);
+  const before = Y.encodeStateVector(origin);
+  const writer = editorOn(origin, fakeSource(origin.clientID));
+  writer.commands.insertContentAt(1, 'well, ');
+  const edit = Y.encodeStateAsUpdate(origin, before);
+  // Inside the inserted text, which only the edit carries.
+  const cursor = { anchor: at(origin, 3), head: at(origin, 3) };
+
   const doc = new Y.Doc();
+  Y.applyUpdate(doc, base);
   const source = fakeSource();
   const editor = editorOn(doc, source);
+  expect(editor.getText()).toBe('hello world');
   source.put(new Map([[7, { user: { id: A }, cursor }]]));
   await settle();
   expect(carets(editor)).toEqual([]);
 
-  Y.applyUpdate(doc, Y.encodeStateAsUpdate(origin));
+  Y.applyUpdate(doc, edit);
   await settle();
   expect(carets(editor)).toHaveLength(1);
 });
