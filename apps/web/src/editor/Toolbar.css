@@ -36,3 +36,29 @@
   background: var(--ply-bg-muted);
   color: var(--ply-color-accent);
 }
+
+@media (max-width: 767px) {
+  /* Pinned to the bottom, above the on-screen keyboard (--toolbar-inset, Toolbar.tsx); one row
+     that scrolls sideways, "More" at its end (design system §4.5). No taller than the page's
+     4rem bottom padding, so the last line can scroll above it. */
+  .toolbar[data-variant='bottom'] {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: var(--toolbar-inset);
+    top: auto;
+    z-index: 15;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    max-height: 4rem;
+    overflow-x: auto;
+    overflow-y: hidden;
+    border-width: 1px 0 0;
+    border-radius: 0;
+    padding-bottom: max(var(--ply-space-xs), env(safe-area-inset-bottom));
+  }
+
+  .toolbar[data-variant='bottom'] .toolbar-group {
+    flex: none;
+  }
+}

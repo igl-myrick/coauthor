@@ -2,7 +2,7 @@ import { CONTENT_FIELD } from '@coauthor/editor';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { Editor } from '@tiptap/react';
 import { useState } from 'react';
-import { afterEach, beforeAll, expect, test } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import * as Y from 'yjs';
 import { installMatchMedia } from '../test/match-media';
 import { ContentEditor } from './ContentEditor';
@@ -49,7 +49,12 @@ function Harness({ doc }: { doc: Y.Doc }) {
 
 async function setup(text = 'Hello world') {
   render(<Harness doc={docWithParagraph(text)} />);
-  const toolbar = await screen.findByRole('toolbar', { name: 'Formatting' });
+  // By attribute: a hidden toolbar (phones, before editing) has no accessible name to match.
+  const toolbar = await waitFor(() => {
+    const found = document.querySelector('[role="toolbar"][aria-label="Formatting"]');
+    if (!(found instanceof HTMLElement)) throw new Error('no toolbar');
+    return found;
+  });
   const editor = current;
   if (editor === null) throw new Error('no editor');
   await waitFor(() => {
@@ -216,4 +221,78 @@ test('announces shortcuts', async () => {
   expect(button('Highlight').getAttribute('aria-keyshortcuts')).toBe(
     'Control+Shift+H Meta+Shift+H',
   );
+});
+
+describe('on a phone', () => {
+  beforeEach(() => {
+    installMatchMedia(false, 375);
+    const viewport = Object.assign(new EventTarget(), { height: 400, offsetTop: 0 });
+    vi.stubGlobal('visualViewport', viewport);
+    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(700);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  /** Runs pending animation frames, where the bar checks where focus went. */
+  const nextFrame = () =>
+    act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+
+  test('sits at the bottom, shown while editing', async () => {
+    const { toolbar, editor } = await setup();
+    expect(toolbar.dataset.variant).toBe('bottom');
+    expect(toolbar.hidden).toBe(true);
+    act(() => {
+      editor.view.dom.focus();
+    });
+    await waitFor(() => {
+      expect(toolbar.hidden).toBe(false);
+    });
+  });
+
+  test('stays shown when focus moves from the editor into the toolbar', async () => {
+    const { toolbar, editor } = await setup();
+    act(() => {
+      editor.view.dom.focus();
+    });
+    await waitFor(() => {
+      expect(toolbar.hidden).toBe(false);
+    });
+    act(() => {
+      screen.getByRole('button', { name: 'Bold' }).focus();
+    });
+    await nextFrame();
+    expect(toolbar.hidden).toBe(false);
+    act(() => {
+      (document.activeElement as HTMLElement | null)?.blur();
+    });
+    await nextFrame();
+    expect(toolbar.hidden).toBe(true);
+  });
+
+  test('stays shown while a color sheet is open', async () => {
+    const { toolbar, editor } = await setup();
+    act(() => {
+      editor.view.dom.focus();
+    });
+    await waitFor(() => {
+      expect(toolbar.hidden).toBe(false);
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Text color' }));
+    await nextFrame();
+    expect(screen.getByRole('dialog', { name: 'Text color' }).dataset.variant).toBe('sheet');
+    act(() => {
+      (document.activeElement as HTMLElement | null)?.blur();
+    });
+    await nextFrame();
+    expect(toolbar.hidden).toBe(false);
+  });
+
+  test('sets the keyboard inset', async () => {
+    const { toolbar } = await setup();
+    expect(toolbar.style.getPropertyValue('--toolbar-inset')).toBe('300px');
+  });
 });

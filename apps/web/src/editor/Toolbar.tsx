@@ -10,11 +10,21 @@ import {
   Underline,
   type LucideIcon,
 } from 'lucide-react';
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
+import { useLayout } from '../shell/layout';
 import { Menu } from '../shell/Menu';
 import { ColorPicker } from './ColorPicker';
 import { LinkPopover } from './LinkPopover';
 import { useToolbarState, type BlockStyle } from './toolbar-state';
+import { useKeyboardInset } from './use-keyboard-inset';
 import './Toolbar.css';
 
 const STYLES: { block: Exclude<BlockStyle, 'other'>; label: string }[] = [
@@ -45,7 +55,7 @@ type Control = (typeof CONTROLS)[number];
  * The formatting toolbar above the page (formatting toolbar design): every format of the
  * content schema, both color pickers and the link field. Shown only to people who can edit;
  * the document screen decides. A `role="toolbar"` with roving focus: arrows move along it,
- * Tab leaves it.
+ * Tab leaves it. On phones it is fixed above the on-screen keyboard, shown only while editing.
  */
 export function Toolbar({ editor }: { editor: Editor }) {
   const state = useToolbarState(editor);
@@ -53,6 +63,38 @@ export function Toolbar({ editor }: { editor: Editor }) {
   const [focused, setFocused] = useState<Control>('style');
   const [linkOpen, setLinkOpen] = useState(false);
   const linkRef = useRef<HTMLButtonElement | null>(null);
+  const phone = useLayout() === 'phone';
+  const keyboardInset = useKeyboardInset();
+  const [editing, setEditing] = useState(() => editor.isFocused);
+
+  // On phones the bar shows while the editor, the bar or one of its menus or panels has
+  // focus. Tapping a button blurs the editor before focus lands in the bar, so a blur is
+  // judged a frame later, once focus has settled.
+  const settleRef = useRef<number | null>(null);
+  const settle = useCallback(() => {
+    if (settleRef.current !== null) cancelAnimationFrame(settleRef.current);
+    settleRef.current = requestAnimationFrame(() => {
+      settleRef.current = null;
+      const bar = toolbarRef.current;
+      const active = document.activeElement;
+      const inside =
+        (active !== null && (editor.view.dom.contains(active) || bar?.contains(active) === true)) ||
+        bar?.querySelector('.toolbar-popover, .menu-popover') != null;
+      setEditing(inside);
+    });
+  }, [editor]);
+  useEffect(() => {
+    const onFocus = () => {
+      setEditing(true);
+    };
+    editor.on('focus', onFocus);
+    editor.on('blur', settle);
+    return () => {
+      editor.off('focus', onFocus);
+      editor.off('blur', settle);
+      if (settleRef.current !== null) cancelAnimationFrame(settleRef.current);
+    };
+  }, [editor, settle]);
 
   // Mod+K in the editor opens the link field, as the Link button does.
   useEffect(() => {
@@ -129,11 +171,16 @@ export function Toolbar({ editor }: { editor: Editor }) {
       role="toolbar"
       aria-label="Formatting"
       className="toolbar"
+      data-variant={phone ? 'bottom' : 'top'}
+      hidden={phone && !editing}
+      style={phone ? ({ '--toolbar-inset': `${keyboardInset}px` } as CSSProperties) : undefined}
       onKeyDown={onKeyDown}
       onFocus={(event) => {
+        setEditing(true);
         const name = controlOf(event.target);
         if (name !== null) setFocused(name);
       }}
+      onBlur={settle}
     >
       <Group>
         <Menu
