@@ -69,7 +69,7 @@ export function LinkPopover({
           {current !== null && (
             <button
               type="button"
-              className="btn-ghost"
+              className="btn btn-ghost"
               onClick={() => {
                 removeLink(editor);
                 onDone();
@@ -78,7 +78,7 @@ export function LinkPopover({
               Remove link
             </button>
           )}
-          <button type="submit" className="btn-primary">
+          <button type="submit" className="btn btn-primary">
             Apply
           </button>
         </div>

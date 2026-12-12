@@ -1,0 +1,38 @@
+/* The formatting toolbar (design system §4.4): solid, centered above the page, one row. */
+.toolbar {
+  position: sticky;
+  /* Under the document header, whose min-height is 56 px (DocumentHeader.css). */
+  top: 56px;
+  z-index: 9;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ply-space-xs);
+  padding: var(--ply-space-xs);
+  background: var(--ply-bg-surface);
+  border: 1px solid var(--co-border-strong);
+  border-radius: var(--ply-radius-lg);
+}
+
+/* Every control is a 44 px target (design system §3.6), with toolbar corners (§3.6). */
+.toolbar .toolbar-button,
+.toolbar .toolbar-style,
+.toolbar .color-picker-button {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: var(--ply-radius-md);
+}
+
+.toolbar .toolbar-style {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ply-space-xs);
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.toolbar [aria-pressed='true'] {
+  background: var(--ply-bg-muted);
+  color: var(--ply-color-accent);
+}

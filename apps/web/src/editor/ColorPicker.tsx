@@ -70,7 +70,7 @@ export function ColorPicker({
       <button
         ref={setButton}
         type="button"
-        className="btn-ghost btn-icon color-picker-button"
+        className="btn btn-ghost btn-icon color-picker-button"
         aria-label={label}
         title={label}
         aria-haspopup="dialog"
@@ -213,7 +213,7 @@ function ColorChoices({
         ))}
       </div>
       <div className="color-choices-row">
-        <button type="button" className="btn-ghost" onClick={onClear}>
+        <button type="button" className="btn btn-ghost" onClick={onClear}>
           None
         </button>
         <label className="color-custom">

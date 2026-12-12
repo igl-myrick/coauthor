@@ -1,0 +1,219 @@
+import { CONTENT_FIELD } from '@coauthor/editor';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { Editor } from '@tiptap/react';
+import { useState } from 'react';
+import { afterEach, beforeAll, expect, test } from 'vitest';
+import * as Y from 'yjs';
+import { installMatchMedia } from '../test/match-media';
+import { ContentEditor } from './ContentEditor';
+import { Toolbar } from './Toolbar';
+
+// jsdom doesn't lay out text: ProseMirror scrolls the selection into view on focus.
+beforeAll(() => {
+  Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect = () => new DOMRect();
+});
+
+afterEach(() => {
+  installMatchMedia(false, 1280);
+});
+
+function docWithParagraph(text: string): Y.Doc {
+  const doc = new Y.Doc();
+  const paragraph = new Y.XmlElement('paragraph');
+  paragraph.insert(0, [new Y.XmlText(text)]);
+  doc.getXmlFragment(CONTENT_FIELD).insert(0, [paragraph]);
+  return doc;
+}
+
+let current: Editor | null = null;
+
+function Harness({ doc }: { doc: Y.Doc }) {
+  const [editor, setEditor] = useState<Editor | null>(null);
+  return (
+    <>
+      {editor !== null && <Toolbar editor={editor} />}
+      <ContentEditor
+        doc={doc}
+        editable
+        label="Notes"
+        onContentError={() => undefined}
+        onReady={(ready) => {
+          current = ready;
+          setEditor(ready);
+        }}
+      />
+    </>
+  );
+}
+
+async function setup(text = 'Hello world') {
+  render(<Harness doc={docWithParagraph(text)} />);
+  const toolbar = await screen.findByRole('toolbar', { name: 'Formatting' });
+  const editor = current;
+  if (editor === null) throw new Error('no editor');
+  await waitFor(() => {
+    expect(editor.isEditable).toBe(true);
+  });
+  return { toolbar, editor };
+}
+
+const button = (name: string | RegExp) => screen.getByRole('button', { name });
+const select = (editor: Editor, from: number, to: number) => {
+  act(() => {
+    editor.commands.setTextSelection({ from, to });
+  });
+};
+
+test('is a toolbar named Formatting, with its controls in order', async () => {
+  const { toolbar } = await setup();
+  const names = within(toolbar)
+    .getAllByRole('button')
+    .map((control) => control.getAttribute('aria-label'));
+  expect(names).toEqual([
+    'Paragraph style: Normal text',
+    'Bold',
+    'Italic',
+    'Underline',
+    'Text color',
+    'Highlight',
+    'Bulleted list',
+    'Numbered list',
+    'Link',
+    'More',
+  ]);
+});
+
+test.each([
+  ['Bold', 'bold'],
+  ['Italic', 'italic'],
+  ['Underline', 'underline'],
+])('%s applies its mark and shows it', async (name, mark) => {
+  const { editor } = await setup();
+  select(editor, 7, 12);
+  expect(button(name).getAttribute('aria-pressed')).toBe('false');
+  fireEvent.click(button(name));
+  await waitFor(() => {
+    expect(editor.isActive(mark)).toBe(true);
+    expect(button(name).getAttribute('aria-pressed')).toBe('true');
+  });
+});
+
+test.each([
+  ['Bulleted list', 'bulletList'],
+  ['Numbered list', 'orderedList'],
+])('%s makes a list and shows it', async (name, node) => {
+  const { editor } = await setup();
+  select(editor, 2, 2);
+  fireEvent.click(button(name));
+  await waitFor(() => {
+    expect(editor.getJSON().content?.[0]?.type).toBe(node);
+    expect(button(name).getAttribute('aria-pressed')).toBe('true');
+  });
+});
+
+test('Paragraph style names the current style and changes it', async () => {
+  const { editor } = await setup();
+  select(editor, 2, 2);
+  expect(button(/^Paragraph style/).textContent).toContain('Normal text');
+  fireEvent.click(button(/^Paragraph style/));
+  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Heading 2' }));
+  await waitFor(() => {
+    expect(editor.isActive('heading', { level: 2 })).toBe(true);
+    expect(button(/^Paragraph style/).textContent).toContain('Heading 2');
+  });
+});
+
+test('More holds the rarer formats, opening below', async () => {
+  const { editor } = await setup();
+  select(editor, 7, 12);
+  fireEvent.click(button('More'));
+  expect(document.querySelector('.menu-popover')?.getAttribute('data-placement')).toBe('below');
+  const names = screen
+    .getAllByRole('menuitemcheckbox')
+    .map((entry) => [entry.textContent, entry.getAttribute('aria-checked')]);
+  expect(names).toEqual([
+    ['Strikethrough', 'false'],
+    ['Inline code', 'false'],
+    ['Code block', 'false'],
+    ['Blockquote', 'false'],
+    ['Checklist', 'false'],
+  ]);
+  fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Strikethrough' }));
+  await waitFor(() => {
+    expect(editor.isActive('strike')).toBe(true);
+  });
+  fireEvent.click(button('More'));
+  expect(
+    screen.getByRole('menuitemcheckbox', { name: 'Strikethrough' }).getAttribute('aria-checked'),
+  ).toBe('true');
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Horizontal rule' }));
+  await waitFor(() => {
+    expect(editor.getJSON().content?.some((node) => node.type === 'horizontalRule')).toBe(true);
+  });
+});
+
+test('colors run the commands', async () => {
+  const { editor } = await setup();
+  select(editor, 7, 12);
+  fireEvent.click(button('Text color'));
+  fireEvent.click(screen.getByRole('radio', { name: 'Red' }));
+  await waitFor(() => {
+    expect(editor.getAttributes('textStyle')['color']).toBe('preset:red');
+  });
+  act(() => {
+    editor.commands.setHighlightColor('preset:blue');
+  });
+  fireEvent.click(button('Highlight'));
+  fireEvent.click(screen.getByRole('button', { name: 'None' }));
+  await waitFor(() => {
+    expect(editor.isActive('highlight')).toBe(false);
+  });
+});
+
+test('arrow keys move along the toolbar', async () => {
+  const { toolbar } = await setup();
+  const focusable = within(toolbar)
+    .getAllByRole('button')
+    .filter((control) => control.tabIndex === 0);
+  expect(focusable.map((control) => control.getAttribute('aria-label'))).toEqual([
+    'Paragraph style: Normal text',
+  ]);
+  act(() => {
+    button('Bold').focus();
+  });
+  fireEvent.keyDown(button('Bold'), { key: 'ArrowRight' });
+  expect(document.activeElement).toBe(button('Italic'));
+  expect(button('Italic').tabIndex).toBe(0);
+  expect(button('Bold').tabIndex).toBe(-1);
+  fireEvent.keyDown(button('Italic'), { key: 'End' });
+  expect(document.activeElement).toBe(button('More'));
+  fireEvent.keyDown(button('More'), { key: 'ArrowRight' });
+  expect(document.activeElement).toBe(button(/^Paragraph style/));
+  fireEvent.keyDown(button(/^Paragraph style/), { key: 'Home' });
+  expect(document.activeElement).toBe(button(/^Paragraph style/));
+});
+
+test('Mod+K in the editor opens the link popover', async () => {
+  const { editor } = await setup();
+  fireEvent.keyDown(editor.view.dom, { key: 'k', ctrlKey: true });
+  await waitFor(() => {
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Link address' }));
+  });
+});
+
+test('the link button opens the link popover', async () => {
+  await setup();
+  fireEvent.click(button('Link'));
+  expect(screen.getByRole('dialog', { name: 'Link' })).toBeDefined();
+  expect(button('Link').getAttribute('aria-expanded')).toBe('true');
+});
+
+test('announces shortcuts', async () => {
+  await setup();
+  expect(button('Bold').getAttribute('aria-keyshortcuts')).toBe('Control+B Meta+B');
+  expect(button('Link').getAttribute('aria-keyshortcuts')).toBe('Control+K Meta+K');
+  expect(button('Highlight').getAttribute('aria-keyshortcuts')).toBe(
+    'Control+Shift+H Meta+Shift+H',
+  );
+});
