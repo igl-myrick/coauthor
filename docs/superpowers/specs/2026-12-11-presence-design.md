@@ -1,6 +1,6 @@
 # Presence and cursors (tasks 4.1a and 4.1b)
 
-Status: draft for maintainer approval · 2026-12-11
+Status: approved by the maintainer · 2026-12-11
 
 Slice plan task 4.1, "Presence and cursors", split in two (maintainer, 2026-12-11): **4.1a**, the server's presence check, then **4.1b**, cursors and avatars in the web app. Both are designed here; each gets its own plan, worktree and branch. Terms follow `GLOSSARY.md`.
 
