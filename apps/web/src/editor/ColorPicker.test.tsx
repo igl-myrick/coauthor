@@ -117,3 +117,15 @@ test('on a phone it is a sheet', () => {
   renderPicker().open();
   expect(screen.getByRole('dialog', { name: 'Text color' }).dataset.variant).toBe('sheet');
 });
+
+test('a click outside while choosing a custom color keeps the panel, so the color applies', () => {
+  const { onPick, open } = renderPicker();
+  open();
+  const input = screen.getByLabelText<HTMLInputElement>('Custom color');
+  input.focus();
+  // The browser's color picker closing: its click can land on the page.
+  fireEvent.pointerDown(document.body);
+  expect(screen.getByRole('dialog', { name: 'Text color' })).toBeDefined();
+  fireEvent.change(input, { target: { value: '#336699' } });
+  expect(onPick).toHaveBeenCalledWith('#336699');
+});

@@ -67,3 +67,9 @@
     flex: none;
   }
 }
+
+/* The Link button while the selection is in a link (a visual state; it opens a dialog). */
+.toolbar [data-active='true'] {
+  background: var(--ply-bg-muted);
+  color: var(--ply-color-accent);
+}

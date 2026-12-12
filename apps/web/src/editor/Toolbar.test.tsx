@@ -296,3 +296,39 @@ describe('on a phone', () => {
     expect(toolbar.style.getPropertyValue('--toolbar-inset')).toBe('300px');
   });
 });
+
+test('More has a tooltip with its name', async () => {
+  await setup();
+  expect(button('More').getAttribute('title')).toBe('More');
+});
+
+test('the style button names a code block', async () => {
+  const { editor } = await setup();
+  select(editor, 2, 2);
+  act(() => {
+    editor.commands.toggleCodeBlock();
+  });
+  await waitFor(() => {
+    expect(button(/^Paragraph style/).getAttribute('aria-label')).toBe(
+      'Paragraph style: Code block',
+    );
+  });
+  expect(button(/^Paragraph style/).textContent).toContain('Code block');
+});
+
+test('the link button opens a dialog and is not a toggle', async () => {
+  const { editor } = await setup();
+  act(() => {
+    editor
+      .chain()
+      .setTextSelection({ from: 7, to: 12 })
+      .setLink({ href: 'https://a.example' })
+      .run();
+  });
+  select(editor, 8, 8);
+  await waitFor(() => {
+    expect(button('Link').dataset['active']).toBe('true');
+  });
+  expect(button('Link').hasAttribute('aria-pressed')).toBe(false);
+  expect(button('Link').getAttribute('aria-haspopup')).toBe('dialog');
+});

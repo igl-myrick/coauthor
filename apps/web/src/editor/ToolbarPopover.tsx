@@ -62,6 +62,16 @@ export function ToolbarPopover({
       const target = event.target;
       if (!(target instanceof Node)) return;
       if (panelRef.current?.contains(target) || anchorRef.current?.contains(target)) return;
+      // The browser's color picker can send its closing click to the page before the field's
+      // change event; closing now would drop the chosen color.
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLInputElement &&
+        active.type === 'color' &&
+        panelRef.current?.contains(active)
+      ) {
+        return;
+      }
       onDismissRef.current();
     };
     document.addEventListener('pointerdown', onPointerDown);

@@ -163,7 +163,10 @@ export function Toolbar({ editor }: { editor: Editor }) {
     </button>
   );
 
-  const styleLabel = STYLES.find((style) => style.block === state.block)?.label ?? 'Normal text';
+  // A code block is the one block that is none of the four styles.
+  const styleLabel = state.codeBlock
+    ? 'Code block'
+    : (STYLES.find((style) => style.block === state.block)?.label ?? 'Normal text');
 
   return (
     <div
@@ -278,7 +281,8 @@ export function Toolbar({ editor }: { editor: Editor }) {
           title="Link"
           aria-haspopup="dialog"
           aria-expanded={linkOpen}
-          aria-pressed={state.link !== null}
+          // A button that opens a dialog isn't also a toggle; being in a link shows visually.
+          data-active={state.link !== null}
           aria-keyshortcuts={shortcut('K')}
           onMouseDown={keepSelection}
           onClick={() => {
@@ -301,6 +305,7 @@ export function Toolbar({ editor }: { editor: Editor }) {
       <Group>
         <Menu
           label="More"
+          buttonTitle="More"
           buttonClassName="btn btn-ghost btn-icon toolbar-button"
           placement="below"
           buttonRef={markControl('more')}

@@ -65,6 +65,7 @@ export function Menu({
   placement = 'above',
   buttonRef: externalButtonRef,
   buttonTabIndex,
+  buttonTitle,
 }: {
   /** The menu's and the button's accessible name. */
   label: string;
@@ -82,6 +83,8 @@ export function Menu({
   buttonRef?: Ref<HTMLButtonElement>;
   /** The button's `tabIndex`, for a toolbar's roving focus. */
   buttonTabIndex?: number;
+  /** A tooltip for an icon-only button, in the same words as its name (design system §3.7). */
+  buttonTitle?: string;
 }) {
   const layout = useLayout();
   const menuId = useId();
@@ -244,6 +247,7 @@ export function Menu({
       <button
         ref={setButton}
         tabIndex={buttonTabIndex}
+        title={buttonTitle}
         type="button"
         className={buttonClassName}
         aria-label={buttonLabel ?? label}
