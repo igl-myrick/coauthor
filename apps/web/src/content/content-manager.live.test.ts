@@ -641,6 +641,8 @@ test('acquired again while it lingers, this user’s presence comes back', async
   a.release();
   const again = ownerManager.acquire(documentId, owner.id);
   expect(again.presence).toBe(a.presence);
+  // Not null: the cursor plugin publishes nothing while the local state is null.
+  expect(adopted.at(-1)?.getLocalState()).toEqual({});
   again.presence.setLocalStateField('cursor', CURSOR);
   // What goes out to peers: the cursor, not the null the release wrote.
   expect(adopted.at(-1)?.getLocalState()).toEqual({ cursor: CURSOR });

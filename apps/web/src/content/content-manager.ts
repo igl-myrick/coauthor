@@ -249,6 +249,8 @@ export function createContentManager(options: {
       if (entry.closeTimer !== null) clearTimeout(entry.closeTimer);
       entry.closeTimer = null;
       entry.leases += 1;
+      // Back after a release: present again (the cursor plugin writes nothing over a null state).
+      if (entry.presence.getLocalState() === null) entry.presence.setLocalState({});
       let released = false;
       return {
         session: entry.session,

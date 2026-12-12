@@ -1,8 +1,27 @@
-import { editorExtensions } from '@coauthor/editor';
+import {
+  editorExtensions,
+  redrawCursors,
+  type CursorPerson,
+  type PresenceSource,
+} from '@coauthor/editor';
 import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 import { useEffect, useRef, useState } from 'react';
 import type * as Y from 'yjs';
 import './ContentEditor.css';
+import './PresenceCursors.css';
+
+const unknownPerson = (): CursorPerson => ({ name: 'Unknown user', color: 'gray' });
+
+/** A describe function that always asks the latest people it was given. */
+function latestPeople() {
+  let current: (userId: string) => CursorPerson = unknownPerson;
+  return {
+    describe: (userId: string) => current(userId),
+    set(next: (userId: string) => CursorPerson) {
+      current = next;
+    },
+  };
+}
 
 /**
  * The rich-text editor, bound to a document's content `Y.Doc`. Content the schema can't parse
@@ -16,6 +35,8 @@ export function ContentEditor({
   label,
   onContentError,
   onReady,
+  presence,
+  describe,
 }: {
   doc: Y.Doc;
   editable: boolean;
@@ -23,6 +44,10 @@ export function ContentEditor({
   label: string;
   onContentError: () => void;
   onReady?: (editor: Editor) => void;
+  /** Who else is here, and where: other people's carets are drawn from it. */
+  presence?: PresenceSource;
+  /** The person behind a user ID, for caret labels. */
+  describe?: (userId: string) => CursorPerson;
 }) {
   const [locked, setLocked] = useState(false);
   // The latest callback, for the editor's handler, which is created once per doc.
@@ -30,10 +55,18 @@ export function ContentEditor({
   useEffect(() => {
     onContentErrorRef.current = onContentError;
   }, [onContentError]);
+  // The latest people, read by the cursors, which are created once per doc.
+  const [people] = useState(latestPeople);
+  useEffect(() => {
+    people.set(describe ?? unknownPerson);
+  }, [people, describe]);
 
   const editor = useEditor(
     {
-      extensions: editorExtensions(doc),
+      extensions: editorExtensions(
+        doc,
+        presence === undefined ? undefined : { source: presence, describe: people.describe },
+      ),
       editable: false,
       enableContentCheck: true,
       onContentError: ({ editor: failed }) => {
@@ -45,8 +78,13 @@ export function ContentEditor({
         attributes: { role: 'textbox', 'aria-multiline': 'true', 'aria-label': label },
       },
     },
-    [doc],
+    [doc, presence],
   );
+
+  // A profile arrived or changed: the carets' names and colors follow.
+  useEffect(() => {
+    redrawCursors(editor);
+  }, [editor, describe]);
 
   useEffect(() => {
     editor.setEditable(editable && !locked);

@@ -9,6 +9,7 @@ import {
 import { Editor } from '@tiptap/react';
 import { afterEach, expect, test } from 'vitest';
 import * as Y from 'yjs';
+import { fakePresence } from '../test/fake-presence';
 
 const A = '0190a000-0000-7000-8000-00000000000a';
 const B = '0190a000-0000-7000-8000-00000000000b';
@@ -19,34 +20,7 @@ afterEach(() => {
   for (const editor of editors.splice(0)) editor.destroy();
 });
 
-/** A presence source whose remote states the test sets. */
-function fakeSource(clientId = 1) {
-  const listeners = new Set<() => void>();
-  let states: ReadonlyMap<number, Record<string, unknown>> = new Map();
-  let local: Record<string, unknown> | null = {};
-  const source: PresenceSource & { put(next: Map<number, Record<string, unknown>>): void } = {
-    clientId,
-    getStates: () => states,
-    getLocalState: () => local,
-    setLocalState(state) {
-      local = state;
-    },
-    setLocalStateField(field, value) {
-      local = { ...(local ?? {}), [field]: value };
-    },
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    put(next) {
-      states = next;
-      for (const listener of listeners) listener();
-    },
-  };
-  return source;
-}
+const fakeSource = fakePresence;
 
 const people: Record<string, CursorPerson> = {
   [A]: { name: 'Ada', color: 'blue' },

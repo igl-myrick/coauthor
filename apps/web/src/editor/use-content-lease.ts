@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import type * as Y from 'yjs';
 import type { ConnectionState } from '../content/connection-state';
 import type { ContentLease, ContentManager } from '../content/content-manager';
+import type { PresenceHandle } from '../content/presence-handle';
 
 export type ContentState =
   { status: 'loading' } | { status: 'loaded'; doc: Y.Doc } | { status: 'failed' };
@@ -41,6 +42,8 @@ export function useContentLease(
   /** Saving an edit on this device has failed (content persistence); the edit is kept. */
   saveFailed: boolean;
   setOnServer: () => void;
+  /** Who else has the document open, once the content is loaded. */
+  presence: PresenceHandle | null;
 } {
   const [settled, setSettled] = useState<Settled | null>(null);
 
@@ -100,5 +103,11 @@ export function useContentLease(
     lease?.setOnServer();
   }, [lease]);
 
-  return { content: own?.value ?? LOADING, connection, saveFailed, setOnServer };
+  return {
+    content: own?.value ?? LOADING,
+    connection,
+    saveFailed,
+    setOnServer,
+    presence: lease?.presence ?? null,
+  };
 }
