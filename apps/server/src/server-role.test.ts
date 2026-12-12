@@ -1,9 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import postgres from 'postgres';
-import { afterAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, describe, expect, inject, it, vi } from 'vitest';
 import { asCollabServer, checkServerRole, ServerRoleError } from './server-role';
 import { serverDatabaseUrl, withRoleWithoutGrant } from './test/local';
-import { inject } from 'vitest';
 
 const adminDatabaseUrl = inject('adminDatabaseUrl');
 
@@ -32,13 +31,29 @@ describe('asCollabServer', () => {
     ).rejects.toMatchObject({ code: '42501' });
   });
 
-  it('allows the content functions', async () => {
-    const [row] = await asCollabServer(
+  it('allows the three functions', async () => {
+    const doc = randomUUID();
+    const [access] = await asCollabServer(
+      admin,
+      (tx) => tx<{ document_exists: boolean }[]>`
+        select * from public.collab_access(${randomUUID()}, ${doc})`,
+    );
+    expect(access?.document_exists).toBe(false);
+
+    const [fetched] = await asCollabServer(
       admin,
       (tx) => tx<{ state: Uint8Array | null }[]>`
-        select public.fetch_document_content(${randomUUID()}, 'content') as state`,
+        select public.fetch_document_content(${doc}, 'content') as state`,
     );
-    expect(row?.state).toBeNull();
+    expect(fetched?.state).toBeNull();
+
+    // No such document, so the database stores nothing; the call itself must be allowed.
+    await expect(
+      asCollabServer(
+        admin,
+        (tx) => tx`select public.store_document_content(${doc}, 'content', ${Buffer.from([0])})`,
+      ),
+    ).resolves.toBeDefined();
   });
 
   it('leaves the connection as the login role afterwards', async () => {

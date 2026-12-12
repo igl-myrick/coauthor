@@ -1,7 +1,7 @@
 import { createServer as createNetServer, type AddressInfo } from 'node:net';
 import { expect, test } from 'vitest';
 import { DatabaseCheckError } from './database-check';
-import { startServer } from './main';
+import { startServer, type RunningServer } from './main';
 import { ServerRoleError } from './server-role';
 import { SigningKeyCheckError } from './signing-keys';
 import { startJwksServer } from './test/jwks-server';
@@ -120,9 +120,17 @@ test("the start script's database check leaves no connection open", async () => 
 test("the start script fails before listening when queries can't run as collab_server", async () => {
   await withRoleWithoutGrant(async (url) => {
     const port = await freePort();
-    await expect(
-      startServer({ DATABASE_URL: url, SUPABASE_URL: supabaseUrl, PORT: String(port) }),
-    ).rejects.toBeInstanceOf(ServerRoleError);
+    const result = await startServer({
+      DATABASE_URL: url,
+      SUPABASE_URL: supabaseUrl,
+      PORT: String(port),
+    }).then(
+      (server) => server,
+      (error: unknown) => error,
+    );
+    // If the check ever stops refusing, stop the server so the test fails instead of hanging.
+    if (!(result instanceof Error)) await (result as RunningServer).stop();
+    expect(result).toBeInstanceOf(ServerRoleError);
     expect(await opens(`ws://127.0.0.1:${port}`)).toBe(false);
   });
 });

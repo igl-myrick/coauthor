@@ -108,7 +108,7 @@ export async function tombstone(userId: string): Promise<void> {
  * collab_server, then drops the role.
  */
 export async function withRoleWithoutGrant<T>(use: (url: string) => Promise<T>): Promise<T> {
-  const name = `role_probe_${Date.now()}`;
+  const name = `role_probe_${randomBytes(4).toString('hex')}`;
   const password = randomBytes(16).toString('hex');
   await adminSql.unsafe(`create role ${name} login password '${password}'`);
   const url = new URL(inject('adminDatabaseUrl'));

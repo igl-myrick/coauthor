@@ -16,6 +16,7 @@ export async function asCollabServer<T>(
 ): Promise<T> {
   // postgres.js types `begin`'s result as UnwrapPromiseArray<T>; for a plain value it's T.
   return (await sql.begin(async (tx) => {
+    // SET takes no parameters, so the name is spelled out; it must stay equal to SERVER_ROLE.
     await tx`set local role collab_server`;
     return run(tx);
   })) as T;
