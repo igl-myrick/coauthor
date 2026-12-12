@@ -9,6 +9,7 @@ import { checkAccess, type Access } from './access';
 import { DEFAULT_POOL_MAX, type ServerConfig } from './config';
 import { checkDatabase } from './database-check';
 import { checkPresence } from './presence';
+import { asCollabServer } from './server-role';
 import { fetchState, storeState } from './storage';
 import { createKeys, verifyToken } from './token';
 
@@ -53,8 +54,9 @@ export function createCollabServer(config: ServerConfig): CollabServer {
     maxDebounce: config.maxDebounce ?? 10_000,
     extensions: [
       new Database({
-        fetch: ({ documentName }) => fetchState(sql, documentName),
-        store: ({ documentName, state }) => storeState(sql, documentName, state),
+        fetch: ({ documentName }) => asCollabServer(sql, (tx) => fetchState(tx, documentName)),
+        store: ({ documentName, state }) =>
+          asCollabServer(sql, (tx) => storeState(tx, documentName, state)),
       }),
     ],
     async onAuthenticate({ token, documentName, requestParameters, connectionConfig }) {
@@ -62,11 +64,8 @@ export function createCollabServer(config: ServerConfig): CollabServer {
       if (!userId) throw new RefusedError('unauthorized');
       let access: Access;
       try {
-        access = await checkAccess(
-          sql,
-          userId,
-          documentName,
-          requestParameters.get('schemaVersion'),
+        access = await asCollabServer(sql, (tx) =>
+          checkAccess(tx, userId, documentName, requestParameters.get('schemaVersion')),
         );
       } catch (error) {
         // Not a decision about the user: the client may try again later.

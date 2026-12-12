@@ -39,7 +39,7 @@ function isOutdated(clientVersion: string | null): boolean {
 }
 
 export async function checkAccess(
-  sql: postgres.Sql,
+  sql: postgres.TransactionSql,
   userId: string,
   documentName: string,
   clientSchemaVersion: string | null,
