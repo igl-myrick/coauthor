@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import screenCss from './DocumentScreen.css?raw';
 import css from './Toolbar.css?raw';
+import popoverCss from './ToolbarPopover.css?raw';
 
 // Layout that lives in CSS, which jsdom doesn't lay out (design system §4.5).
 
@@ -27,4 +28,10 @@ test('no hard-coded colors', () => {
 
 test('a hidden toolbar is not displayed, whatever its display rule', () => {
   expect(css).toMatch(/\.toolbar\[hidden\]\s*\{\s*display:\s*none/);
+});
+
+test("on a phone a panel's sheet sits above the keyboard, as the bar does", () => {
+  expect(popoverCss).toMatch(
+    /\.toolbar-popover\[data-variant='sheet'\]\s*\{[^}]*bottom:\s*var\(--toolbar-inset,\s*0px\)/,
+  );
 });

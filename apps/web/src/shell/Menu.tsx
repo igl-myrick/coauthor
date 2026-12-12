@@ -10,6 +10,7 @@ import {
   type Ref,
 } from 'react';
 import { assignRef } from './assign-ref';
+import { fitLeft } from './fit-left';
 import { useLayout } from './layout';
 import './Menu.css';
 
@@ -112,12 +113,14 @@ export function Menu({
     const place = () => {
       const button = buttonRef.current?.getBoundingClientRect();
       if (button === undefined) return;
-      popover.style.setProperty('--menu-left', `${button.left}px`);
+      // Kept inside the window: the toolbar's "More" sits near its right edge.
+      popover.style.setProperty('--menu-left', `${fitLeft(button.left, popover.offsetWidth)}px`);
       if (placement === 'below') popover.style.setProperty('--menu-top', `${button.bottom}px`);
       else popover.style.setProperty('--menu-bottom', `${window.innerHeight - button.top}px`);
     };
-    place();
+    // Shown first, so place() can measure its width.
     if (popover.hasAttribute('popover')) popover.showPopover();
+    place();
     // Capture: the rail's own scrolling moves the button too.
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place, true);

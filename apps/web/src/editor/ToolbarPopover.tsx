@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { fitLeft } from '../shell/fit-left';
 import { useLayout } from '../shell/layout';
 import './ToolbarPopover.css';
 
@@ -42,11 +43,12 @@ export function ToolbarPopover({
     const place = () => {
       const anchor = anchorRef.current?.getBoundingClientRect();
       if (anchor === undefined) return;
-      panel.style.setProperty('--popover-left', `${anchor.left}px`);
+      panel.style.setProperty('--popover-left', `${fitLeft(anchor.left, panel.offsetWidth)}px`);
       panel.style.setProperty('--popover-top', `${anchor.bottom}px`);
     };
-    place();
+    // Shown first, so place() can measure its width.
     if (panel.hasAttribute('popover')) panel.showPopover();
+    place();
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place, true);
     return () => {

@@ -60,3 +60,22 @@ test('on a phone the toolbar sits at the bottom while editing', async ({ page })
     'true',
   );
 });
+
+test('on a tablet the More menu and the link panel fit inside the window', async ({ page }) => {
+  await signIn(page, readUsers().ana);
+  await createDocument(page, 'Tablet formatting');
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await editorOf(page, 'Tablet formatting').click();
+  const toolbar = page.getByRole('toolbar', { name: 'Formatting' });
+
+  await toolbar.getByRole('button', { name: 'More' }).click();
+  const more = await page.getByRole('menu', { name: 'More' }).boundingBox();
+  expect((more?.x ?? 0) + (more?.width ?? Infinity)).toBeLessThanOrEqual(768);
+  await page.keyboard.press('Escape');
+
+  await toolbar.getByRole('button', { name: 'Link' }).click();
+  const panel = page.getByRole('dialog', { name: 'Link' });
+  const box = await panel.boundingBox();
+  expect((box?.x ?? 0) + (box?.width ?? Infinity)).toBeLessThanOrEqual(768);
+  await expect(panel.getByRole('button', { name: 'Apply' })).toBeInViewport({ ratio: 1 });
+});

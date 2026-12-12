@@ -358,3 +358,29 @@ describe('for the formatting toolbar', () => {
     expect(document.activeElement).toBe(menuButton());
   });
 });
+
+describe('near the right edge', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  test('a menu below its button stays inside the window', () => {
+    render(
+      <Menu
+        label="Options"
+        button="Open"
+        placement="below"
+        entries={[{ kind: 'item', label: 'One', onSelect: vi.fn() }]}
+      />,
+    );
+    vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(300);
+    vi.spyOn(menuButton(), 'getBoundingClientRect').mockReturnValue(
+      DOMRect.fromRect({ x: 700, y: 60, width: 44, height: 44 }),
+    );
+    fireEvent.click(menuButton());
+    const popover = document.querySelector<HTMLElement>('.menu-popover');
+    // 800 − 300 − 8 px margin.
+    expect(popover?.style.getPropertyValue('--menu-left')).toBe('492px');
+  });
+});

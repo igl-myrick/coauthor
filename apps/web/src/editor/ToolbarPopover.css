@@ -22,9 +22,12 @@
   overflow-y: auto;
 }
 
+/* Above the on-screen keyboard, as the bar is: the link field raises it. --toolbar-inset comes
+   from the bar (Toolbar.tsx), which holds the panel. */
 .toolbar-popover[data-variant='sheet'] {
   position: fixed;
   inset: auto 0 0;
+  bottom: var(--toolbar-inset, 0px);
   max-height: 80vh;
   overflow-y: auto;
   border-width: 1px 0 0;
