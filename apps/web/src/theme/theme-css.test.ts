@@ -1,5 +1,6 @@
 import plyCss from 'ply-css/dist/css/ply.css?raw';
 import { describe, expect, test } from 'vitest';
+import { contrast, valueIn } from '../test/css-contrast';
 import themeCss from './theme.css?raw';
 
 // Custom properties declared in the top-level rule whose whole selector is
@@ -20,31 +21,6 @@ const notColor =
 const plyColorVariables = [...new Set(plyCss.match(/--ply-[a-z0-9-]+/g) ?? [])].filter(
   (name) => !notColor.test(name),
 );
-
-// The value a top-level rule whose whole selector is `selector` gives `name`.
-function valueIn(css: string, selector: string, name: string): string {
-  const start = css.indexOf(`
-
-${selector} {`);
-  const body = css.slice(start, css.indexOf('}', start));
-  const value = new RegExp(`${name}:\\s*([^;]+);`).exec(body)?.[1];
-  if (value === undefined) throw new Error(`${selector} does not set ${name}`);
-  return value.trim();
-}
-
-// WCAG 2.1 relative luminance and contrast ratio, for #rrggbb colors.
-function luminance(hex: string): number {
-  const [r = 0, g = 0, b = 0] = [1, 3, 5].map((i) => {
-    const channel = parseInt(hex.slice(i, i + 2), 16) / 255;
-    return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
-  });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
-function contrast(a: string, b: string): number {
-  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number];
-  return (light + 0.05) / (dark + 0.05);
-}
 
 const dark = declaredIn(themeCss, "[data-theme='coauthor-dark']");
 const light = declaredIn(themeCss, "[data-theme='coauthor-light']");

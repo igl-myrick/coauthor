@@ -31,3 +31,13 @@ test('renders nothing without people', () => {
   const { container } = render(<AvatarStack people={[]} />);
   expect(container.innerHTML).toBe('');
 });
+
+test('takes another label and fewer avatars', () => {
+  expect(stackLabel(['Ana', 'Ben'], 'Here now')).toBe('Here now: Ana and Ben');
+  const { container } = render(
+    <AvatarStack people={['Ana', 'Ben', 'Cara'].map(named)} label="Here now" shown={1} />,
+  );
+  expect(container.querySelectorAll('.avatar')).toHaveLength(1);
+  expect(container.textContent).toContain('+2');
+  expect(screen.getByRole('img', { name: 'Here now: Ana, Ben and Cara' })).toBeTruthy();
+});

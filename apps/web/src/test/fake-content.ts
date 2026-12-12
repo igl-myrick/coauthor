@@ -7,11 +7,13 @@ import type { Uuid } from '@coauthor/shared';
 import type { LocalDatabase } from '@coauthor/sync';
 import type { ConnectionState } from '../content/connection-state';
 import type { ContentLease, ContentManager } from '../content/content-manager';
+import { createPresenceHandle, type PresenceHandle } from '../content/presence-handle';
 import { openContentSession, type ContentSession } from '../editor/content-session';
 
 type Entry = {
   readonly userId: Uuid;
   readonly session: ContentSession;
+  readonly presence: PresenceHandle;
   readonly listeners: Set<() => void>;
   state: ConnectionState;
   leases: number;
@@ -35,6 +37,7 @@ export function fakeContentManager(db: LocalDatabase): {
   function close(documentId: Uuid, entry: Entry): void {
     entries.delete(documentId);
     entry.listeners.clear();
+    entry.presence.destroy();
     entry.session.close();
   }
 
@@ -48,9 +51,11 @@ export function fakeContentManager(db: LocalDatabase): {
         entry = undefined;
       }
       if (entry === undefined) {
+        const session = openContentSession(db, documentId);
         entry = {
           userId,
-          session: openContentSession(db, documentId),
+          session,
+          presence: createPresenceHandle({ doc: session.doc }),
           listeners: new Set(),
           state: WAITING,
           leases: 0,
@@ -62,6 +67,7 @@ export function fakeContentManager(db: LocalDatabase): {
       let released = false;
       return {
         session: held.session,
+        presence: held.presence,
         setOnServer() {
           onServerCalls.push(documentId);
         },

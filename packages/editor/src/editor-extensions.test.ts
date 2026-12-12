@@ -25,3 +25,33 @@ test('adds no node, mark or attribute', () => {
     );
   }
 });
+
+test('presence cursors add no node, mark or attribute', () => {
+  const source = {
+    clientId: 1,
+    getStates: () => new Map<number, Record<string, unknown>>(),
+    getLocalState: () => null,
+    setLocalState: () => {},
+    setLocalStateField: () => {},
+    subscribe: () => () => {},
+  };
+  const withPresence = getSchema(
+    editorExtensions(new Y.Doc(), {
+      source,
+      describe: () => ({ name: 'Unknown user', color: 'gray' }),
+    }),
+  );
+  const without = editorSchema();
+  expect(Object.keys(withPresence.nodes)).toEqual(Object.keys(without.nodes));
+  expect(Object.keys(withPresence.marks)).toEqual(Object.keys(without.marks));
+  for (const [name, type] of Object.entries(without.nodes)) {
+    expect(Object.keys(withPresence.nodes[name]?.spec.attrs ?? {}), name).toEqual(
+      Object.keys(type.spec.attrs ?? {}),
+    );
+  }
+  for (const [name, type] of Object.entries(without.marks)) {
+    expect(Object.keys(withPresence.marks[name]?.spec.attrs ?? {}), name).toEqual(
+      Object.keys(type.spec.attrs ?? {}),
+    );
+  }
+});

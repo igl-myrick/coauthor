@@ -189,3 +189,17 @@ test('under StrictMode the real manager keeps the entry open across the double m
   });
   real.closeAll();
 });
+
+test('hands out the lease’s presence once the content is loaded', async () => {
+  const fake = fakeContentManager(db);
+  const id = uuidv7();
+  const { result, rerender } = renderHook(() => useContentLease(fake.manager, id, userId));
+  expect(result.current.presence).toBeNull();
+  await waitFor(() => {
+    expect(result.current.content.status).toBe('loaded');
+  });
+  const presence = result.current.presence;
+  expect(presence?.getStates()).toBeInstanceOf(Map);
+  rerender();
+  expect(result.current.presence).toBe(presence);
+});

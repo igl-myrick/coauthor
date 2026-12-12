@@ -11,9 +11,11 @@ import { ContentEditor } from './ContentEditor';
 import { DocumentBanner, type BannerKind } from './DocumentBanner';
 import { DocumentHeader } from './DocumentHeader';
 import { DocumentStatus } from './DocumentStatus';
+import { PresenceAvatars } from './PresenceAvatars';
 import { ShareButton } from './ShareButton';
 import { TitleField } from './TitleField';
 import { useContentLease } from './use-content-lease';
+import { usePresencePeople } from './use-presence-people';
 import './DocumentScreen.css';
 
 const SKELETON_WIDTHS = ['92%', '100%', '85%', '96%', '60%'];
@@ -52,6 +54,7 @@ export function DocumentScreen({
   const [contentError, setContentError] = useState(false);
   const [editor, setEditor] = useState<Editor | null>(null);
   const title = displayTitle(document.title);
+  const { describe, people } = usePresencePeople(db, document.id);
 
   // The server has the document once its create has synced; connecting may start.
   const onServer = document.changeSeq !== null;
@@ -88,6 +91,9 @@ export function DocumentScreen({
           loaded={lease.content.status === 'loaded'}
           savedOnDevice={!lease.saveFailed}
         />
+        {lease.presence !== null && (
+          <PresenceAvatars presence={lease.presence} ownUserId={userId} people={people} />
+        )}
         <ShareButton documentId={document.id} role={role} trashed={document.deletedAt !== null} />
       </DocumentHeader>
       <div className="document-body">
@@ -116,6 +122,8 @@ export function DocumentScreen({
               label={title}
               onContentError={onContentError}
               onReady={setEditor}
+              {...(lease.presence === null ? {} : { presence: lease.presence })}
+              describe={describe}
             />
           )}
         </article>

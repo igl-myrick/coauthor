@@ -1,0 +1,81 @@
+/*
+ * Other people's carets and selections on the page (presence design, 4.1b). The caret line is
+ * the person's preset text color, which reads on the page; the name label sits on their
+ * preset highlight with the page's text color, as avatars do. Both themes come from the
+ * preset variables.
+ */
+.presence-caret {
+  position: relative;
+  margin-inline: -1px;
+  border-inline-start: 2px solid var(--presence-line);
+  word-break: normal;
+  pointer-events: none;
+}
+
+.presence-label {
+  position: absolute;
+  bottom: 100%;
+  inset-inline-start: -2px;
+  padding: 0 0.3em;
+  border-radius: 4px 4px 4px 0;
+  background: var(--presence-label);
+  color: var(--co-page-color);
+  font-size: 0.75rem;
+  font-style: normal;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.presence-selection {
+  background: color-mix(in srgb, var(--presence-label) 70%, transparent);
+}
+
+.presence-caret[data-color='red'],
+.presence-selection[data-color='red'] {
+  --presence-line: var(--co-text-red);
+  --presence-label: var(--co-highlight-red);
+}
+
+.presence-caret[data-color='orange'],
+.presence-selection[data-color='orange'] {
+  --presence-line: var(--co-text-orange);
+  --presence-label: var(--co-highlight-orange);
+}
+
+.presence-caret[data-color='yellow'],
+.presence-selection[data-color='yellow'] {
+  --presence-line: var(--co-text-yellow);
+  --presence-label: var(--co-highlight-yellow);
+}
+
+.presence-caret[data-color='green'],
+.presence-selection[data-color='green'] {
+  --presence-line: var(--co-text-green);
+  --presence-label: var(--co-highlight-green);
+}
+
+.presence-caret[data-color='blue'],
+.presence-selection[data-color='blue'] {
+  --presence-line: var(--co-text-blue);
+  --presence-label: var(--co-highlight-blue);
+}
+
+.presence-caret[data-color='purple'],
+.presence-selection[data-color='purple'] {
+  --presence-line: var(--co-text-purple);
+  --presence-label: var(--co-highlight-purple);
+}
+
+.presence-caret[data-color='pink'],
+.presence-selection[data-color='pink'] {
+  --presence-line: var(--co-text-pink);
+  --presence-label: var(--co-highlight-pink);
+}
+
+.presence-caret[data-color='gray'],
+.presence-selection[data-color='gray'] {
+  --presence-line: var(--co-text-gray);
+  --presence-label: var(--co-highlight-gray);
+}

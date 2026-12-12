@@ -95,13 +95,15 @@ The slice plan's dependency line for 4.1 changes accordingly: 4.1 adds no depend
 ```ts
 type PresenceState = {
   user: { id: Uuid }; // always set by the server
-  cursor?: {
+  cursor: {
     // written by yCursorPlugin
     anchor: RelativePositionJSON;
     head: RelativePositionJSON;
-  } | null;
+  } | null; // always present: the server sends null when there is none
 };
 ```
+
+Corrected after 4.1a's review (maintainer, 2026-12-11): an earlier version showed `cursor?:` as optional, but the server always sends the field. Clients treat a missing `cursor` and `null` the same.
 
 The type lives in `packages/shared`, used by both apps, and 4.1a adds it **(call)**. It is not part of the content schema and changes no `CONTENT_SCHEMA_VERSION`. The `lastSelection` field `yCursorPlugin` writes is dropped: nothing reads it remotely, and 4.10's anchors live in the comments `Y.Doc`, not in presence **(call)**.
 
@@ -143,6 +145,8 @@ How the handle survives a provider's teardown is **the first step of 4.1b, prove
 2. **One `Awareness` kept by the handle, handed to each provider, the teardown done without `destroy()`.** Needs the provider's internals (detaching and unregistering listeners by hand); used only if the first fails.
 
 Each candidate also needs a test that, after a socket drop, other people's cursors come back within about two seconds, not after the 15-second renewal (Constraints); if neither meets that, the builder stops and reports.
+
+**A presence client ID taken during a reconnect** (left from 4.1a's review). Once a connection closes, its client ID is free, so in a reconnect's gap another collaborator can take this user's `doc.clientID` and hide their presence for as long as they stay connected. They can't appear under this user's name, because the server stamps it. **The build stops after the reconnect proof, and the maintainer picks the fix then** (maintainer, 2026-12-11). **Chosen (maintainer, 2026-12-11, after the proof): on the client.** When a state from the server arrives under this device's own presence client ID, the handle moves to a fresh client ID, publishes there, and keeps it for every later provider. The cursor plugin's `awarenessStateFilter` treats the current ID as this user's own. Such a state can only be someone else's: the server relays a client's own state back only at the clock the client already holds, which Yjs ignores. The reconnect proof showed that a reconnecting client receives its taken client ID, stamped with the taker's user ID. "Move when not echoed" was dropped, because nothing observable is echoed. The server instead holding a released client ID for its last user for a grace period is the fallback, used only if the proof shows the client-side fix can't work. That is an `apps/server` change, outside this task's files, so it needs notice first.
 
 **The grace period** (goal 7): `PresenceAvatars` and the cursors keep a person who disappears for 3 seconds before removing them, and drop the hold if they come back **(call)**.
 

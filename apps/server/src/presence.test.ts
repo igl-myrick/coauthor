@@ -141,4 +141,45 @@ describe('checkPresence', () => {
     expect(states.size).toBe(0);
     expect(removed.size).toBe(0);
   });
+
+  // What yCursorPlugin really publishes: Y.RelativePosition objects, which serialize with
+  // null fields (found by the two-browser test, task 4.1b).
+  it('keeps a cursor as the cursor plugin sends it, without its null fields', () => {
+    const doc = new Y.Doc();
+    const paragraph = new Y.XmlElement('paragraph');
+    paragraph.insert(0, [new Y.XmlText('hello')]);
+    doc.getXmlFragment(CONTENT_FIELD).insert(0, [paragraph]);
+    const text = paragraph.get(0) as Y.XmlText;
+    const sent = JSON.parse(
+      JSON.stringify({
+        anchor: Y.createRelativePositionFromTypeIndex(text, 1),
+        head: Y.createRelativePositionFromTypeIndex(text, 3),
+      }),
+    ) as { anchor: Record<string, unknown>; head: Record<string, unknown> };
+    expect(sent.anchor).toHaveProperty('tname', null);
+
+    const cursor = run({ 7: { cursor: sent } }).states.get(7)?.cursor;
+    const json = (index: number): unknown =>
+      JSON.parse(
+        JSON.stringify(
+          Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(text, index)),
+        ),
+      );
+    expect(cursor).toStrictEqual({ anchor: json(1), head: json(3) });
+  });
+
+  it('keeps a root-level position sent with null fields', () => {
+    const at = { type: null, tname: CONTENT_ROOT_NAME, item: null, assoc: 0 };
+    expect(run({ 7: { cursor: { anchor: at, head: at } } }).states.get(7)?.cursor).toStrictEqual({
+      anchor: { tname: CONTENT_ROOT_NAME, assoc: 0 },
+      head: { tname: CONTENT_ROOT_NAME, assoc: 0 },
+    });
+  });
+
+  it('still refuses a position that is null everywhere', () => {
+    const nowhere = { type: null, tname: null, item: null, assoc: 0 };
+    expect(
+      run({ 7: { cursor: { anchor: nowhere, head: nowhere } } }).states.get(7)?.cursor,
+    ).toBeNull();
+  });
 });

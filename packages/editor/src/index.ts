@@ -10,3 +10,10 @@ export {
   contentSchema,
 } from './content-extensions';
 export { editorExtensions } from './editor-extensions';
+export {
+  PresenceCursors,
+  redrawCursors,
+  type CursorPerson,
+  type PresenceCursorsOptions,
+  type PresenceSource,
+} from './presence-cursors';

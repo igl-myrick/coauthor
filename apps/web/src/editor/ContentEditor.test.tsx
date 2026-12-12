@@ -3,6 +3,7 @@ import type { Editor } from '@tiptap/react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { expect, test, vi } from 'vitest';
 import * as Y from 'yjs';
+import { fakePresence } from '../test/fake-presence';
 import { ContentEditor } from './ContentEditor';
 
 const LABEL = 'Notes';
@@ -152,4 +153,86 @@ test('right-to-left and mixed text, and markup-like text, round-trip unchanged',
   Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc));
   const stored = copy.getXmlFragment(CONTENT_FIELD).toDOM().textContent;
   expect(stored).toBe(text);
+});
+
+// Presence (presence design, 4.1b): other people's carets, from the lease's presence handle.
+
+const ADA = '0190a000-0000-7000-8000-00000000000a';
+
+/** A caret for ADA after the first character of the first paragraph. */
+function caretState(doc: Y.Doc): Map<number, Record<string, unknown>> {
+  const paragraph = doc.getXmlFragment(CONTENT_FIELD).get(0) as Y.XmlElement;
+  const text = paragraph.get(0) as Y.XmlText;
+  const position: unknown = Y.relativePositionToJSON(
+    Y.createRelativePositionFromTypeIndex(text, 1),
+  );
+  return new Map([[7, { user: { id: ADA }, cursor: { anchor: position, head: position } }]]);
+}
+
+function renderWithPresence(doc: Y.Doc, name: string) {
+  const presence = fakePresence();
+  const editors: Editor[] = [];
+  const props = (who: string) => ({
+    doc,
+    editable: true,
+    label: LABEL,
+    onContentError: vi.fn(),
+    onReady: (ready: Editor) => editors.push(ready),
+    presence,
+    describe: () => ({ name: who, color: 'blue' as const }),
+  });
+  const view = render(<ContentEditor {...props(name)} />);
+  return {
+    ...view,
+    presence,
+    editors,
+    rename: (who: string) => {
+      view.rerender(<ContentEditor {...props(who)} />);
+    },
+  };
+}
+
+const label = (container: HTMLElement) => container.querySelector('.presence-label')?.textContent;
+
+test("draws other people's carets from the presence handle", async () => {
+  const doc = docWithParagraph('Hello');
+  const { container, presence } = renderWithPresence(doc, 'Ada');
+  act(() => {
+    presence.put(caretState(doc));
+  });
+  await waitFor(() => {
+    expect(label(container)).toBe('Ada');
+  });
+});
+
+test('redraws when the people map changes', async () => {
+  const doc = docWithParagraph('Hello');
+  const { container, presence, rename } = renderWithPresence(doc, 'Unknown user');
+  act(() => {
+    presence.put(caretState(doc));
+  });
+  await waitFor(() => {
+    expect(label(container)).toBe('Unknown user');
+  });
+  rename('Ada');
+  await waitFor(() => {
+    expect(label(container)).toBe('Ada');
+  });
+});
+
+test('the editor is not recreated when presence or people change', async () => {
+  const doc = docWithParagraph('Hello');
+  const { container, presence, rename, editors } = renderWithPresence(doc, 'Ada');
+  await waitFor(() => {
+    expect(editors.length).toBeGreaterThan(0);
+  });
+  const first = editors[0];
+  act(() => {
+    presence.put(caretState(doc));
+  });
+  rename('Ada Lovelace');
+  await waitFor(() => {
+    expect(label(container)).toBe('Ada Lovelace');
+  });
+  expect(new Set(editors)).toEqual(new Set([first]));
 });
