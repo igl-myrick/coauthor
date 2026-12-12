@@ -9,6 +9,7 @@ import {
   type ReactNode,
   type Ref,
 } from 'react';
+import { assignRef } from './assign-ref';
 import { useLayout } from './layout';
 import './Menu.css';
 
@@ -95,8 +96,7 @@ export function Menu({
   const setButton = useCallback(
     (element: HTMLButtonElement | null) => {
       buttonRef.current = element;
-      if (typeof externalButtonRef === 'function') externalButtonRef(element);
-      else if (externalButtonRef != null) externalButtonRef.current = element;
+      assignRef(externalButtonRef, element);
     },
     [externalButtonRef],
   );
