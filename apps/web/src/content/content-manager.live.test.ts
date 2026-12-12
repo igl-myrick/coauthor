@@ -1,7 +1,8 @@
 // The app-wide content manager against an in-process collab server and local Supabase.
-import { HocuspocusProviderWebsocket } from '@hocuspocus/provider';
+import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider';
 import { createCollabServer, type CollabServer } from '@coauthor/server';
 import {
+  adminSql,
   createSignedInUser,
   seedDocument,
   seedGrant,
@@ -12,9 +13,11 @@ import { uuidv7 } from '@coauthor/shared';
 import { createLocalDatabase } from '@coauthor/sync';
 import type { Socket } from 'node:net';
 import { afterEach, beforeAll, expect, test, vi } from 'vitest';
+import * as Y from 'yjs';
 import type { ConnectionState } from './connection-state';
 import { createContentManager, type ContentLease, type ContentManager } from './content-manager';
 import { createOutdatedStore } from './outdated-store';
+import type { PresenceAwareness } from './presence-handle';
 
 type User = { id: string; token: string };
 
@@ -106,7 +109,7 @@ function memoryStorage(): Storage {
 function managerFor(
   port: number,
   getToken: () => Promise<string | null>,
-  options: { releaseGraceMs?: number } = {},
+  options: { releaseGraceMs?: number; presenceGraceMs?: number } = {},
 ): ContentManager {
   const db = createLocalDatabase(`test-${uuidv7()}`);
   const manager = createContentManager({
@@ -505,4 +508,200 @@ test('a socket reconnect authenticates with a refreshed token', async () => {
   const second = await startServer(first.port);
   await until(lease, isSynced, 10_000);
   expect(second.admitted).toEqual([{ documentName: `doc:${documentId}`, userId: other.id }]);
+});
+
+// Presence (presence design, 4.1b). The hold is off, so what a lease shows is what is live.
+
+const CURSOR = {
+  anchor: { tname: 'default', assoc: 0 },
+  head: { tname: 'default', assoc: 0 },
+};
+
+/** Resolves once `lease` sees a live state of `userId` with `cursor`, within `timeout` ms. */
+function seesPresence(lease: ContentLease, userId: string, timeout = 2000) {
+  return vi.waitFor(
+    () => {
+      const found = [...lease.presence.getStates().values()].some(
+        (state) =>
+          (state.user as { id?: unknown } | undefined)?.id === userId &&
+          JSON.stringify(state.cursor) === JSON.stringify(CURSOR),
+      );
+      if (!found)
+        throw new Error(
+          `no presence of ${userId}: ${JSON.stringify([...lease.presence.getStates()])}`,
+        );
+    },
+    { timeout, interval: 10 },
+  );
+}
+
+function seesNoPresence(lease: ContentLease, userId: string, timeout = 2000) {
+  return vi.waitFor(
+    () => {
+      const found = [...lease.presence.getStates().values()].some(
+        (state) => (state.user as { id?: unknown } | undefined)?.id === userId,
+      );
+      if (found) throw new Error(`still sees ${userId}`);
+    },
+    { timeout, interval: 10 },
+  );
+}
+
+/** Owner and other on one document, each showing a cursor, each seeing the other. */
+async function twoPresent(port: number) {
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, 'editor');
+  const ownerManager = managerFor(port, tokenOf(owner), { presenceGraceMs: 0 });
+  const otherManager = managerFor(port, tokenOf(other), { presenceGraceMs: 0 });
+  const a = await openLive(ownerManager, documentId, owner);
+  const b = await openLive(otherManager, documentId, other);
+  a.presence.setLocalStateField('cursor', CURSOR);
+  b.presence.setLocalStateField('cursor', CURSOR);
+  await seesPresence(b, owner.id, 5000);
+  await seesPresence(a, other.id, 5000);
+  return { documentId, ownerManager, otherManager, a, b };
+}
+
+test('presence returns after a pause then resume', async () => {
+  const { port } = await startServer();
+  const { ownerManager, a, b } = await twoPresent(port);
+
+  ownerManager.pause();
+  await seesNoPresence(b, owner.id);
+  expect(a.presence.isLive()).toBe(false);
+  ownerManager.resume(owner.id);
+  await until(a, isSynced);
+  await seesPresence(b, owner.id);
+  await seesPresence(a, other.id);
+});
+
+test('presence returns after an unavailable retry', async () => {
+  const server = await startServer();
+  const { a, b } = await twoPresent(server.port);
+
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const restore = () =>
+    adminSql`grant execute on function public.collab_access(uuid, uuid) to collab_server`;
+  await adminSql`revoke execute on function public.collab_access(uuid, uuid) from collab_server`;
+  try {
+    for (const socket of server.openSockets) socket.destroy();
+    await until(a, (state) => state.kind === 'unavailable');
+    await restore();
+    await until(a, isSynced);
+    await until(b, isSynced);
+    await seesPresence(b, owner.id);
+    await seesPresence(a, other.id);
+  } finally {
+    await restore();
+  }
+});
+
+test('presence returns after a socket drop', async () => {
+  const server = await startServer();
+  const { a, b } = await twoPresent(server.port);
+
+  for (const socket of server.openSockets) socket.destroy();
+  await until(a, (state) => state.kind === 'offline');
+  await seesNoPresence(a, other.id);
+  await until(a, isSynced, 10_000);
+  await until(b, isSynced, 10_000);
+  await seesPresence(b, owner.id);
+  await seesPresence(a, other.id);
+});
+
+test('releasing clears this user’s presence for peers', async () => {
+  const { port } = await startServer();
+  const { a, b } = await twoPresent(port);
+  a.release();
+  await seesNoPresence(b, owner.id);
+});
+
+// Probes for the checkpoint (presence design: a presence client ID taken during a reconnect).
+// They pin what happens today; task 1b changes the second one's expectation.
+
+test('probe: the server does not echo a sender’s own state back', async () => {
+  const { port } = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const doc = new Y.Doc();
+  const socket = new HocuspocusProviderWebsocket({
+    url: `ws://127.0.0.1:${port}`,
+    autoConnect: false,
+  });
+  const provider = new HocuspocusProvider({
+    name: `doc:${documentId}`,
+    document: doc,
+    websocketProvider: socket,
+    token: owner.token,
+  });
+  cleanups.push(() => {
+    provider.destroy();
+    socket.destroy();
+  });
+  const echoes: unknown[] = [];
+  provider.awareness?.on(
+    'update',
+    ({ added, updated }: { added: number[]; updated: number[] }, origin: unknown) => {
+      if (origin !== 'local' && [...added, ...updated].includes(doc.clientID)) echoes.push(origin);
+    },
+  );
+  provider.attach();
+  void socket.connect();
+  await vi.waitFor(() => {
+    expect(provider.isSynced).toBe(true);
+  });
+  provider.setAwarenessField('cursor', CURSOR);
+  await sleep(1000);
+  expect(echoes).toEqual([]);
+});
+
+test('probe: another user who takes this user’s client ID in a reconnect gap hides them', async () => {
+  const { port } = await startServer();
+  const { documentId, ownerManager, a, b } = await twoPresent(port);
+
+  ownerManager.pause();
+  await seesNoPresence(b, owner.id);
+  // The other user writes the owner's client ID from a connection of their own.
+  const doc = new Y.Doc();
+  doc.clientID = a.presence.clientId;
+  const socket = new HocuspocusProviderWebsocket({
+    url: `ws://127.0.0.1:${port}`,
+    autoConnect: false,
+  });
+  const provider = new HocuspocusProvider({
+    name: `doc:${documentId}`,
+    document: doc,
+    websocketProvider: socket,
+    token: other.token,
+  });
+  cleanups.push(() => {
+    provider.destroy();
+    socket.destroy();
+  });
+  provider.attach();
+  void socket.connect();
+  await vi.waitFor(() => {
+    expect(provider.isSynced).toBe(true);
+  });
+  // Far above any clock the owner reached, so the server takes it.
+  provider.awareness?.meta.set(doc.clientID, { clock: 1000, lastUpdated: Date.now() });
+  provider.setAwarenessField('cursor', CURSOR);
+  await sleep(300);
+
+  // What the owner's next provider receives: the taken client ID, under the other user.
+  const adopted: PresenceAwareness[] = [];
+  const adopt = a.presence.adopt.bind(a.presence);
+  vi.spyOn(a.presence, 'adopt').mockImplementation((awareness) => {
+    adopted.push(awareness);
+    adopt(awareness);
+  });
+  ownerManager.resume(owner.id);
+  await until(a, isSynced);
+  await vi.waitFor(() => {
+    const taken = adopted.at(-1)?.getStates().get(a.presence.clientId) as
+      { user?: { id?: string } } | undefined;
+    expect(taken?.user?.id).toBe(other.id);
+  });
+  // Today: the owner stays hidden from the other user's editor (task 1b decides the fix).
+  await sleep(2000);
+  await seesNoPresence(b, owner.id, 100);
 });

@@ -11,6 +11,7 @@ import { openContentSession, type ContentSession } from '../editor/content-sessi
 import type { ConnectionState } from './connection-state';
 import { createContentConnection, type ContentConnection } from './content-connection';
 import type { OutdatedStore } from './outdated-store';
+import { createPresenceHandle, PRESENCE_GRACE_MS, type PresenceHandle } from './presence-handle';
 
 export type ContentManager = {
   /**
@@ -29,6 +30,8 @@ export type ContentManager = {
 
 export type ContentLease = {
   readonly session: ContentSession;
+  /** Who else has the document open, and where; outlives every reconnect. */
+  readonly presence: PresenceHandle;
   /** The server has the document (its row has a `changeSeq`); connecting may start. Sticky. */
   setOnServer(): void;
   /** The connection's state, for useSyncExternalStore. */
@@ -46,6 +49,7 @@ type Entry = {
   readonly userId: Uuid;
   readonly session: ContentSession;
   readonly connection: ContentConnection;
+  readonly presence: PresenceHandle;
   readonly listeners: Set<() => void>;
   leases: number;
   loaded: boolean;
@@ -66,10 +70,13 @@ export function createContentManager(options: {
   schemaVersion?: number;
   retryDelays?: readonly number[];
   releaseGraceMs?: number;
+  /** How long people who leave stay shown (tests turn it off). */
+  presenceGraceMs?: number;
 }): ContentManager {
   const { db, getToken, outdated, retryDelays } = options;
   const url = `${options.url}?schemaVersion=${options.schemaVersion ?? CONTENT_SCHEMA_VERSION}`;
   const releaseGraceMs = options.releaseGraceMs ?? DEFAULT_RELEASE_GRACE_MS;
+  const presenceGraceMs = options.presenceGraceMs ?? PRESENCE_GRACE_MS;
   const entries = new Map<Uuid, Entry>();
   let userId: Uuid | null = null;
   let paused = true;
@@ -152,6 +159,7 @@ export function createContentManager(options: {
     entry.listeners.clear();
     // The provider first (it detaches from the socket), then persistence and the doc.
     entry.connection.close();
+    entry.presence.destroy();
     entry.session.close();
     if (entries.size === 0) disconnectSocket();
   }
@@ -165,6 +173,8 @@ export function createContentManager(options: {
   function release(entry: Entry): void {
     entry.leases -= 1;
     if (entry.leases > 0) return;
+    // Other people see this user leave now, even while unsent edits keep the entry open.
+    entry.presence.setLocalState(null);
     if (!hasEditsInFlight(entry)) {
       closeEntry(entry);
       return;
@@ -176,14 +186,17 @@ export function createContentManager(options: {
 
   function openEntry(documentId: Uuid, owner: Uuid): Entry {
     const session = openContentSession(db, documentId);
+    const presence = createPresenceHandle({ doc: session.doc, graceMs: presenceGraceMs });
     const entry: Entry = {
       documentId,
       userId: owner,
       session,
+      presence,
       connection: createContentConnection({
         documentId,
         doc: session.doc,
         socket: openSocket(),
+        presence,
         // Without a session there is nothing to send: pause rather than authenticate with
         // an empty token and retry it. The provider is gone before it could send anything;
         // `resume` starts the connection again.
@@ -239,6 +252,7 @@ export function createContentManager(options: {
       let released = false;
       return {
         session: entry.session,
+        presence: entry.presence,
         setOnServer() {
           if (entry.onServer) return;
           entry.onServer = true;

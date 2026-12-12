@@ -11,6 +11,7 @@ import {
 import type * as Y from 'yjs';
 import type { ConnectionState } from './connection-state';
 import { parseOutdatedMessage } from './outdated-store';
+import type { PresenceHandle } from './presence-handle';
 
 export type ContentConnection = {
   getState(): ConnectionState;
@@ -33,9 +34,11 @@ export function createContentConnection(options: {
   /** The current access token, or `null` without a session. */
   getToken: () => Promise<string | null>;
   onOutdated: (serverVersion: number) => void;
+  /** Takes over each provider's awareness, so presence outlives the provider. */
+  presence: PresenceHandle;
   retryDelays?: readonly number[];
 }): ContentConnection {
-  const { documentId, doc, socket, getToken, onOutdated } = options;
+  const { documentId, doc, socket, getToken, onOutdated, presence } = options;
   const retryDelays = options.retryDelays ?? DEFAULT_RETRY_DELAYS;
   const listeners = new Set<() => void>();
   let state: ConnectionState = { kind: 'waiting' };
@@ -67,6 +70,7 @@ export function createContentConnection(options: {
   function dropProvider(): void {
     const current = provider;
     provider = null;
+    if (current !== null) presence.detach();
     current?.destroy();
   }
 
@@ -108,6 +112,7 @@ export function createContentConnection(options: {
       token: async () => (await getToken()) ?? '',
       onAuthenticated: ({ scope }) => {
         retryIndex = 0;
+        presence.setLive(true);
         setState({
           kind: 'connected',
           readOnly: scope === 'readonly',
@@ -125,7 +130,10 @@ export function createContentConnection(options: {
         setConnected({ unsyncedChanges: number });
       },
       onStatus: ({ status }) => {
-        if (status === WebSocketStatus.Disconnected) setState({ kind: 'offline' });
+        if (status === WebSocketStatus.Disconnected) {
+          presence.setLive(false);
+          setState({ kind: 'offline' });
+        }
         // A reconnect stays "offline" until the provider authenticates again.
         else if (status === WebSocketStatus.Connecting && state.kind !== 'offline') {
           setState({ kind: 'connecting' });
@@ -137,6 +145,8 @@ export function createContentConnection(options: {
       },
     });
     provider = created;
+    // Before it attaches, so its first state already goes out above the last clock.
+    if (created.awareness !== null) presence.adopt(created.awareness);
     // With a shared socket the provider doesn't attach itself.
     created.attach();
   }

@@ -16,6 +16,7 @@ import { afterEach, beforeAll, expect, test, vi } from 'vitest';
 import * as Y from 'yjs';
 import type { ConnectionState } from './connection-state';
 import { createContentConnection, type ContentConnection } from './content-connection';
+import { createPresenceHandle } from './presence-handle';
 
 type User = { id: string; token: string };
 
@@ -76,6 +77,7 @@ function connect(
     socket,
     getToken,
     onOutdated: options.onOutdated ?? (() => {}),
+    presence: createPresenceHandle({ doc }),
     retryDelays: options.retryDelays ?? [50, 100],
   });
   cleanups.push(() => {
