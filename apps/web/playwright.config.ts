@@ -35,7 +35,7 @@ export default defineConfig({
     {
       name: 'chromium',
       use: { browserName: 'chromium' },
-      testMatch: ['skeleton.e2e.ts', 'account-menu.e2e.ts'],
+      testMatch: ['skeleton.e2e.ts', 'account-menu.e2e.ts', 'formatting.e2e.ts'],
     },
     {
       name: 'firefox',

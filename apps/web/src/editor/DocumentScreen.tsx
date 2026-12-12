@@ -14,6 +14,7 @@ import { DocumentStatus } from './DocumentStatus';
 import { PresenceAvatars } from './PresenceAvatars';
 import { ShareButton } from './ShareButton';
 import { TitleField } from './TitleField';
+import { Toolbar } from './Toolbar';
 import { useContentLease } from './use-content-lease';
 import { usePresencePeople } from './use-presence-people';
 import './DocumentScreen.css';
@@ -104,6 +105,10 @@ export function DocumentScreen({
             onUpdate={kind === 'outdated' ? update : undefined}
           />
         ))}
+        {/* Only for people who can edit now (formatting toolbar design). */}
+        {rules.contentEditable && editor !== null && lease.content.status === 'loaded' && (
+          <Toolbar editor={editor} />
+        )}
         <article className="document-page" aria-busy={lease.content.status === 'loading'}>
           {lease.content.status === 'loading' && (
             <div className="document-skeleton" aria-hidden>

@@ -13,8 +13,15 @@ declare module '@tiptap/core' {
   }
 }
 
-export const parseTextColor = (element: ColorElement): StoredColor | null =>
-  parseColorAttribute(element, 'data-text-color', element.style.color);
+/**
+ * Pasted black is dropped, so the text follows the theme: Google Docs stamps `color:#000000` on
+ * plain text, which would be invisible on the dark page (maintainer, 2026-12-11). A preset in
+ * the data attribute wins over the style, so it is never dropped.
+ */
+export const parseTextColor = (element: ColorElement): StoredColor | null => {
+  const color = parseColorAttribute(element, 'data-text-color', element.style.color);
+  return color === '#000000' ? null : color;
+};
 
 export const renderTextColor = (color: unknown): Record<string, string> =>
   renderColorAttribute(color, 'data-text-color', 'color');

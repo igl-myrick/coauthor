@@ -1,0 +1,49 @@
+/* The toolbar's panels (color pickers, link): a solid popover under its button, a bottom
+   sheet on phones. The same surface and motion as Menu.css. */
+.toolbar-popover {
+  z-index: 20;
+  padding: var(--ply-space-sm);
+  background: var(--ply-bg-surface);
+  color: var(--ply-color-body);
+  border: 1px solid var(--co-border-strong);
+  border-radius: var(--ply-radius-lg);
+  box-shadow: var(--ply-shadow-2);
+  animation: toolbar-popover-fade 120ms ease-out;
+}
+
+/* In the top layer: inset and margin undo the browser's centering of [popover]. */
+.toolbar-popover[data-variant='popover'] {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  left: var(--popover-left);
+  top: calc(var(--popover-top) + var(--ply-space-xs));
+  max-height: calc(100dvh - var(--popover-top) - 2 * var(--ply-space-xs));
+  overflow-y: auto;
+}
+
+/* Above the on-screen keyboard, as the bar is: the link field raises it. --toolbar-inset comes
+   from the bar (Toolbar.tsx), which holds the panel. */
+.toolbar-popover[data-variant='sheet'] {
+  position: fixed;
+  inset: auto 0 0;
+  bottom: var(--toolbar-inset, 0px);
+  max-height: 80vh;
+  overflow-y: auto;
+  border-width: 1px 0 0;
+  border-radius: var(--ply-radius-lg) var(--ply-radius-lg) 0 0;
+  box-shadow: 0 0 0 100vmax var(--ply-backdrop);
+  padding-bottom: max(var(--ply-space-sm), env(safe-area-inset-bottom));
+}
+
+@keyframes toolbar-popover-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toolbar-popover {
+    animation: none;
+  }
+}

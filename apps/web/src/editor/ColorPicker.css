@@ -1,0 +1,93 @@
+/* The color button: its icon, with the current color as a bar beneath. */
+.color-picker-button {
+  position: relative;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.color-picker-bar {
+  display: block;
+  width: 16px;
+  height: 3px;
+  border-radius: 2px;
+}
+
+.color-choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ply-space-sm);
+}
+
+/* Four by two; every swatch is a 44 px target (design system §3.6). */
+.color-swatches {
+  display: grid;
+  grid-template-columns: repeat(4, 44px);
+  gap: var(--ply-space-xs);
+}
+
+.color-swatch {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--co-border-strong);
+  border-radius: var(--ply-radius-md);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Text swatches: an "A" in the preset's text color on the page. */
+.color-swatch[data-kind='text'] {
+  background: var(--co-page-bg);
+  color: var(--swatch);
+}
+
+/* Highlight swatches: filled, with the page's text color for the check. */
+.color-swatch[data-kind='highlight'] {
+  background: var(--swatch);
+  color: var(--co-page-color);
+}
+
+.color-swatch[aria-checked='true'] {
+  border: 2px solid var(--ply-color-accent);
+}
+
+.color-swatch-check {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  color: var(--ply-color-accent);
+}
+
+.color-choices-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ply-space-sm);
+}
+
+.color-choices-row > button,
+.color-custom {
+  min-height: 44px;
+}
+
+.color-custom {
+  display: flex;
+  align-items: center;
+  gap: var(--ply-space-sm);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.color-custom input {
+  width: 44px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--co-border-input);
+  border-radius: var(--ply-radius-md);
+  background: none;
+  cursor: pointer;
+}

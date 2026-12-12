@@ -310,3 +310,46 @@ test('content this app cannot read shows the outdated banner with Update', async
   fireEvent.click(screen.getByRole('button', { name: 'Update' }));
   expect(reload).toHaveBeenCalledTimes(1);
 });
+
+const toolbar = () => screen.queryByRole('toolbar', { name: 'Formatting' });
+
+test('an owner gets the formatting toolbar', async () => {
+  const document = await putDocument(db);
+  await openEditable(document);
+  await waitFor(() => {
+    expect(toolbar()).not.toBeNull();
+  });
+});
+
+test.each(['viewer', 'commenter'] as const)('a %s gets no formatting toolbar', async (role) => {
+  const document = await putDocument(db);
+  await openEditable(document, role);
+  expect(toolbar()).toBeNull();
+});
+
+test('an outdated app gets no formatting toolbar', async () => {
+  const document = await putDocument(db);
+  await openEditable(document);
+  await waitFor(() => {
+    expect(toolbar()).not.toBeNull();
+  });
+  act(() => {
+    outdated.report(CONTENT_SCHEMA_VERSION + 1);
+  });
+  await waitFor(() => {
+    expect(toolbar()).toBeNull();
+  });
+});
+
+test('content this app cannot read gets no formatting toolbar', async () => {
+  const document = await putDocument(db);
+  const session = openContentSession(db, document.id);
+  await session.loaded;
+  session.doc.getXmlFragment(CONTENT_FIELD).insert(0, [new Y.XmlElement('callout')]);
+  session.close();
+  renderScreen(document);
+  await waitFor(() => {
+    expect(bannerTexts()).toEqual([`${OUTDATED}Update`]);
+  });
+  expect(toolbar()).toBeNull();
+});

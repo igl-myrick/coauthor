@@ -1,4 +1,4 @@
-import { getSchema, type AnyExtension } from '@tiptap/core';
+import { Editor, getSchema, type AnyExtension } from '@tiptap/core';
 import { StarterKit } from '@tiptap/starter-kit';
 import { describe, expect, it, vi } from 'vitest';
 import type { ColorElement } from './color-attribute';
@@ -40,6 +40,47 @@ describe('text color attribute', () => {
     const schema = getSchema([StarterKit, TextStyleWithColor, TextColor]);
     const tags = schema.marks.textStyle?.spec.parseDOM?.map((rule) => 'tag' in rule && rule.tag);
     expect(tags).toContain('span[data-text-color]');
+  });
+  it('drops pasted black, in any form', () => {
+    for (const color of ['#000000', '#000', 'rgb(0, 0, 0)', 'black', 'rgba(0,0,0,1)']) {
+      expect(parseTextColor(el({}, { color }))).toBeNull();
+    }
+  });
+  it('keeps near-black and a preset over a black style', () => {
+    expect(parseTextColor(el({}, { color: '#0d0d0d' }))).toBe('#0d0d0d');
+    expect(parseTextColor(el({ 'data-text-color': 'gray' }, { color: '#000000' }))).toBe(
+      'preset:gray',
+    );
+  });
+  it('does not drop black highlights', () => {
+    expect(parseHighlightColor(el({}, { backgroundColor: '#000000' }))).toBe('#000000');
+  });
+});
+
+describe('unsetTextColor', () => {
+  it('removes the color and the empty textStyle mark', () => {
+    const editor = new Editor({
+      extensions: [StarterKit, TextStyleWithColor, TextColor],
+      content: {
+        type: 'doc',
+        content: [
+          {
+            type: 'paragraph',
+            content: [
+              {
+                type: 'text',
+                text: 'red',
+                marks: [{ type: 'textStyle', attrs: { color: 'preset:red' } }],
+              },
+            ],
+          },
+        ],
+      },
+    });
+    editor.commands.selectAll();
+    expect(editor.commands.unsetTextColor()).toBe(true);
+    expect(editor.getJSON().content?.[0]?.content?.[0]?.marks).toBeUndefined();
+    editor.destroy();
   });
 });
 
