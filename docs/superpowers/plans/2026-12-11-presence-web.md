@@ -111,11 +111,9 @@ The design's first step. It is proven against the real server before anything el
 
 ---
 
-### Task 1b: The client-ID fix (as the maintainer picks at the checkpoint)
+### Task 1b: Move to a fresh client ID when it is taken (maintainer, 2026-12-11)
 
-**If client-side** (the default): in `presence-handle.ts`, after `setLive(true)`, if this handle's own state isn't echoed back by the server within a time the probe showed is safe, or the echoed state for `clientId` has a different `user.id`, call `nextAwareness()` with a fresh random 32-bit client ID (set `awareness.clientID`, re-key `meta`), update `clientId`, and notify. Tests in `presence-handle.test.ts` (`moves to a fresh client ID when its state is not echoed`) and `content-manager.live.test.ts` (`a taken client ID doesn't hide this user's presence`: another user's connection writes A's old client ID during A's gap, and B still sees A within 2000 ms of A's reconnect plus the echo wait). Commit `fix(web): move presence to a fresh client ID when it isn't echoed back`.
-
-**If server-side:** stop. It's an `apps/server` change; the maintainer gives notice and the scope, and it gets its own plan amendment.
+Built with the fixes from Task 1's review. In `presence-handle.ts`: a remote change (origin not `local`) that writes this device's own client ID moves the handle to a fresh random 32-bit client ID (`awareness.clientID`, re-keyed `meta`), republishes the local state there, and keeps it in every later `adopt`. `clientId` becomes a getter. Going offline drops every remote state and clock, including the taken ID's, which the provider's close skips. Tests: `moves to a fresh client ID when its own arrives from someone else`, `a moved client ID is used by every later awareness`, `a removal of its own client ID does not move it`, `going offline drops every remote state, the taken client ID’s too`, and the live `another user who takes this user’s client ID in a reconnect gap doesn’t hide them`.
 
 ---
 

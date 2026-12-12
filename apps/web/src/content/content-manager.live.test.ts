@@ -547,19 +547,34 @@ function seesNoPresence(lease: ContentLease, userId: string, timeout = 2000) {
   );
 }
 
+/** Every awareness a lease's handle takes over, from before it first connects. */
+function watchAdopted(lease: ContentLease): PresenceAwareness[] {
+  const adopted: PresenceAwareness[] = [];
+  const adopt = lease.presence.adopt.bind(lease.presence);
+  vi.spyOn(lease.presence, 'adopt').mockImplementation((awareness) => {
+    adopted.push(awareness);
+    adopt(awareness);
+  });
+  return adopted;
+}
+
 /** Owner and other on one document, each showing a cursor, each seeing the other. */
 async function twoPresent(port: number) {
   const documentId = await seedDocument(owner.id);
   await seedGrant(documentId, other.id, 'editor');
   const ownerManager = managerFor(port, tokenOf(owner), { presenceGraceMs: 0 });
   const otherManager = managerFor(port, tokenOf(other), { presenceGraceMs: 0 });
-  const a = await openLive(ownerManager, documentId, owner);
+  const a = ownerManager.acquire(documentId, owner.id);
+  const adopted = watchAdopted(a);
+  a.setOnServer();
+  ownerManager.resume(owner.id);
+  await until(a, isSynced);
   const b = await openLive(otherManager, documentId, other);
   a.presence.setLocalStateField('cursor', CURSOR);
   b.presence.setLocalStateField('cursor', CURSOR);
   await seesPresence(b, owner.id, 5000);
   await seesPresence(a, other.id, 5000);
-  return { documentId, ownerManager, otherManager, a, b };
+  return { documentId, ownerManager, otherManager, a, adopted, b };
 }
 
 test('presence returns after a pause then resume', async () => {
@@ -609,60 +624,40 @@ test('presence returns after a socket drop', async () => {
   await seesPresence(a, other.id);
 });
 
-test('releasing clears this user’s presence for peers', async () => {
+test('releasing clears this user’s presence even while unsent edits keep the document open', async () => {
   const { port } = await startServer();
-  const { a, b } = await twoPresent(port);
+  const { a, adopted, b } = await twoPresent(port);
+  a.session.doc.getText('t').insert(0, 'written just before closing');
   a.release();
+  expect(a.session.doc.isDestroyed).toBe(false);
+  expect(adopted.at(-1)?.getLocalState()).toBeNull();
   await seesNoPresence(b, owner.id);
 });
 
-// Probes for the checkpoint (presence design: a presence client ID taken during a reconnect).
-// They pin what happens today; task 1b changes the second one's expectation.
-
-test('probe: the server does not echo a sender’s own state back', async () => {
+test('acquired again while it lingers, this user’s presence comes back', async () => {
   const { port } = await startServer();
-  const documentId = await seedDocument(owner.id);
-  const doc = new Y.Doc();
-  const socket = new HocuspocusProviderWebsocket({
-    url: `ws://127.0.0.1:${port}`,
-    autoConnect: false,
-  });
-  const provider = new HocuspocusProvider({
-    name: `doc:${documentId}`,
-    document: doc,
-    websocketProvider: socket,
-    token: owner.token,
-  });
-  cleanups.push(() => {
-    provider.destroy();
-    socket.destroy();
-  });
-  const echoes: unknown[] = [];
-  provider.awareness?.on(
-    'update',
-    ({ added, updated }: { added: number[]; updated: number[] }, origin: unknown) => {
-      if (origin !== 'local' && [...added, ...updated].includes(doc.clientID)) echoes.push(origin);
-    },
-  );
-  provider.attach();
-  void socket.connect();
-  await vi.waitFor(() => {
-    expect(provider.isSynced).toBe(true);
-  });
-  provider.setAwarenessField('cursor', CURSOR);
-  await sleep(1000);
-  expect(echoes).toEqual([]);
+  const { documentId, ownerManager, a, adopted, b } = await twoPresent(port);
+  a.session.doc.getText('t').insert(0, 'kept');
+  a.release();
+  const again = ownerManager.acquire(documentId, owner.id);
+  expect(again.presence).toBe(a.presence);
+  again.presence.setLocalStateField('cursor', CURSOR);
+  // What goes out to peers: the cursor, not the null the release wrote.
+  expect(adopted.at(-1)?.getLocalState()).toEqual({ cursor: CURSOR });
+  await seesPresence(b, owner.id);
 });
 
-test('probe: another user who takes this user’s client ID in a reconnect gap hides them', async () => {
+test('another user who takes this user’s client ID in a reconnect gap doesn’t hide them', async () => {
   const { port } = await startServer();
-  const { documentId, ownerManager, a, b } = await twoPresent(port);
+  const { documentId, ownerManager, a, adopted, b } = await twoPresent(port);
+  const taken = a.presence.clientId;
 
   ownerManager.pause();
   await seesNoPresence(b, owner.id);
-  // The other user writes the owner's client ID from a connection of their own.
+  // The other user writes the owner's client ID from a connection of their own, far above
+  // any clock the owner reached, so the server takes it.
   const doc = new Y.Doc();
-  doc.clientID = a.presence.clientId;
+  doc.clientID = taken;
   const socket = new HocuspocusProviderWebsocket({
     url: `ws://127.0.0.1:${port}`,
     autoConnect: false,
@@ -682,26 +677,19 @@ test('probe: another user who takes this user’s client ID in a reconnect gap h
   await vi.waitFor(() => {
     expect(provider.isSynced).toBe(true);
   });
-  // Far above any clock the owner reached, so the server takes it.
-  provider.awareness?.meta.set(doc.clientID, { clock: 1000, lastUpdated: Date.now() });
+  provider.awareness?.meta.set(taken, { clock: 1000, lastUpdated: Date.now() });
   provider.setAwarenessField('cursor', CURSOR);
-  await sleep(300);
-
-  // What the owner's next provider receives: the taken client ID, under the other user.
-  const adopted: PresenceAwareness[] = [];
-  const adopt = a.presence.adopt.bind(a.presence);
-  vi.spyOn(a.presence, 'adopt').mockImplementation((awareness) => {
-    adopted.push(awareness);
-    adopt(awareness);
+  // The server took it: the other user's editor sees it, under the other user.
+  await vi.waitFor(() => {
+    expect(b.presence.getStates().get(taken)).toMatchObject({ user: { id: other.id } });
   });
+
   ownerManager.resume(owner.id);
   await until(a, isSynced);
+  // The owner's next provider is told about the taken client ID, and the owner moves off it.
   await vi.waitFor(() => {
-    const taken = adopted.at(-1)?.getStates().get(a.presence.clientId) as
-      { user?: { id?: string } } | undefined;
-    expect(taken?.user?.id).toBe(other.id);
+    expect(a.presence.clientId).not.toBe(taken);
   });
-  // Today: the owner stays hidden from the other user's editor (task 1b decides the fix).
-  await sleep(2000);
-  await seesNoPresence(b, owner.id, 100);
+  expect(adopted.at(-1)?.clientID).toBe(a.presence.clientId);
+  await seesPresence(b, owner.id);
 });

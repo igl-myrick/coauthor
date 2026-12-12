@@ -228,3 +228,90 @@ test('clientId is the doc’s client ID', () => {
   const doc = new Y.Doc();
   expect(createPresenceHandle({ doc }).clientId).toBe(doc.clientID);
 });
+
+test('a field written after a null state still reaches the awareness', () => {
+  const doc = new Y.Doc();
+  const handle = createPresenceHandle({ doc });
+  const awareness = providerAwareness(doc);
+  handle.adopt(awareness);
+  handle.setLocalState(null);
+  handle.setLocalStateField('cursor', { anchor: 3 });
+  expect(awareness.getLocalState()).toEqual({ cursor: { anchor: 3 } });
+});
+
+test('a change to this device’s own state alone notifies no one', () => {
+  const doc = new Y.Doc();
+  const handle = createPresenceHandle({ doc });
+  const awareness = providerAwareness(doc);
+  handle.adopt(awareness);
+  arrive(awareness, 7, { user: { id: B }, cursor: null });
+  const states = handle.getStates();
+  const listener = vi.fn();
+  handle.subscribe(listener);
+  handle.setLocalStateField('cursor', { anchor: 4 });
+  expect(listener).not.toHaveBeenCalled();
+  expect(handle.getStates()).toBe(states);
+});
+
+// A presence client ID taken during a reconnect (task 1b): the server never relays a
+// client's own state back at a newer clock, so a remote state under this device's own
+// client ID means another connection took it.
+
+test('moves to a fresh client ID when its own arrives from someone else', () => {
+  const doc = new Y.Doc();
+  const handle = createPresenceHandle({ doc });
+  const awareness = providerAwareness(doc);
+  handle.adopt(awareness);
+  handle.setLocalStateField('cursor', { anchor: 5 });
+  const listener = vi.fn();
+  handle.subscribe(listener);
+
+  arrive(awareness, doc.clientID, { user: { id: B }, cursor: null });
+
+  expect(handle.clientId).not.toBe(doc.clientID);
+  expect(awareness.clientID).toBe(handle.clientId);
+  expect(awareness.getLocalState()).toEqual({ cursor: { anchor: 5 } });
+  expect(handle.getLocalState()).toEqual({ cursor: { anchor: 5 } });
+  // The taker is somebody else now: shown like anyone else.
+  expect(handle.getStates().get(doc.clientID)).toEqual({ user: { id: B }, cursor: null });
+  expect(handle.getStates().has(handle.clientId)).toBe(false);
+  expect(listener).toHaveBeenCalled();
+});
+
+test('a moved client ID is used by every later awareness', () => {
+  const doc = new Y.Doc();
+  const handle = createPresenceHandle({ doc });
+  const first = providerAwareness(doc);
+  handle.adopt(first);
+  arrive(first, doc.clientID, { user: { id: B }, cursor: null });
+  const moved = handle.clientId;
+
+  handle.detach();
+  const next = providerAwareness(doc);
+  handle.adopt(next);
+  expect(next.clientID).toBe(moved);
+  expect(next.getStates().has(doc.clientID)).toBe(false);
+  expect(next.getLocalState()).toEqual({});
+});
+
+test('a removal of its own client ID does not move it', () => {
+  const doc = new Y.Doc();
+  const handle = createPresenceHandle({ doc });
+  const awareness = providerAwareness(doc);
+  handle.adopt(awareness);
+  awareness.emit('change', [{ added: [], updated: [], removed: [doc.clientID] }, 'remote']);
+  expect(handle.clientId).toBe(doc.clientID);
+});
+
+test('going offline drops every remote state, the taken client ID’s too', () => {
+  const doc = new Y.Doc();
+  const handle = createPresenceHandle({ doc });
+  const awareness = providerAwareness(doc);
+  handle.adopt(awareness);
+  arrive(awareness, doc.clientID, { user: { id: B }, cursor: null });
+  arrive(awareness, 7, { user: { id: A }, cursor: null });
+  handle.setLive(true);
+  handle.setLive(false);
+  expect([...awareness.getStates().keys()]).toEqual([handle.clientId]);
+  expect([...awareness.meta.keys()]).toEqual([handle.clientId]);
+});

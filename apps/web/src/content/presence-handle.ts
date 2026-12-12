@@ -45,7 +45,8 @@ function userIdOf(state: State): string | null {
 }
 
 export function createPresenceHandle(options: { doc: Y.Doc; graceMs?: number }): PresenceHandle {
-  const clientId = options.doc.clientID;
+  /** This device's presence client ID: the doc's, until another connection takes it. */
+  let clientId = options.doc.clientID;
   const graceMs = options.graceMs ?? PRESENCE_GRACE_MS;
   const listeners = new Set<() => void>();
   let current: PresenceAwareness | null = null;
@@ -122,9 +123,39 @@ export function createPresenceHandle(options: { doc: Y.Doc; graceMs?: number }):
     for (const listener of listeners) listener();
   }
 
-  const onChange = () => {
+  /**
+   * Another connection took this device's client ID (during a reconnect's gap): the server
+   * never relays a client's own state back at a newer clock, so a remote state under it can
+   * only be theirs. Move to a fresh client ID and publish there; the taker shows as anyone
+   * else would.
+   */
+  function move(awareness: PresenceAwareness): void {
+    const taken = clientId;
+    let fresh = taken;
+    while (fresh === taken || awareness.states.has(fresh)) {
+      fresh = crypto.getRandomValues(new Uint32Array(1))[0] ?? taken;
+    }
+    clientId = fresh;
+    lastClock = 0;
+    awareness.clientID = fresh;
+    awareness.meta.set(fresh, { clock: 0, lastUpdated: Date.now() });
+    awareness.setLocalState(local);
     remember();
     recompute();
+  }
+
+  type Changes = { added: number[]; updated: number[]; removed: number[] };
+
+  const onChange = ({ added, updated, removed }: Changes, origin: unknown) => {
+    if (current === null) return;
+    const written = [...added, ...updated];
+    if (origin !== 'local' && written.includes(clientId) && current.states.has(clientId)) {
+      move(current);
+      return;
+    }
+    remember();
+    // This device's own state is nobody's business here: only others' changes notify.
+    if ([...written, ...removed].some((id) => id !== clientId)) recompute();
   };
 
   function detach(): void {
@@ -137,7 +168,9 @@ export function createPresenceHandle(options: { doc: Y.Doc; graceMs?: number }):
   }
 
   return {
-    clientId,
+    get clientId() {
+      return clientId;
+    },
     getStates: () => snapshot,
     isLive: () => live,
     subscribe(listener) {
@@ -154,13 +187,20 @@ export function createPresenceHandle(options: { doc: Y.Doc; graceMs?: number }):
     },
     setLocalStateField(field, value) {
       local = { ...(local ?? {}), [field]: value };
-      current?.setLocalStateField(field, value);
+      // The whole state: after a null state, the awareness ignores a single field.
+      current?.setLocalState(local);
       remember();
     },
     adopt(awareness) {
       if (destroyed) return;
       detach();
       remember();
+      // A client ID moved off the doc's (`move`) stays moved in every later awareness.
+      if (awareness.clientID !== clientId) {
+        awareness.states.delete(awareness.clientID);
+        awareness.meta.delete(awareness.clientID);
+        awareness.clientID = clientId;
+      }
       // The awareness's own `{}` went out at nothing yet; what it publishes next is above
       // anything this device sent before. Always published, so the clock is never 0, which
       // a peer that already saw this client ID would ignore.
@@ -178,12 +218,19 @@ export function createPresenceHandle(options: { doc: Y.Doc; graceMs?: number }):
     },
     setLive(next) {
       if (destroyed) return;
+      let dropped = false;
       if (!next && current !== null) {
+        dropped = true;
         // The provider removes peers' states on close but keeps their clocks, so the
-        // server's resend at the same clock would be ignored until their next renewal.
+        // server's resend at the same clock would be ignored until their next renewal. It
+        // also skips the doc's client ID, which after a move is the taker's: drop it all.
         for (const id of [...current.meta.keys()]) if (id !== clientId) current.meta.delete(id);
+        for (const id of [...current.states.keys()]) if (id !== clientId) current.states.delete(id);
       }
-      if (live === next) return;
+      if (live === next) {
+        if (dropped) recompute();
+        return;
+      }
       live = next;
       // After a dropped socket the same provider resends its state at the clock the server
       // already has, which the server ignores: publish again, one above it.
@@ -191,7 +238,8 @@ export function createPresenceHandle(options: { doc: Y.Doc; graceMs?: number }):
         current.setLocalState(local);
         remember();
       }
-      publish();
+      if (dropped) recompute();
+      else publish();
     },
     detach,
     destroy() {
