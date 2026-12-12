@@ -9,7 +9,7 @@ import { checkAccess, type Access } from './access';
 import { DEFAULT_POOL_MAX, type ServerConfig } from './config';
 import { checkDatabase } from './database-check';
 import { checkPresence } from './presence';
-import { asCollabServer } from './server-role';
+import { asCollabServer, checkServerRole } from './server-role';
 import { fetchState, storeState } from './storage';
 import { createKeys, verifyToken } from './token';
 
@@ -25,6 +25,8 @@ export type CollabServer = {
   hocuspocus: Hocuspocus<ConnectionContext>;
   /** Checks the database and LISTEN on a client of its own, closed afterwards (task 3.1). */
   checkDatabase(): Promise<void>;
+  /** Checks that queries run as collab_server, on the server's own pool. */
+  checkRole(): Promise<void>;
   /** Starts listening. Resolves with the port, which matters when the config asked for 0. */
   listen(): Promise<{ port: number }>;
   /** Stores pending changes, closes every connection, then closes the database pool. */
@@ -115,6 +117,9 @@ export function createCollabServer(config: ServerConfig): CollabServer {
   let listening = false;
   return {
     hocuspocus: server.hocuspocus,
+    checkRole() {
+      return checkServerRole(sql);
+    },
     async checkDatabase() {
       // Its own client: postgres.js keeps a LISTEN connection open until its client ends.
       const checkSql = postgres(config.databaseUrl, {

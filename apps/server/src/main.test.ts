@@ -2,9 +2,10 @@ import { createServer as createNetServer, type AddressInfo } from 'node:net';
 import { expect, test } from 'vitest';
 import { DatabaseCheckError } from './database-check';
 import { startServer } from './main';
+import { ServerRoleError } from './server-role';
 import { SigningKeyCheckError } from './signing-keys';
 import { startJwksServer } from './test/jwks-server';
-import { adminSql, serverDatabaseUrl, supabaseUrl } from './test/local';
+import { adminSql, serverDatabaseUrl, supabaseUrl, withRoleWithoutGrant } from './test/local';
 
 /** Backends that ran the startup check's LISTEN or UNLISTEN and are still connected. */
 async function checkBackends(): Promise<number> {
@@ -114,4 +115,14 @@ test("the start script's database check leaves no connection open", async () => 
   } finally {
     await server.stop();
   }
+});
+
+test("the start script fails before listening when queries can't run as collab_server", async () => {
+  await withRoleWithoutGrant(async (url) => {
+    const port = await freePort();
+    await expect(
+      startServer({ DATABASE_URL: url, SUPABASE_URL: supabaseUrl, PORT: String(port) }),
+    ).rejects.toBeInstanceOf(ServerRoleError);
+    expect(await opens(`ws://127.0.0.1:${port}`)).toBe(false);
+  });
 });

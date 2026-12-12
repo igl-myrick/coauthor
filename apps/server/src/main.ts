@@ -19,6 +19,7 @@ export async function startServer(env: Record<string, string | undefined>): Prom
   let signingKeys: number;
   try {
     await server.checkDatabase();
+    await server.checkRole();
     signingKeys = await checkSigningKeys(config.supabaseUrl);
   } catch (error) {
     await server.destroy();
@@ -31,6 +32,7 @@ export async function startServer(env: Record<string, string | undefined>): Prom
 async function main(): Promise<void> {
   const server = await startServer(process.env);
   console.log('collab server: database reachable, LISTEN ok');
+  console.log('collab server: queries run as collab_server');
   console.log(`collab server: signing keys found (${server.signingKeys})`);
   console.log(`collab server listening on port ${server.port}`);
   const shutdown = () => {

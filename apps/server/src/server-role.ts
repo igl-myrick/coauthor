@@ -20,3 +20,28 @@ export async function asCollabServer<T>(
     return run(tx);
   })) as T;
 }
+
+export class ServerRoleError extends Error {
+  constructor(detail: string) {
+    super(`Role check failed: ${detail}`);
+    this.name = 'ServerRoleError';
+  }
+}
+
+/** The startup check: queries through `asCollabServer` must run as collab_server. */
+export async function checkServerRole(sql: postgres.Sql): Promise<void> {
+  let actual: string | undefined;
+  try {
+    const [row] = await asCollabServer(
+      sql,
+      (tx) => tx<{ role: string }[]>`select current_user as role`,
+    );
+    actual = row?.role;
+  } catch (error) {
+    // The message only: a postgres error object can carry the connection options.
+    throw new ServerRoleError(error instanceof Error ? error.message : String(error));
+  }
+  if (actual !== SERVER_ROLE) {
+    throw new ServerRoleError(`queries run as ${actual ?? 'nobody'}, not ${SERVER_ROLE}`);
+  }
+}

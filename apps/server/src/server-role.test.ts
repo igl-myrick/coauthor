@@ -1,8 +1,8 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import postgres from 'postgres';
 import { afterAll, describe, expect, it, vi } from 'vitest';
-import { asCollabServer } from './server-role';
-import { adminSql, serverDatabaseUrl } from './test/local';
+import { asCollabServer, checkServerRole, ServerRoleError } from './server-role';
+import { serverDatabaseUrl, withRoleWithoutGrant } from './test/local';
 import { inject } from 'vitest';
 
 const adminDatabaseUrl = inject('adminDatabaseUrl');
@@ -20,21 +20,6 @@ const whoAmI = async (sql: postgres.Sql | postgres.TransactionSql) => {
   const [row] = await sql<{ u: string }[]>`select current_user as u`;
   return row?.u;
 };
-
-/** A login role with no grant to switch to collab_server; dropped after `use`. */
-async function withRoleWithoutGrant<T>(use: (url: string) => Promise<T>): Promise<T> {
-  const name = `role_probe_${Date.now()}`;
-  const password = randomBytes(16).toString('hex');
-  await adminSql.unsafe(`create role ${name} login password '${password}'`);
-  const url = new URL(adminDatabaseUrl);
-  url.username = name;
-  url.password = password;
-  try {
-    return await use(url.toString());
-  } finally {
-    await adminSql.unsafe(`drop role ${name}`);
-  }
-}
 
 describe('asCollabServer', () => {
   it('runs the work as collab_server when logged in as postgres', async () => {
@@ -62,8 +47,8 @@ describe('asCollabServer', () => {
 
     const boom = new Error('boom');
     await expect(
-      asCollabServer(admin, async () => {
-        throw boom;
+      asCollabServer(admin, () => {
+        return Promise.reject(boom);
       }),
     ).rejects.toBe(boom);
     expect(await whoAmI(admin)).toBe('postgres');
@@ -76,10 +61,32 @@ describe('asCollabServer', () => {
   it('never runs the work when the switch is refused', async () => {
     await withRoleWithoutGrant(async (url) => {
       const sql = postgres(url, { max: 1, onnotice: () => {} });
-      const run = vi.fn(async () => 'ran');
+      const run = vi.fn(() => Promise.resolve('ran'));
       try {
         await expect(asCollabServer(sql, run)).rejects.toMatchObject({ code: '42501' });
         expect(run).not.toHaveBeenCalled();
+      } finally {
+        await sql.end();
+      }
+    });
+  });
+});
+
+describe('checkServerRole', () => {
+  it('passes when logged in as postgres or as collab_server', async () => {
+    await expect(checkServerRole(admin)).resolves.toBeUndefined();
+    await expect(checkServerRole(server)).resolves.toBeUndefined();
+  });
+
+  it('fails with ServerRoleError for a role without the grant', async () => {
+    await withRoleWithoutGrant(async (url) => {
+      const sql = postgres(url, { max: 1, onnotice: () => {} });
+      try {
+        const error: unknown = await checkServerRole(sql).catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(ServerRoleError);
+        const message = (error as Error).message;
+        expect(message).toMatch(/^Role check failed: .*permission denied/);
+        expect(message).not.toContain(new URL(url).password);
       } finally {
         await sql.end();
       }
