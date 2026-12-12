@@ -13,6 +13,7 @@ import type {
   PresenceState,
   RelativePositionJSON,
   Uuid,
+  YjsId,
 } from '@coauthor/shared';
 
 /** The longest a cursor position may serialize to; real ones are a few dozen characters. */
@@ -45,25 +46,35 @@ function isId(value: unknown): boolean {
 }
 
 /**
- * Exactly the shape Yjs writes, since peers' editors read every relayed position and a
- * malformed one makes Yjs throw there.
+ * A position in exactly the shape Yjs writes, as clean JSON (`Y.relativePositionToJSON`), or
+ * null. `yCursorPlugin` publishes `Y.RelativePosition` objects, which serialize with null
+ * for the fields they lack; those are dropped, and Yjs reads both forms alike. Peers' editors
+ * read every relayed position, and a malformed one makes Yjs throw there.
  */
-function isPosition(value: unknown): value is RelativePositionJSON {
-  if (!isPlainObject(value) || JSON.stringify(value).length > MAX_POSITION_LENGTH) return false;
-  if (Object.keys(value).some((key) => !POSITION_KEYS.has(key))) return false;
+function cleanPosition(value: unknown): RelativePositionJSON | null {
+  if (!isPlainObject(value) || JSON.stringify(value).length > MAX_POSITION_LENGTH) return null;
+  if (Object.keys(value).some((key) => !POSITION_KEYS.has(key))) return null;
+  const present = (field: unknown) => field !== undefined && field !== null;
   const { item, type, tname, assoc } = value;
-  if (item !== undefined && !isId(item)) return false;
-  if (type !== undefined && !isId(type)) return false;
-  if (tname !== undefined && tname !== CONTENT_ROOT_NAME) return false;
-  if (assoc !== undefined && !Number.isSafeInteger(assoc)) return false;
-  return item !== undefined || type !== undefined || tname !== undefined;
+  if (present(item) && !isId(item)) return null;
+  if (present(type) && !isId(type)) return null;
+  if (present(tname) && tname !== CONTENT_ROOT_NAME) return null;
+  if (present(assoc) && !Number.isSafeInteger(assoc)) return null;
+  if (!present(item) && !present(type) && !present(tname)) return null;
+  const clean: RelativePositionJSON = {};
+  if (present(type)) clean.type = type as YjsId;
+  if (present(tname)) clean.tname = CONTENT_ROOT_NAME;
+  if (present(item)) clean.item = item as YjsId;
+  if (present(assoc)) clean.assoc = assoc as number;
+  return clean;
 }
 
 /** A cursor as `yCursorPlugin` writes it, or null for anything else. */
 export function cleanCursor(value: unknown): PresenceCursor | null {
   if (!isPlainObject(value)) return null;
-  const { anchor, head } = value;
-  if (!isPosition(anchor) || !isPosition(head)) return null;
+  const anchor = cleanPosition(value.anchor);
+  const head = cleanPosition(value.head);
+  if (anchor === null || head === null) return null;
   return { anchor, head };
 }
 
