@@ -108,3 +108,80 @@
 .content-editor .ProseMirror[contenteditable='false'] {
   cursor: default;
 }
+
+/* Preset colors (slice plan §3.1, design system §3.8): each preset renders in the theme's
+   value. A preset this version doesn't know has no rule, so it shows no color. */
+
+.content-editor [data-text-color='red'] {
+  color: var(--co-text-red);
+}
+
+.content-editor [data-text-color='orange'] {
+  color: var(--co-text-orange);
+}
+
+.content-editor [data-text-color='yellow'] {
+  color: var(--co-text-yellow);
+}
+
+.content-editor [data-text-color='green'] {
+  color: var(--co-text-green);
+}
+
+.content-editor [data-text-color='blue'] {
+  color: var(--co-text-blue);
+}
+
+.content-editor [data-text-color='purple'] {
+  color: var(--co-text-purple);
+}
+
+.content-editor [data-text-color='pink'] {
+  color: var(--co-text-pink);
+}
+
+.content-editor [data-text-color='gray'] {
+  color: var(--co-text-gray);
+}
+
+.content-editor mark[data-highlight-color='red'] {
+  background-color: var(--co-highlight-red);
+}
+
+.content-editor mark[data-highlight-color='orange'] {
+  background-color: var(--co-highlight-orange);
+}
+
+.content-editor mark[data-highlight-color='yellow'] {
+  background-color: var(--co-highlight-yellow);
+}
+
+.content-editor mark[data-highlight-color='green'] {
+  background-color: var(--co-highlight-green);
+}
+
+.content-editor mark[data-highlight-color='blue'] {
+  background-color: var(--co-highlight-blue);
+}
+
+.content-editor mark[data-highlight-color='purple'] {
+  background-color: var(--co-highlight-purple);
+}
+
+.content-editor mark[data-highlight-color='pink'] {
+  background-color: var(--co-highlight-pink);
+}
+
+.content-editor mark[data-highlight-color='gray'] {
+  background-color: var(--co-highlight-gray);
+}
+
+/* A highlight with no color (Mod+Shift+H, a pasted plain <mark>) is yellow. */
+.content-editor mark:not([data-highlight-color]) {
+  background-color: var(--co-highlight-yellow);
+}
+
+/* ply's --ply-color-mark would override a text color inside a highlight (PR #15). */
+.content-editor mark {
+  color: inherit;
+}
