@@ -6,12 +6,19 @@ type State = Record<string, unknown>;
 export type FakePresence = PresenceSource & {
   /** Replaces the remote states and notifies subscribers. */
   put(next: Map<number, State>): void;
+  isLive(): boolean;
+  /** Connects or disconnects, and notifies subscribers. */
+  setLive(live: boolean): void;
 };
 
 export function fakePresence(clientId = 1): FakePresence {
   const listeners = new Set<() => void>();
   let states: ReadonlyMap<number, State> = new Map();
   let local: State | null = {};
+  let live = true;
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
   return {
     clientId,
     getStates: () => states,
@@ -30,7 +37,12 @@ export function fakePresence(clientId = 1): FakePresence {
     },
     put(next) {
       states = next;
-      for (const listener of listeners) listener();
+      notify();
+    },
+    isLive: () => live,
+    setLive(next) {
+      live = next;
+      notify();
     },
   };
 }
