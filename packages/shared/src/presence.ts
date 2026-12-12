@@ -4,8 +4,14 @@
 
 import type { Uuid } from './rows';
 
-/** A Yjs relative position as `Y.relativePositionToJSON` writes it. */
-export type RelativePositionJSON = Record<string, unknown>;
+/** A Yjs struct ID. */
+export type YjsId = { client: number; clock: number };
+
+/**
+ * A Yjs relative position as `Y.relativePositionToJSON` writes it: an item, a type by its ID,
+ * or a root type by name (`tname`, for a position at the end of the content fragment).
+ */
+export type RelativePositionJSON = { item?: YjsId; type?: YjsId; tname?: string; assoc?: number };
 
 /** The caret and selection `yCursorPlugin` publishes. */
 export type PresenceCursor = { anchor: RelativePositionJSON; head: RelativePositionJSON };

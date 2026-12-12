@@ -1,6 +1,8 @@
+import { CONTENT_FIELD } from '@coauthor/editor';
 import type { DocumentKind, Uuid } from '@coauthor/shared';
 import { describe, expect, it } from 'vitest';
-import { checkPresence } from './presence';
+import * as Y from 'yjs';
+import { CONTENT_ROOT_NAME, checkPresence } from './presence';
 
 const alice: Uuid = '018f0000-0000-7000-8000-00000000000a';
 const bob: Uuid = '018f0000-0000-7000-8000-00000000000b';
@@ -68,6 +70,42 @@ describe('checkPresence', () => {
       user: { id: alice },
       cursor: null,
     });
+  });
+
+  it.each([
+    ['a type ID without a clock', { type: { client: 1 } }],
+    ['an item ID without a clock', { item: { client: 1 } }],
+    ['a non-numeric clock', { type: { client: 1, clock: 'a' } }],
+    ['a negative clock', { item: { client: 1, clock: -1 } }],
+    ['a fractional client', { item: { client: 1.5, clock: 0 } }],
+    ['another root type', { tname: 'evil' }],
+    ['an unknown key', { item: { client: 1, clock: 0 }, extra: 1 }],
+    ['a non-integer assoc', { item: { client: 1, clock: 0 }, assoc: 'x' }],
+    ['nothing to locate', { assoc: 0 }],
+  ])('cleans a position Yjs cannot read to null: %s', (_, position) => {
+    expect(run({ 7: { cursor: { anchor: position, head: C.head } } }).states.get(7)).toStrictEqual({
+      user: { id: alice },
+      cursor: null,
+    });
+  });
+
+  it('keeps every position Yjs writes for the content fragment, end included', () => {
+    const doc = new Y.Doc();
+    const fragment = doc.getXmlFragment(CONTENT_FIELD);
+    const paragraph = new Y.XmlElement('paragraph');
+    paragraph.insert(0, [new Y.XmlText('hi')]);
+    fragment.insert(0, [paragraph, new Y.XmlElement('paragraph')]);
+    for (let index = 0; index <= fragment.length; index++) {
+      const position = Y.relativePositionToJSON(
+        Y.createRelativePositionFromTypeIndex(fragment, index, index === fragment.length ? -1 : 0),
+      ) as Record<string, unknown>;
+      const cursor = { anchor: position, head: position };
+      expect(run({ 7: { cursor } }).states.get(7)).toStrictEqual({ user: { id: alice }, cursor });
+    }
+  });
+
+  it("the content root name matches the editor's content field", () => {
+    expect(CONTENT_ROOT_NAME).toBe(CONTENT_FIELD);
   });
 
   it("drops a state for another user's client ID", () => {

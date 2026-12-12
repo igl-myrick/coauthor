@@ -357,6 +357,11 @@ describe('presence', () => {
     await synced(attacker);
     setTimes(attacker, 'cursor', C2, 5);
     await sleep(200);
+    // Before the victim speaks again, which would win back its client ID anyway.
+    expect(peerState(peer, victim.doc.clientID)).toStrictEqual({
+      user: { id: owner.id },
+      cursor: C,
+    });
 
     victim.provider.setAwarenessField('cursor', C3);
     await vi.waitFor(() =>
@@ -381,6 +386,10 @@ describe('presence', () => {
     setTimes(attacker, 'cursor', C2, 5);
     attacker.provider.awareness?.setLocalState(null);
     await sleep(200);
+    expect(peerState(peer, victim.doc.clientID)).toStrictEqual({
+      user: { id: owner.id },
+      cursor: C,
+    });
 
     victim.provider.setAwarenessField('cursor', C3);
     await vi.waitFor(() =>
