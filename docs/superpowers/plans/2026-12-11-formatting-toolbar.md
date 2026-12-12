@@ -53,7 +53,9 @@ it('drops pasted black, in any form', () => {
 });
 it('keeps near-black and a black preset name untouched', () => {
   expect(parseTextColor(el({}, { color: '#0d0d0d' }))).toBe('#0d0d0d');
-  expect(parseTextColor(el({ 'data-text-color': 'gray' }, { color: '#000000' }))).toBe('preset:gray');
+  expect(parseTextColor(el({ 'data-text-color': 'gray' }, { color: '#000000' }))).toBe(
+    'preset:gray',
+  );
 });
 it('does not drop black highlights', () => {
   expect(parseHighlightColor(el({}, { backgroundColor: '#000000' }))).toBe('#000000');
@@ -76,7 +78,7 @@ it('removes the color and the empty textStyle mark', () => {
 Run: `pnpm --filter @coauthor/editor test -- color-attributes`
 Expected: FAIL on `drops pasted black` only.
 
-- [ ] **Step 3: Implement.** In `parseTextColor`, return `null` when the result of `parseColorAttribute` is `'#000000'` *and* the element has no `data-text-color` attribute. Add a one-line comment naming the reason (Google Docs stamps `color:#000000` on plain text; maintainer, 2026-12-11).
+- [ ] **Step 3: Implement.** In `parseTextColor`, return `null` when the result of `parseColorAttribute` is `'#000000'` _and_ the element has no `data-text-color` attribute. Add a one-line comment naming the reason (Google Docs stamps `color:#000000` on plain text; maintainer, 2026-12-11).
 
 - [ ] **Step 4: Run the package's tests**
 
@@ -108,11 +110,19 @@ git commit -m "feat(editor): pasted black text follows the theme; test unsetText
 
 ```ts
 test.each(PRESET_COLORS)('%s has a text rule and a highlight rule', (name) => {
-  expect(css).toMatch(new RegExp(String.raw`\[data-text-color='${name}'\]\s*\{\s*color:\s*var\(--co-text-${name}\)`));
-  expect(css).toMatch(new RegExp(String.raw`mark\[data-highlight-color='${name}'\]\s*\{\s*background-color:\s*var\(--co-highlight-${name}\)`));
+  expect(css).toMatch(
+    new RegExp(String.raw`\[data-text-color='${name}'\]\s*\{\s*color:\s*var\(--co-text-${name}\)`),
+  );
+  expect(css).toMatch(
+    new RegExp(
+      String.raw`mark\[data-highlight-color='${name}'\]\s*\{\s*background-color:\s*var\(--co-highlight-${name}\)`,
+    ),
+  );
 });
 test('a plain mark renders yellow', () => {
-  expect(css).toMatch(/mark:not\(\[data-highlight-color\]\)\s*\{[^}]*background-color:\s*var\(--co-highlight-yellow\)/);
+  expect(css).toMatch(
+    /mark:not\(\[data-highlight-color\]\)\s*\{[^}]*background-color:\s*var\(--co-highlight-yellow\)/,
+  );
 });
 test('text inside a highlight keeps its own color', () => {
   expect(css).toMatch(/\.content-editor mark\s*\{[^}]*color:\s*inherit/);
@@ -120,16 +130,23 @@ test('text inside a highlight keeps its own color', () => {
 test('no hard-coded colors', () => {
   expect(css).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i);
 });
-describe.each(["[data-theme='coauthor-dark']", "[data-theme='coauthor-light']"])('%s presets', (theme) => {
-  const page = valueIn(themeCss, theme, '--co-page-bg');
-  const body = valueIn(themeCss, theme, '--co-page-color');
-  test.each(PRESET_COLORS)('%s text is at least 4.5:1 on the page', (name) => {
-    expect(contrast(valueIn(themeCss, theme, `--co-text-${name}`), page)).toBeGreaterThanOrEqual(4.5);
-  });
-  test.each(PRESET_COLORS)('body text is at least 4.5:1 on %s highlight', (name) => {
-    expect(contrast(body, valueIn(themeCss, theme, `--co-highlight-${name}`))).toBeGreaterThanOrEqual(4.5);
-  });
-});
+describe.each(["[data-theme='coauthor-dark']", "[data-theme='coauthor-light']"])(
+  '%s presets',
+  (theme) => {
+    const page = valueIn(themeCss, theme, '--co-page-bg');
+    const body = valueIn(themeCss, theme, '--co-page-color');
+    test.each(PRESET_COLORS)('%s text is at least 4.5:1 on the page', (name) => {
+      expect(contrast(valueIn(themeCss, theme, `--co-text-${name}`), page)).toBeGreaterThanOrEqual(
+        4.5,
+      );
+    });
+    test.each(PRESET_COLORS)('body text is at least 4.5:1 on %s highlight', (name) => {
+      expect(
+        contrast(body, valueIn(themeCss, theme, `--co-highlight-${name}`)),
+      ).toBeGreaterThanOrEqual(4.5);
+    });
+  },
+);
 ```
 
 - [ ] **Step 2: Run and see the rule tests fail**
@@ -163,6 +180,7 @@ git commit -m "feat(web): preset text colors and highlights show on the page"
 **Interfaces:**
 
 - Produces:
+
   ```ts
   export type MenuEntry =
     | { kind: 'item'; label: string; onSelect: () => void; disabled?: boolean | undefined }
@@ -214,13 +232,21 @@ git commit -m "feat(web): menus can open below, hold checkboxes and lend their b
 **Interfaces:**
 
 - Produces:
+
   ```ts
   export type BlockStyle = 'paragraph' | 'heading1' | 'heading2' | 'heading3' | 'other';
   export type ToolbarState = {
     block: BlockStyle;
-    bold: boolean; italic: boolean; underline: boolean; strike: boolean; code: boolean;
-    bulletList: boolean; orderedList: boolean; taskList: boolean;
-    codeBlock: boolean; blockquote: boolean;
+    bold: boolean;
+    italic: boolean;
+    underline: boolean;
+    strike: boolean;
+    code: boolean;
+    bulletList: boolean;
+    orderedList: boolean;
+    taskList: boolean;
+    codeBlock: boolean;
+    blockquote: boolean;
     /** `editor.getAttributes('textStyle').color` if it is a valid stored color, else null. */
     textColor: StoredColor | null;
     /** The highlight's color; a highlight with no color reads as 'preset:yellow'; no highlight is null. */
@@ -231,6 +257,7 @@ git commit -m "feat(web): menus can open below, hold checkboxes and lend their b
   export function readToolbarState(editor: Editor): ToolbarState;
   export function useToolbarState(editor: Editor): ToolbarState; // useEditorState({ editor, selector: ({ editor }) => readToolbarState(editor) })
   ```
+
   `block` is `'other'` inside a code block or anything not a paragraph or heading 1–3.
 
 - [ ] **Step 1: Write the failing tests** against a headless `new Editor({ extensions: contentExtensions, content })` (no Collaboration needed):
@@ -274,6 +301,7 @@ git commit -m "feat(web): read the formatting at the selection for the toolbar"
 **Interfaces:**
 
 - Produces:
+
   ```ts
   /** A non-modal panel (role="dialog") under `anchorRef`, in the top layer as Menu's popover is; a bottom sheet on phones. Rendered only while open. Escape or a pointerdown outside both panel and anchor calls onDismiss and returns focus to the anchor. */
   export function ToolbarPopover(props: {
@@ -285,9 +313,9 @@ git commit -m "feat(web): read the formatting at the selection for the toolbar"
 
   /** A toolbar button that opens the picker. The button shows the current color in a bar under its icon. */
   export function ColorPicker(props: {
-    kind: 'text' | 'highlight';           // label 'Text color' | 'Highlight'; icon baseline | highlighter
+    kind: 'text' | 'highlight'; // label 'Text color' | 'Highlight'; icon baseline | highlighter
     current: StoredColor | null;
-    onPick: (color: StoredColor) => void;  // the caller runs the command with focus back in the editor
+    onPick: (color: StoredColor) => void; // the caller runs the command with focus back in the editor
     onClear: () => void;
     buttonRef?: Ref<HTMLButtonElement>;
     tabIndex?: number;
@@ -341,6 +369,7 @@ git commit -m "feat(web): color picker with eight presets, none and a custom col
 
 - Consumes: `ToolbarPopover` (Task 5); `isAllowedLinkUri` from `@coauthor/editor`.
 - Produces:
+
   ```ts
   /** What the user typed, as an address the schema allows, or null. */
   export function linkAddress(input: string): string | null;
@@ -352,10 +381,11 @@ git commit -m "feat(web): color picker with eight presets, none and a custom col
   export function LinkPopover(props: {
     editor: Editor;
     anchorRef: RefObject<HTMLElement | null>;
-    current: string | null;     // ToolbarState.link
-    onDone: () => void;         // closes the popover; called after Apply, Remove link, and dismiss
+    current: string | null; // ToolbarState.link
+    onDone: () => void; // closes the popover; called after Apply, Remove link, and dismiss
   }): ReactNode;
   ```
+
   `linkAddress` rules: trim; empty → `null`. If it matches `/^[a-z][a-z0-9+.-]*:\/\//i` or `/^mailto:/i`, keep it. Else, if it matches `/^[^\s@/:]+@[^\s@/:]+\.[^\s@/:]+$/`, prefix `mailto:`. Else prefix `https://`. Return the result only if `isAllowedLinkUri` accepts it.
 
 - [ ] **Step 1: Write the failing tests**
@@ -444,7 +474,7 @@ Run: `pnpm --filter @coauthor/web test -- Toolbar DocumentScreen`
 Expected: FAIL.
 
 - [ ] **Step 3: Implement `Toolbar`.** Groups in `.btn-group joined` with `btn-ghost btn-icon` buttons, `aria-pressed` on toggles, Lucide icons (`bold`, `italic`, `underline`, `list`, `list-ordered`, `link`, `ellipsis`, and an icon for paragraph style plus its current name as text). Every command is `editor.chain().focus().<command>().run()`. Buttons call `preventDefault` on `mousedown`, so the editor keeps its selection. Roving focus: an ordered list of control refs, with one `tabIndex` 0, and ArrowLeft/ArrowRight (wrapping), Home and End. ArrowDown stays with the `Menu` buttons, which open their menus. Mod+K: a `keydown` listener on `editor.view.dom` for `k` with `ctrlKey || metaKey` opens the link popover and calls `preventDefault`. In `DocumentScreen`, render `{rules.contentEditable && editor !== null && lease.content.status === 'loaded' && <Toolbar editor={editor} />}` after the banners, before the `<article>`.
-  `Toolbar.css`: centered, page width; `position: sticky; top: 56px` (the document header's `min-height`, `DocumentHeader.css`); `z-index: 9`, under the header's 10; solid `var(--ply-bg-surface)` with `var(--co-border-strong)` border and `--ply-radius-lg`.
+      `Toolbar.css`: centered, page width; `position: sticky; top: 56px` (the document header's `min-height`, `DocumentHeader.css`); `z-index: 9`, under the header's 10; solid `var(--ply-bg-surface)` with `var(--co-border-strong)` border and `--ply-radius-lg`.
 
 - [ ] **Step 4: Run and pass**
 

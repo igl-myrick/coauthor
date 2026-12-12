@@ -109,9 +109,15 @@ Text color
 `ContentEditor.css` gains one rule per preset name, generated from the eight names and kept in the same order:
 
 ```css
-.content-editor [data-text-color='red'] { color: var(--co-text-red); }
-.content-editor mark[data-highlight-color='red'] { background-color: var(--co-highlight-red); }
-.content-editor mark { color: inherit; }
+.content-editor [data-text-color='red'] {
+  color: var(--co-text-red);
+}
+.content-editor mark[data-highlight-color='red'] {
+  background-color: var(--co-highlight-red);
+}
+.content-editor mark {
+  color: inherit;
+}
 ```
 
 A test checks there is a text rule and a highlight rule for every name in `PRESET_COLORS`, like the existing theme test (`theme-css.test.ts`).
