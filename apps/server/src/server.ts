@@ -8,6 +8,7 @@ import type { DocumentKind, OutdatedSchemaMessage, RefusalReason } from '@coauth
 import { checkAccess, type Access } from './access';
 import { DEFAULT_POOL_MAX, type ServerConfig } from './config';
 import { checkDatabase } from './database-check';
+import { checkPresence } from './presence';
 import { fetchState, storeState } from './storage';
 import { createKeys, verifyToken } from './token';
 
@@ -81,6 +82,23 @@ export function createCollabServer(config: ServerConfig): CollabServer {
         outdatedSchema: access.outdatedSchema,
       };
       return context;
+    },
+    // Whose presence a state is comes from the connection, never the client (presence design).
+    beforeHandleAwareness({ context, document, states, removedClients }) {
+      if (context === undefined) return Promise.resolve();
+      checkPresence({
+        userId: context.userId,
+        kind: context.kind,
+        states,
+        removedClients,
+        ownerOf: (clientId) => {
+          const owner = document
+            .getConnections()
+            .find((connection) => document.getClients(connection).has(clientId));
+          return (owner?.context as ConnectionContext | undefined)?.userId ?? null;
+        },
+      });
+      return Promise.resolve();
     },
     // Hocuspocus says only "readonly"; this tells an outdated client why (ADR 0004).
     connected({ context, connection }) {

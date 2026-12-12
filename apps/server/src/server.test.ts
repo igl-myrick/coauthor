@@ -47,11 +47,17 @@ async function startServer(opts: { debounce?: number; maxDebounce?: number } = {
 function connect(
   name: string,
   token: string,
-  opts: { schemaVersion?: string | null; socket?: HocuspocusProviderWebsocket } = {},
+  opts: {
+    schemaVersion?: string | null;
+    socket?: HocuspocusProviderWebsocket;
+    /** Reuses another client's Yjs client ID (and so its presence client ID). */
+    clientId?: number;
+  } = {},
 ): Client {
   const version =
     opts.schemaVersion === undefined ? String(CONTENT_SCHEMA_VERSION) : opts.schemaVersion;
   const doc = new Y.Doc();
+  if (opts.clientId !== undefined) doc.clientID = opts.clientId;
   const client: Client = { doc, stateless: [], provider: undefined as never };
   const socket =
     opts.socket ??
@@ -296,5 +302,180 @@ describe('collaboration server', () => {
     await server!.destroy();
     server = undefined;
     expect(await storedText(docId)).toBe('unsaved');
+  });
+});
+
+describe('presence', () => {
+  const cursor = (clock: number) => ({
+    anchor: { type: { client: 1, clock }, assoc: 0 },
+    head: { type: { client: 1, clock: clock + 1 }, assoc: 0 },
+  });
+  const C = cursor(2);
+  const C2 = cursor(20);
+  const C3 = cursor(40);
+
+  /** What `peer` holds as `clientId`'s presence. */
+  function peerState(peer: Client, clientId: number) {
+    return peer.provider.awareness?.getStates().get(clientId);
+  }
+
+  /** Sets a field `times` times, raising the sender's presence clock each time. */
+  function setTimes(client: Client, key: string, value: unknown, times: number) {
+    for (let i = 0; i < times; i++) client.provider.setAwarenessField(key, value);
+  }
+
+  it("a state arrives stamped with the sender's user and only known fields", async () => {
+    await startServer();
+    const name = `doc:${await sharedDocument()}`;
+    const sender = connect(name, editor.token);
+    const peer = connect(name, owner.token);
+    await Promise.all([synced(sender), synced(peer)]);
+
+    sender.provider.setAwarenessField('user', { id: owner.id, name: 'Owner' });
+    sender.provider.setAwarenessField('extra', 1);
+    sender.provider.setAwarenessField('cursor', C);
+
+    await vi.waitFor(() =>
+      expect(peerState(peer, sender.doc.clientID)).toStrictEqual({
+        user: { id: editor.id },
+        cursor: C,
+      }),
+    );
+  });
+
+  it("a connection cannot change another user's presence", async () => {
+    await startServer();
+    const name = `doc:${await sharedDocument()}`;
+    const victim = connect(name, owner.token);
+    const peer = connect(name, editor.token);
+    await Promise.all([synced(victim), synced(peer)]);
+    victim.provider.setAwarenessField('cursor', C);
+    await vi.waitFor(() => expect(peerState(peer, victim.doc.clientID)?.cursor).toEqual(C));
+
+    // Its clock ends above the victim's, so Hocuspocus alone would take its state.
+    const attacker = connect(name, commenter.token, { clientId: victim.doc.clientID });
+    await synced(attacker);
+    setTimes(attacker, 'cursor', C2, 5);
+    await sleep(200);
+
+    victim.provider.setAwarenessField('cursor', C3);
+    await vi.waitFor(() =>
+      expect(peerState(peer, victim.doc.clientID)).toStrictEqual({
+        user: { id: owner.id },
+        cursor: C3,
+      }),
+    );
+  });
+
+  it("a connection cannot remove another user's presence", async () => {
+    await startServer();
+    const name = `doc:${await sharedDocument()}`;
+    const victim = connect(name, owner.token);
+    const peer = connect(name, editor.token);
+    await Promise.all([synced(victim), synced(peer)]);
+    victim.provider.setAwarenessField('cursor', C);
+    await vi.waitFor(() => expect(peerState(peer, victim.doc.clientID)?.cursor).toEqual(C));
+
+    const attacker = connect(name, commenter.token, { clientId: victim.doc.clientID });
+    await synced(attacker);
+    setTimes(attacker, 'cursor', C2, 5);
+    attacker.provider.awareness?.setLocalState(null);
+    await sleep(200);
+
+    victim.provider.setAwarenessField('cursor', C3);
+    await vi.waitFor(() =>
+      expect(peerState(peer, victim.doc.clientID)).toStrictEqual({
+        user: { id: owner.id },
+        cursor: C3,
+      }),
+    );
+  });
+
+  it('the same user can take over their own client ID', async () => {
+    await startServer();
+    const name = `doc:${await sharedDocument()}`;
+    const first = connect(name, editor.token);
+    const peer = connect(name, owner.token);
+    await Promise.all([synced(first), synced(peer)]);
+    first.provider.setAwarenessField('cursor', C);
+    await vi.waitFor(() => expect(peerState(peer, first.doc.clientID)?.cursor).toEqual(C));
+
+    // A reconnect the server hasn't noticed yet: the first connection is still open.
+    const second = connect(name, editor.token, { clientId: first.doc.clientID });
+    await synced(second);
+    setTimes(second, 'cursor', C2, 5);
+
+    await vi.waitFor(() =>
+      expect(peerState(peer, first.doc.clientID)).toStrictEqual({
+        user: { id: editor.id },
+        cursor: C2,
+      }),
+    );
+  });
+
+  it.each([
+    ['a viewer', () => viewer, null],
+    ['an outdated editor', () => editor, '0'],
+  ] as const)("a read-only connection's presence reaches peers: %s", async (_, who, version) => {
+    await startServer();
+    const name = `doc:${await sharedDocument()}`;
+    const sender = connect(name, who().token, version === null ? {} : { schemaVersion: version });
+    const peer = connect(name, owner.token);
+    await Promise.all([synced(sender), synced(peer)]);
+    expect(sender.scope).toBe('readonly');
+
+    sender.provider.setAwarenessField('cursor', C);
+    await vi.waitFor(() =>
+      expect(peerState(peer, sender.doc.clientID)).toStrictEqual({
+        user: { id: who().id },
+        cursor: C,
+      }),
+    );
+  });
+
+  it('presence on the comments document reaches no one', async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const senderComments = connect(`doc:${docId}:comments`, editor.token);
+    const peerComments = connect(`doc:${docId}:comments`, owner.token);
+    const sender = connect(`doc:${docId}`, editor.token);
+    const peer = connect(`doc:${docId}`, owner.token);
+    await Promise.all([senderComments, peerComments, sender, peer].map(synced));
+
+    senderComments.provider.setAwarenessField('cursor', C);
+    sender.provider.setAwarenessField('cursor', C);
+    // The same change on the content document arrives, so the comments one had time to.
+    await vi.waitFor(() => expect(peerState(peer, sender.doc.clientID)?.cursor).toEqual(C));
+    await sleep(100);
+    expect(peerState(peerComments, senderComments.doc.clientID)).toBeUndefined();
+  });
+
+  it('a malformed cursor arrives as null with the rest of the state', async () => {
+    await startServer();
+    const name = `doc:${await sharedDocument()}`;
+    const sender = connect(name, editor.token);
+    const peer = connect(name, owner.token);
+    await Promise.all([synced(sender), synced(peer)]);
+
+    sender.provider.setAwarenessField('cursor', 'x');
+    await vi.waitFor(() =>
+      expect(peerState(peer, sender.doc.clientID)).toStrictEqual({
+        user: { id: editor.id },
+        cursor: null,
+      }),
+    );
+  });
+
+  it('closing a connection removes its presence for peers', async () => {
+    await startServer();
+    const name = `doc:${await sharedDocument()}`;
+    const sender = connect(name, editor.token);
+    const peer = connect(name, owner.token);
+    await Promise.all([synced(sender), synced(peer)]);
+    sender.provider.setAwarenessField('cursor', C);
+    await vi.waitFor(() => expect(peerState(peer, sender.doc.clientID)?.cursor).toEqual(C));
+
+    sender.provider.destroy();
+    await vi.waitFor(() => expect(peerState(peer, sender.doc.clientID)).toBeUndefined());
   });
 });
