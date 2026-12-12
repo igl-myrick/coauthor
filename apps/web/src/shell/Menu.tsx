@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -6,6 +7,7 @@ import {
   useState,
   type KeyboardEvent,
   type ReactNode,
+  type Ref,
 } from 'react';
 import { useLayout } from './layout';
 import './Menu.css';
@@ -19,10 +21,14 @@ export type MenuEntry =
       disabled?: boolean | undefined;
     }
   | { kind: 'radio'; label: string; checked: boolean; onSelect: () => void }
-  /** Groups hold items or radios, not other groups. */
+  /** On or off on its own (`menuitemcheckbox`), as the formatting toolbar's "More" uses. */
+  | { kind: 'checkbox'; label: string; checked: boolean; onSelect: () => void }
+  /** Groups hold items, radios or checkboxes, not other groups. */
   | { kind: 'group'; label: string; entries: MenuEntry[] };
 
 type Selectable = Exclude<MenuEntry, { kind: 'group' }>;
+
+const ROLES = { item: 'menuitem', radio: 'menuitemradio', checkbox: 'menuitemcheckbox' } as const;
 
 /**
  * Whether the browser has the Popover API. jsdom and older browsers don't (TypeScript's DOM
@@ -38,7 +44,8 @@ function selectables(entries: MenuEntry[]): Selectable[] {
 
 /**
  * A menu button and its menu (the WAI-ARIA menu button pattern, with roving focus as in
- * `PLY.md`). A popover above its button; a bottom sheet on phones (design system §4.5).
+ * `PLY.md`). A popover above its button, or below it with `placement="below"` (the formatting
+ * toolbar, under the document header); a bottom sheet on phones (design system §4.5).
  *
  * The popover opens in the top layer (the Popover API, `popover="manual"`, so Escape and
  * outside clicks stay this component's), placed from its button's position. No ancestor can
@@ -53,6 +60,9 @@ export function Menu({
   buttonClassName,
   header,
   entries,
+  placement = 'above',
+  buttonRef: externalButtonRef,
+  buttonTabIndex,
 }: {
   /** The menu's and the button's accessible name. */
   label: string;
@@ -64,6 +74,12 @@ export function Menu({
   /** Shown above the items, outside `role="menu"`. */
   header?: ReactNode;
   entries: MenuEntry[];
+  /** Where the popover opens; on phones it is a bottom sheet either way. */
+  placement?: 'above' | 'below';
+  /** Also given the button, so a toolbar can move focus to it. */
+  buttonRef?: Ref<HTMLButtonElement>;
+  /** The button's `tabIndex`, for a toolbar's roving focus. */
+  buttonTabIndex?: number;
 }) {
   const layout = useLayout();
   const menuId = useId();
@@ -76,6 +92,14 @@ export function Menu({
   const items = selectables(entries);
   const open = active !== null;
   const variant = layout === 'phone' ? 'sheet' : 'popover';
+  const setButton = useCallback(
+    (element: HTMLButtonElement | null) => {
+      buttonRef.current = element;
+      if (typeof externalButtonRef === 'function') externalButtonRef(element);
+      else if (externalButtonRef != null) externalButtonRef.current = element;
+    },
+    [externalButtonRef],
+  );
 
   useEffect(() => {
     if (active !== null) itemRefs.current[active]?.focus();
@@ -89,7 +113,8 @@ export function Menu({
       const button = buttonRef.current?.getBoundingClientRect();
       if (button === undefined) return;
       popover.style.setProperty('--menu-left', `${button.left}px`);
-      popover.style.setProperty('--menu-bottom', `${window.innerHeight - button.top}px`);
+      if (placement === 'below') popover.style.setProperty('--menu-top', `${button.bottom}px`);
+      else popover.style.setProperty('--menu-bottom', `${window.innerHeight - button.top}px`);
     };
     place();
     if (popover.hasAttribute('popover')) popover.showPopover();
@@ -100,7 +125,7 @@ export function Menu({
       window.removeEventListener('resize', place);
       window.removeEventListener('scroll', place, true);
     };
-  }, [open, variant]);
+  }, [open, variant, placement]);
 
   useEffect(() => {
     if (!open) return;
@@ -195,8 +220,8 @@ export function Menu({
           }}
           type="button"
           className="menu-item"
-          role={entry.kind === 'radio' ? 'menuitemradio' : 'menuitem'}
-          aria-checked={entry.kind === 'radio' ? entry.checked : undefined}
+          role={ROLES[entry.kind]}
+          aria-checked={entry.kind === 'item' ? undefined : entry.checked}
           aria-disabled={entry.kind === 'item' && entry.disabled === true ? true : undefined}
           tabIndex={index === active ? 0 : -1}
           onClick={() => {
@@ -214,7 +239,8 @@ export function Menu({
   return (
     <div ref={wrapperRef} className="menu">
       <button
-        ref={buttonRef}
+        ref={setButton}
+        tabIndex={buttonTabIndex}
         type="button"
         className={buttonClassName}
         aria-label={buttonLabel ?? label}
@@ -239,6 +265,7 @@ export function Menu({
           ref={popoverRef}
           className="menu-popover"
           data-variant={variant}
+          data-placement={placement}
           popover={variant === 'popover' && supportsPopover() ? 'manual' : undefined}
         >
           {header}

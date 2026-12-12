@@ -30,6 +30,13 @@
   overflow-y: auto;
 }
 
+/* Below its button instead (the formatting toolbar): --menu-top is the button's bottom edge. */
+.menu-popover[data-variant='popover'][data-placement='below'] {
+  top: calc(var(--menu-top) + var(--ply-space-xs));
+  bottom: auto;
+  max-height: calc(100dvh - var(--menu-top) - 2 * var(--ply-space-xs));
+}
+
 .menu-popover[data-variant='sheet'] {
   position: fixed;
   inset: auto 0 0;
@@ -77,14 +84,15 @@
   cursor: default;
 }
 
-/* A check before the chosen radio; aria-checked carries the state for screen readers. */
-.menu-item[role='menuitemradio']::before {
+/* A check before the chosen radio or checkbox; aria-checked carries the state for screen
+   readers. */
+.menu-item:is([role='menuitemradio'], [role='menuitemcheckbox'])::before {
   content: '';
   flex: none;
   width: 1rem;
 }
 
-.menu-item[role='menuitemradio'][aria-checked='true']::before {
+.menu-item:is([role='menuitemradio'], [role='menuitemcheckbox'])[aria-checked='true']::before {
   content: '\2713';
   color: var(--ply-color-accent);
 }

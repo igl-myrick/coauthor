@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import { createRef } from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { installMatchMedia } from '../test/match-media';
 import { Menu, type MenuEntry } from './Menu';
@@ -261,5 +262,99 @@ describe('the popover', () => {
     expect(popover().dataset.variant).toBe('sheet');
     expect(popover().hasAttribute('popover')).toBe(false);
     expect(showPopover).not.toHaveBeenCalled();
+  });
+});
+
+describe('for the formatting toolbar', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const popover = () => {
+    const element = document.querySelector('.menu-popover');
+    if (!(element instanceof HTMLElement)) throw new Error('no popover');
+    return element;
+  };
+
+  test('placement defaults to above', () => {
+    renderMenu();
+    fireEvent.click(menuButton());
+    expect(popover().dataset.placement).toBe('above');
+    expect(popover().style.getPropertyValue('--menu-bottom')).not.toBe('');
+  });
+
+  test('placement below sets the top from the button', () => {
+    render(
+      <Menu
+        label="Options"
+        button="Open"
+        placement="below"
+        entries={[{ kind: 'item', label: 'One', onSelect: vi.fn() }]}
+      />,
+    );
+    vi.spyOn(menuButton(), 'getBoundingClientRect').mockReturnValue(
+      DOMRect.fromRect({ x: 20, y: 60, width: 44, height: 44 }),
+    );
+    fireEvent.click(menuButton());
+    expect(popover().dataset.placement).toBe('below');
+    expect(popover().style.getPropertyValue('--menu-top')).toBe('104px');
+    expect(popover().style.getPropertyValue('--menu-left')).toBe('20px');
+  });
+
+  test('placement below is still a sheet on a phone', () => {
+    installMatchMedia(false, 375);
+    render(
+      <Menu
+        label="Options"
+        button="Open"
+        placement="below"
+        entries={[{ kind: 'item', label: 'One', onSelect: vi.fn() }]}
+      />,
+    );
+    fireEvent.click(menuButton());
+    expect(popover().dataset.variant).toBe('sheet');
+    installMatchMedia(false, 1280);
+  });
+
+  test('a checkbox entry is a menuitemcheckbox', () => {
+    const onSelect = vi.fn();
+    render(
+      <Menu
+        label="Options"
+        button="Open"
+        entries={[
+          { kind: 'checkbox', label: 'Strikethrough', checked: true, onSelect },
+          { kind: 'checkbox', label: 'Inline code', checked: false, onSelect: vi.fn() },
+        ]}
+      />,
+    );
+    fireEvent.click(menuButton());
+    const on = screen.getByRole('menuitemcheckbox', { name: 'Strikethrough' });
+    expect(on.getAttribute('aria-checked')).toBe('true');
+    expect(
+      screen.getByRole('menuitemcheckbox', { name: 'Inline code' }).getAttribute('aria-checked'),
+    ).toBe('false');
+    fireEvent.click(on);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  test('the button takes a ref and a tab index', () => {
+    const ref = createRef<HTMLButtonElement>();
+    render(
+      <Menu
+        label="Options"
+        button="Open"
+        buttonRef={ref}
+        buttonTabIndex={-1}
+        entries={[{ kind: 'item', label: 'One', onSelect: vi.fn() }]}
+      />,
+    );
+    expect(ref.current).toBe(menuButton());
+    expect(menuButton().tabIndex).toBe(-1);
+    // Menu still uses its own ref: the popover opens and focus returns on Escape.
+    fireEvent.click(menuButton());
+    key('Escape');
+    expect(document.activeElement).toBe(menuButton());
   });
 });
