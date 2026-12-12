@@ -3,6 +3,7 @@ import { CONTENT_SCHEMA_VERSION } from '@coauthor/editor';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { checkAccess } from './access';
+import { asCollabServer } from './server-role';
 import {
   createUser,
   purgeDocument,
@@ -19,6 +20,11 @@ const sql = postgres(serverDatabaseUrl, { onnotice: () => {} });
 afterAll(async () => {
   await sql.end();
 });
+
+/** Through the helper, as the server calls it. */
+const check = (
+  ...args: Parameters<typeof checkAccess> extends [unknown, ...infer Rest] ? Rest : never
+) => asCollabServer(sql, (tx) => checkAccess(tx, ...args));
 
 const current = String(CONTENT_SCHEMA_VERSION);
 const content = (id: string) => `doc:${id}`;
@@ -53,7 +59,7 @@ describe('checkAccess', () => {
     ['viewer', 'comments', true],
   ] as const)('%s on %s: readOnly %s', async (role, kind, readOnly) => {
     const name = kind === 'content' ? content(docId) : comments(docId);
-    expect(await checkAccess(sql, userFor(role), name, current)).toEqual({
+    expect(await check(userFor(role), name, current)).toEqual({
       ok: true,
       documentId: docId,
       kind,
@@ -64,12 +70,12 @@ describe('checkAccess', () => {
 
   it('a stranger is forbidden, live or trashed', async () => {
     const doc = await seedDocument(owner);
-    expect(await checkAccess(sql, stranger, content(doc), current)).toEqual({
+    expect(await check(stranger, content(doc), current)).toEqual({
       ok: false,
       reason: 'forbidden',
     });
     await trashDocument(doc);
-    expect(await checkAccess(sql, stranger, content(doc), current)).toEqual({
+    expect(await check(stranger, content(doc), current)).toEqual({
       ok: false,
       reason: 'forbidden',
     });
@@ -80,11 +86,11 @@ describe('checkAccess', () => {
     await seedGrant(doc, members.editor, 'editor');
     await trashDocument(doc);
     for (const name of [content(doc), comments(doc)]) {
-      expect(await checkAccess(sql, owner, name, current)).toMatchObject({
+      expect(await check(owner, name, current)).toMatchObject({
         ok: true,
         readOnly: true,
       });
-      expect(await checkAccess(sql, members.editor, name, current)).toEqual({
+      expect(await check(members.editor, name, current)).toEqual({
         ok: false,
         reason: 'trashed',
       });
@@ -94,11 +100,11 @@ describe('checkAccess', () => {
   it('purged and missing documents are not_found', async () => {
     const doc = await seedDocument(owner);
     await purgeDocument(doc);
-    expect(await checkAccess(sql, owner, content(doc), current)).toEqual({
+    expect(await check(owner, content(doc), current)).toEqual({
       ok: false,
       reason: 'not_found',
     });
-    expect(await checkAccess(sql, owner, comments(randomUUID()), current)).toEqual({
+    expect(await check(owner, comments(randomUUID()), current)).toEqual({
       ok: false,
       reason: 'not_found',
     });
@@ -109,14 +115,14 @@ describe('checkAccess', () => {
     const leaver = await createUser();
     await seedGrant(doc, leaver, 'editor');
     await tombstone(leaver);
-    expect(await checkAccess(sql, leaver, content(doc), current)).toEqual({
+    expect(await check(leaver, content(doc), current)).toEqual({
       ok: false,
       reason: 'forbidden',
     });
   });
 
   it('a user with no profile is forbidden', async () => {
-    expect(await checkAccess(sql, randomUUID(), content(docId), current)).toEqual({
+    expect(await check(randomUUID(), content(docId), current)).toEqual({
       ok: false,
       reason: 'forbidden',
     });
@@ -127,7 +133,10 @@ describe('checkAccess', () => {
     const dead = postgres('postgresql://nobody:x@127.0.0.1:1/none', { connect_timeout: 1 });
     try {
       for (const name of ['doc:nope', `doc:${docId.toUpperCase()}`, `${docId}`, '']) {
-        expect(await checkAccess(dead, owner, name, current)).toEqual({
+        // Called directly, not through the helper: the helper itself would query.
+        expect(
+          await checkAccess(dead as unknown as postgres.TransactionSql, owner, name, current),
+        ).toEqual({
           ok: false,
           reason: 'invalid_name',
         });
@@ -139,7 +148,7 @@ describe('checkAccess', () => {
 
   it('a lower schema version makes content read-only and outdated', async () => {
     const lower = CONTENT_SCHEMA_VERSION > 1 ? String(CONTENT_SCHEMA_VERSION - 1) : '0';
-    expect(await checkAccess(sql, owner, content(docId), lower)).toMatchObject({
+    expect(await check(owner, content(docId), lower)).toMatchObject({
       ok: true,
       readOnly: true,
       outdatedSchema: true,
@@ -147,7 +156,7 @@ describe('checkAccess', () => {
   });
 
   it('a missing version is outdated', async () => {
-    expect(await checkAccess(sql, members.editor, content(docId), null)).toMatchObject({
+    expect(await check(members.editor, content(docId), null)).toMatchObject({
       ok: true,
       readOnly: true,
       outdatedSchema: true,
@@ -157,7 +166,7 @@ describe('checkAccess', () => {
   it.each(['1.5', '0', '-1', ' 1', 'abc', '01', ''])(
     'odd schema versions are outdated: %j',
     async (version) => {
-      expect(await checkAccess(sql, owner, content(docId), version)).toMatchObject({
+      expect(await check(owner, content(docId), version)).toMatchObject({
         ok: true,
         readOnly: true,
         outdatedSchema: true,
@@ -166,7 +175,7 @@ describe('checkAccess', () => {
   );
 
   it('a viewer with an outdated client is told so too', async () => {
-    expect(await checkAccess(sql, members.viewer, content(docId), null)).toMatchObject({
+    expect(await check(members.viewer, content(docId), null)).toMatchObject({
       ok: true,
       readOnly: true,
       outdatedSchema: true,
@@ -175,13 +184,13 @@ describe('checkAccess', () => {
 
   it('a higher version is read-write', async () => {
     expect(
-      await checkAccess(sql, members.editor, content(docId), String(CONTENT_SCHEMA_VERSION + 1)),
+      await check(members.editor, content(docId), String(CONTENT_SCHEMA_VERSION + 1)),
     ).toMatchObject({ ok: true, readOnly: false, outdatedSchema: false });
   });
 
   it('comments ignore the schema version', async () => {
     for (const version of [null, '0', 'abc']) {
-      expect(await checkAccess(sql, members.commenter, comments(docId), version)).toEqual({
+      expect(await check(members.commenter, comments(docId), version)).toEqual({
         ok: true,
         documentId: docId,
         kind: 'comments',

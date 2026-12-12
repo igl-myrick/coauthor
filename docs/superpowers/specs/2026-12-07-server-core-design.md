@@ -135,6 +135,8 @@ The server connects as its own login role, **`collab_server`**, which may run fo
   - **Hosted,** the maintainer runs that statement once in the Supabase SQL editor with a generated password. 3.2's checklist gains this step. **(call)**
 - 4.3's `LISTEN` needs no grant. 7.1's account endpoint needs the preview function, and 7.1 adds that grant.
 
+**Hosted, the server logs in as `postgres`** (2026-12-11). Supabase's shared pooler rejects custom roles on this project, so each query switches to `collab_server` in its own transaction instead. See `2026-12-11-collab-server-role-switch-design.md`.
+
 One `postgres` pool per server (`max: 10`), closed when the server is destroyed. Queries use the library's tagged templates, with parameters only. **(call)**
 
 ### Running the server

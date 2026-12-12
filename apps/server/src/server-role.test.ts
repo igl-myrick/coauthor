@@ -1,0 +1,110 @@
+import { randomUUID } from 'node:crypto';
+import postgres from 'postgres';
+import { afterAll, describe, expect, inject, it, vi } from 'vitest';
+import { asCollabServer, checkServerRole, ServerRoleError } from './server-role';
+import { serverDatabaseUrl, withRoleWithoutGrant } from './test/local';
+
+const adminDatabaseUrl = inject('adminDatabaseUrl');
+
+/** Logged in as `postgres`, as the hosted server is (only one connection, so reuse shows). */
+const admin = postgres(adminDatabaseUrl, { max: 1, onnotice: () => {} });
+/** Logged in as `collab_server`, as the local server is. */
+const server = postgres(serverDatabaseUrl, { onnotice: () => {} });
+afterAll(async () => {
+  await admin.end();
+  await server.end();
+});
+
+const whoAmI = async (sql: postgres.Sql | postgres.TransactionSql) => {
+  const [row] = await sql<{ u: string }[]>`select current_user as u`;
+  return row?.u;
+};
+
+describe('asCollabServer', () => {
+  it('runs the work as collab_server when logged in as postgres', async () => {
+    expect(await asCollabServer(admin, (tx) => whoAmI(tx))).toBe('collab_server');
+  });
+
+  it('denies tables inside the call', async () => {
+    await expect(
+      asCollabServer(admin, (tx) => tx`select 1 from public.documents limit 1`),
+    ).rejects.toMatchObject({ code: '42501' });
+  });
+
+  it('allows the three functions', async () => {
+    const doc = randomUUID();
+    const [access] = await asCollabServer(
+      admin,
+      (tx) => tx<{ document_exists: boolean }[]>`
+        select * from public.collab_access(${randomUUID()}, ${doc})`,
+    );
+    expect(access?.document_exists).toBe(false);
+
+    const [fetched] = await asCollabServer(
+      admin,
+      (tx) => tx<{ state: Uint8Array | null }[]>`
+        select public.fetch_document_content(${doc}, 'content') as state`,
+    );
+    expect(fetched?.state).toBeNull();
+
+    // No such document, so the database stores nothing; the call itself must be allowed.
+    await expect(
+      asCollabServer(
+        admin,
+        (tx) => tx`select public.store_document_content(${doc}, 'content', ${Buffer.from([0])})`,
+      ),
+    ).resolves.toBeDefined();
+  });
+
+  it('leaves the connection as the login role afterwards', async () => {
+    await asCollabServer(admin, (tx) => whoAmI(tx));
+    expect(await whoAmI(admin)).toBe('postgres');
+
+    const boom = new Error('boom');
+    await expect(
+      asCollabServer(admin, () => {
+        return Promise.reject(boom);
+      }),
+    ).rejects.toBe(boom);
+    expect(await whoAmI(admin)).toBe('postgres');
+  });
+
+  it('is a no-op for collab_server itself', async () => {
+    expect(await asCollabServer(server, (tx) => whoAmI(tx))).toBe('collab_server');
+  });
+
+  it('never runs the work when the switch is refused', async () => {
+    await withRoleWithoutGrant(async (url) => {
+      const sql = postgres(url, { max: 1, onnotice: () => {} });
+      const run = vi.fn(() => Promise.resolve('ran'));
+      try {
+        await expect(asCollabServer(sql, run)).rejects.toMatchObject({ code: '42501' });
+        expect(run).not.toHaveBeenCalled();
+      } finally {
+        await sql.end();
+      }
+    });
+  });
+});
+
+describe('checkServerRole', () => {
+  it('passes when logged in as postgres or as collab_server', async () => {
+    await expect(checkServerRole(admin)).resolves.toBeUndefined();
+    await expect(checkServerRole(server)).resolves.toBeUndefined();
+  });
+
+  it('fails with ServerRoleError for a role without the grant', async () => {
+    await withRoleWithoutGrant(async (url) => {
+      const sql = postgres(url, { max: 1, onnotice: () => {} });
+      try {
+        const error: unknown = await checkServerRole(sql).catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(ServerRoleError);
+        const message = (error as Error).message;
+        expect(message).toMatch(/^Role check failed: .*permission denied/);
+        expect(message).not.toContain(new URL(url).password);
+      } finally {
+        await sql.end();
+      }
+    });
+  });
+});

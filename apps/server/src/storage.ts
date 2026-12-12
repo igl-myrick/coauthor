@@ -5,7 +5,7 @@ import { parseDocumentName } from '@coauthor/shared';
 
 /** The stored state of a document, or null when there is none (or it is purged). */
 export async function fetchState(
-  sql: postgres.Sql,
+  sql: postgres.TransactionSql,
   documentName: string,
 ): Promise<Uint8Array | null> {
   const name = parseDocumentName(documentName);
@@ -17,7 +17,7 @@ export async function fetchState(
 
 /** Stores a document's full state. The database ignores it unless the document is live. */
 export async function storeState(
-  sql: postgres.Sql,
+  sql: postgres.TransactionSql,
   documentName: string,
   state: Uint8Array,
 ): Promise<void> {

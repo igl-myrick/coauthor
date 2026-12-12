@@ -102,3 +102,21 @@ export async function purgeDocument(docId: string): Promise<void> {
 export async function tombstone(userId: string): Promise<void> {
   await adminSql`select public.delete_account_data(${userId})`;
 }
+
+/**
+ * Runs `use` with the connection string of a new login role that has no grant to switch to
+ * collab_server, then drops the role.
+ */
+export async function withRoleWithoutGrant<T>(use: (url: string) => Promise<T>): Promise<T> {
+  const name = `role_probe_${randomBytes(4).toString('hex')}`;
+  const password = randomBytes(16).toString('hex');
+  await adminSql.unsafe(`create role ${name} login password '${password}'`);
+  const url = new URL(inject('adminDatabaseUrl'));
+  url.username = name;
+  url.password = password;
+  try {
+    return await use(url.toString());
+  } finally {
+    await adminSql.unsafe(`drop role ${name}`);
+  }
+}
