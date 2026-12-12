@@ -24,3 +24,7 @@ test('the bar fits in the page bottom padding, so the last line stays clear', ()
 test('no hard-coded colors', () => {
   expect(css).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i);
 });
+
+test('a hidden toolbar is not displayed, whatever its display rule', () => {
+  expect(css).toMatch(/\.toolbar\[hidden\]\s*\{\s*display:\s*none/);
+});
