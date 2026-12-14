@@ -143,8 +143,12 @@
   margin-top: var(--ply-space-lg);
 }
 
-.share-dialog-leave {
-  color: var(--co-danger);
+/* ply's secondary outline, in the danger color: outlined at rest, filled on hover and focus
+   (the surface color reads on the danger color in both themes, as on the confirm button). */
+.share-dialog-leave[data-tone='danger'] {
+  --ply-color-muted: var(--co-danger);
+  --ply-btn-secondary-bg: var(--co-danger);
+  --ply-btn-secondary-color: var(--ply-bg-surface);
 }
 
 /* Phones: a managed row wraps, its controls on a second line under the name (past the

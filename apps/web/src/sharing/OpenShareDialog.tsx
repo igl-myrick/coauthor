@@ -43,10 +43,14 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [confirming, setConfirming] = useState<Confirming | null>(null);
 
-  // Focus goes back to what opened the dialog, however it closes.
+  // Focus goes back to what opened the dialog, however it closes. Closed first: while it is
+  // an open modal everything under it is inert, so the opener couldn't take focus, and
+  // removing the dialog would then drop focus to the body.
   useLayoutEffect(() => {
     const opener = window.document.activeElement;
     return () => {
+      const dialog = dialogRef.current;
+      if (dialog?.open === true) dialog.close();
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
     };
   }, []);
@@ -107,8 +111,9 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
     // The backdrop click is a pointer shortcut; Escape and the Close button do the same.
     <dialog
       ref={(element) => {
-        dialogRef.current = element;
+        // Kept after unmount, so the focus return above can still close it.
         if (element === null || element.open) return;
+        dialogRef.current = element;
         element.showModal();
         // Start where the work is: the search field (the Close button comes first in order),
         // or the dialog itself when there is none.

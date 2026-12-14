@@ -156,3 +156,11 @@ test('the Leave confirmation goes when the user becomes the owner', async () => 
   });
   expect(await db.documents.get(documentId)).toBeDefined();
 });
+
+test('Leave document is a secondary button in the danger tone', async () => {
+  await sharedAs('editor');
+  await openFromDocument(SETTLED);
+  const button = await screen.findByRole('button', { name: 'Leave document' });
+  expect(button.classList.contains('btn-secondary-outline')).toBe(true);
+  expect(button.dataset.tone).toBe('danger');
+});

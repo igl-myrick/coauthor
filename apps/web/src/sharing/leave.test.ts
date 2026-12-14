@@ -62,3 +62,21 @@ test('a failed leave keeps the document', async () => {
   expect(await db.documents.get(documentId)).toBeDefined();
   expect(warn).toHaveBeenCalled();
 });
+
+test('if going home fails, nothing is left or discarded', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  const content = fakeContentManager(db);
+  content.manager.acquire(documentId, userId);
+  await expect(
+    leaveAndGo({
+      db,
+      content: content.manager,
+      documentId,
+      goHome: () => Promise.reject(new Error('navigation failed')),
+    }),
+  ).resolves.toBeUndefined();
+  expect(content.calls).not.toContain(`discard:${documentId}`);
+  expect(await db.documents.get(documentId)).toBeDefined();
+  expect((await db.outbox.toArray()).some((entry) => entry.op === 'grant.leave')).toBe(false);
+  expect(warn).toHaveBeenCalled();
+});
