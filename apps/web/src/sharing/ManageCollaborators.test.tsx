@@ -11,6 +11,7 @@ import {
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { fakeSupabase } from '../test/fake-supabase';
+import { installMatchMedia } from '../test/match-media';
 import { renderApp, testDatabase } from '../test/render-app';
 
 let db: LocalDatabase;
@@ -276,4 +277,18 @@ test('switches to the read-only view after a transfer, focus on the dialog', asy
     expect(status()).toContain('Ana Diaz is now the owner');
   });
   expect(document.activeElement).toBe(screen.getByRole('dialog', { name: 'Share "Notes"' }));
+});
+
+test('phone rows put the controls on a second line', async () => {
+  installMatchMedia(false, 375);
+  await seedPeople();
+  await open(4);
+  expect(screen.getByRole('dialog', { name: 'Share "Notes"' }).dataset.layout).toBe('phone');
+  // jsdom can't lay out; the wrapper is what the phone CSS wraps onto its own line.
+  expect(roleSelect('Ana Diaz').closest('.share-dialog-person-controls')).not.toBeNull();
+  expect(
+    screen
+      .getByRole('button', { name: 'More actions for Ana Diaz' })
+      .closest('.share-dialog-person-controls'),
+  ).not.toBeNull();
 });

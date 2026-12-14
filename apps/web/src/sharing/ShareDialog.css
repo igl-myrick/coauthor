@@ -146,3 +146,24 @@
 .share-dialog-leave {
   color: var(--co-danger);
 }
+
+/* Phones: a managed row wraps, its controls on a second line under the name (past the
+   32px avatar and the row's gap), and Leave takes the full width. */
+.share-dialog[data-layout='phone'] .share-dialog-person {
+  flex-wrap: wrap;
+}
+
+.share-dialog[data-layout='phone'] .share-dialog-person-controls {
+  flex-basis: 100%;
+  padding-inline-start: calc(32px + var(--ply-space-sm));
+}
+
+.share-dialog[data-layout='phone'] .share-dialog-person-controls select {
+  flex: 1;
+  min-height: 44px;
+}
+
+.share-dialog[data-layout='phone'] .share-dialog-leave {
+  width: 100%;
+  min-height: 44px;
+}
