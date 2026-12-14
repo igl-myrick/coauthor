@@ -139,3 +139,31 @@ export async function assertPortFree(port: number): Promise<void> {
     }
   }
 }
+
+/**
+ * Changes a user's live grant on a document, found by its title and the user's email, as
+ * an owner's change would (end-to-end tests; the share dialog changes roles from task 4.4).
+ * `null` revokes it. Fails unless exactly one grant matched.
+ */
+export async function setLocalGrant(
+  adminDatabaseUrl: string,
+  options: { documentTitle: string; email: string; role: 'editor' | 'commenter' | 'viewer' | null },
+): Promise<void> {
+  const sql = postgres(adminDatabaseUrl, { max: 1, onnotice: () => {} });
+  try {
+    const { documentTitle, email, role } = options;
+    const rows = await sql`
+      update public.access_grants g
+      set role = coalesce(${role}, g.role),
+          revoked_at = case when ${role}::text is null then now() else g.revoked_at end
+      from public.documents d, auth.users u
+      where d.title = ${documentTitle} and u.email = ${email}
+        and g.resource_type = 'document' and g.resource_id = d.id
+        and g.principal_type = 'user' and g.principal_id = u.id
+        and g.role <> 'owner' and g.revoked_at is null
+      returning g.id`;
+    if (rows.length !== 1) throw new Error(`Expected one grant to change, changed ${rows.length}`);
+  } finally {
+    await sql.end();
+  }
+}
