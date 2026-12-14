@@ -3,12 +3,17 @@
 // attempt runs as `final` (which closes what it still can't check).
 
 export type RecheckQueue = {
-  /** An `access_changed` notification for the document: counted, then re-checked. */
+  /** An `access_changed` notification for the document: advances the generation, then re-checks. */
   notify(documentId: string): void;
-  /** Re-checks the document without counting a notification. */
+  /** Re-checks the document without advancing the generation. */
   recheck(documentId: string): void;
-  /** How many notifications the document has had (for admissions that span one). */
-  count(documentId: string): number;
+  /** Advances the generation without a re-check (notifications may have been lost). */
+  advance(): void;
+  /**
+   * Moves on with every notification and every possible loss of one. An admission whose
+   * check spans a move may have read access that has since changed, on any document.
+   */
+  generation(): number;
   /** Resolves once nothing is running, queued or waiting to retry. */
   idle(): Promise<void>;
   /** Cancels waiting retries and ignores running ones; further requests do nothing. */
@@ -32,7 +37,7 @@ export function createRecheckQueue(opts: {
 }): RecheckQueue {
   const { run, retryDelays } = opts;
   const entries = new Map<string, Entry>();
-  const counts = new Map<string, number>();
+  let generation = 0;
   let waiters: (() => void)[] = [];
   let stopped = false;
 
@@ -86,11 +91,14 @@ export function createRecheckQueue(opts: {
   return {
     notify(documentId) {
       if (stopped) return;
-      counts.set(documentId, (counts.get(documentId) ?? 0) + 1);
+      generation += 1;
       request(documentId);
     },
     recheck: request,
-    count: (documentId) => counts.get(documentId) ?? 0,
+    advance() {
+      generation += 1;
+    },
+    generation: () => generation,
     idle() {
       if (entries.size === 0) return Promise.resolve();
       return new Promise((resolve) => waiters.push(resolve));

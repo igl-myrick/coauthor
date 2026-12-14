@@ -29,7 +29,7 @@ export type ConnectionContext = {
   outdatedSchema: boolean;
   /** The client's `schemaVersion` parameter, kept so re-checks give the same answer. */
   schemaVersion: string | null;
-  /** The document's notification count when its admitting check ran. */
+  /** The re-check queue's generation when the admitting check ran. */
   seen: number;
 };
 
@@ -97,7 +97,7 @@ export function createCollabServer(config: ServerConfig): CollabServer {
       const check = () =>
         asCollabServer(sql, (tx) => checkAccess(tx, userId, documentName, schemaVersion));
       let access: Access;
-      let seen = documentId === undefined ? 0 : queue.count(documentId);
+      let seen = queue.generation();
       try {
         access = await check();
         if (documentId !== undefined) {
@@ -105,8 +105,8 @@ export function createCollabServer(config: ServerConfig): CollabServer {
           // A change notified while the check ran may not be in what it read: check again,
           // so a connection is never admitted on access it has already lost. Bounded; a
           // change still racing after that is caught in `connected`.
-          for (let i = 0; i < 3 && queue.count(documentId) !== seen; i++) {
-            seen = queue.count(documentId);
+          for (let i = 0; i < 3 && queue.generation() !== seen; i++) {
+            seen = queue.generation();
             access = await check();
           }
         }
@@ -148,7 +148,7 @@ export function createCollabServer(config: ServerConfig): CollabServer {
     connected({ context, connection }) {
       // Fallback for a notification between admission and joining the document: the
       // re-check it caused didn't see this connection.
-      if (queue.count(context.documentId) !== context.seen) queue.recheck(context.documentId);
+      if (queue.generation() !== context.seen) queue.recheck(context.documentId);
       if (context.outdatedSchema) {
         const message: OutdatedSchemaMessage = {
           type: 'outdated_schema',
@@ -161,6 +161,9 @@ export function createCollabServer(config: ServerConfig): CollabServer {
   });
 
   function recheckAll(): void {
+    // Admissions in progress didn't join a document yet, so this loop can't see them: moving
+    // the generation makes them check again (`onAuthenticate`) or be re-checked (`connected`).
+    queue.advance();
     const ids = new Set<string>();
     for (const name of server.hocuspocus.documents.keys()) {
       const parsed = parseDocumentName(name);

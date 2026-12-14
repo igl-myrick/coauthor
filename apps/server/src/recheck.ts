@@ -37,6 +37,9 @@ export async function recheckDocument(
   opts: { closeOnFailure: boolean; failCheck?: () => boolean },
 ): Promise<boolean> {
   let allChecked = true;
+  // After one check fails, the rest of the round would likely wait out the same timeout one
+  // by one; they count as unchecked at once.
+  let failed = false;
   for (const kind of DOCUMENT_KINDS) {
     const name = documentName(documentId, kind);
     const connections = hocuspocus.documents.get(name)?.getConnections() ?? [];
@@ -44,12 +47,16 @@ export async function recheckDocument(
       const context = connection.context as ConnectionContext;
       let access: Access;
       try {
+        if (failed) throw new SkippedAfterFailure();
         if (opts.failCheck?.()) throw new Error('test fault');
         access = await asCollabServer(sql, (tx) =>
           checkAccess(tx, context.userId, name, context.schemaVersion),
         );
       } catch (error) {
-        console.error('collab: re-check failed', { documentName: name, error });
+        if (!(error instanceof SkippedAfterFailure)) {
+          console.error('collab: re-check failed', { documentName: name, error });
+        }
+        failed = true;
         allChecked = false;
         if (opts.closeOnFailure) close(connection, 'unavailable');
         continue;
@@ -68,6 +75,8 @@ export async function recheckDocument(
 }
 
 const DOCUMENT_KINDS: readonly DocumentKind[] = ['content', 'comments'];
+
+class SkippedAfterFailure extends Error {}
 
 function close(connection: Connection, reason: CloseReason): void {
   connection.close({ code: 1000, reason });

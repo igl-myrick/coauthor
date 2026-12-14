@@ -89,14 +89,16 @@ describe('createRecheckQueue', () => {
     expect(calls).toHaveLength(2);
   });
 
-  it('count counts notify only', () => {
+  it('the generation moves on notify and advance, not on recheck', () => {
     const { run } = controlledRun();
     const queue = createRecheckQueue({ run, retryDelays: [] });
-    queue.notify('d');
-    queue.notify('d');
-    queue.recheck('d');
-    expect(queue.count('d')).toBe(2);
-    expect(queue.count('other')).toBe(0);
+    const start = queue.generation();
+    queue.notify('a');
+    queue.notify('b');
+    queue.recheck('a');
+    expect(queue.generation()).toBe(start + 2);
+    queue.advance();
+    expect(queue.generation()).toBe(start + 3);
   });
 
   it('idle waits for running, queued and retrying work', async () => {

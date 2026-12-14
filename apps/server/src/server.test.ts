@@ -644,6 +644,50 @@ describe('access changes while connected', () => {
     expect(client.closes).toEqual([]);
   });
 
+  it('a re-check round stops querying after its first failure', async () => {
+    let checks = 0;
+    await startServer({
+      recheckRetryDelays: [10, 10, 10],
+      testHooks: { failRecheck: () => (checks++, true) },
+    });
+    const docId = await sharedDocument();
+    const a = connect(`doc:${docId}`, editor.token);
+    const b = connect(`doc:${docId}`, owner.token);
+    await Promise.all([synced(a), synced(b)]);
+    await changed(docId);
+    await vi.waitFor(() => {
+      expect(a.closes).toEqual(['unavailable']);
+      expect(b.closes).toEqual(['unavailable']);
+    });
+    // One check per round (four rounds), not one per connection.
+    expect(checks).toBe(4);
+  });
+
+  it('a connection admitted while the listener recovers is refused', async () => {
+    let docId = '';
+    let raced = false;
+    await startServer({
+      testHooks: {
+        async afterAdmissionCheck() {
+          if (raced) return;
+          raced = true;
+          // A change whose notification was lost, then the listener's recovery.
+          await adminSql.begin(async (tx) => {
+            await tx`set local session_replication_role = replica`;
+            await tx`
+              update public.access_grants set revoked_at = now()
+              where resource_id = ${docId} and principal_id = ${viewer.id} and revoked_at is null`;
+          });
+          server!.recheckAll();
+        },
+      },
+    });
+    docId = await sharedDocument();
+    const client = connect(`doc:${docId}`, viewer.token);
+    await vi.waitFor(() => expect(client.refusal).toBe('forbidden'));
+    expect(client.scope).toBeUndefined();
+  });
+
   it('a connection admitted while access changes is refused', async () => {
     let docId = '';
     let raced = false;
