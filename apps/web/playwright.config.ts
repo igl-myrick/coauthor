@@ -39,6 +39,7 @@ export default defineConfig({
         'skeleton.e2e.ts',
         'account-menu.e2e.ts',
         'formatting.e2e.ts',
+        'access-changes.e2e.ts',
         'manage-collaborators.e2e.ts',
       ],
     },

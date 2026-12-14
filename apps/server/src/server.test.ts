@@ -2,17 +2,23 @@ import { CONTENT_SCHEMA_VERSION } from '@coauthor/editor';
 import {
   HocuspocusProvider,
   HocuspocusProviderWebsocket,
+  WebSocketStatus,
   type AuthorizedScope,
 } from '@hocuspocus/provider';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
+import type { ServerConfig } from './config';
 import { createCollabServer, type CollabServer } from './server';
 import {
   adminSql,
   createSignedInUser,
+  purgeDocument,
+  restoreDocument,
+  revokeGrant,
   seedDocument,
   seedGrant,
   serverDatabaseUrl,
+  setGrantRole,
   supabaseUrl,
   trashDocument,
 } from './test/local';
@@ -26,17 +32,22 @@ type Client = {
   scope?: AuthorizedScope;
   refusal?: string;
   stateless: string[];
+  /** Reasons of Closes the server sent for this document. */
+  closes: string[];
 };
 
 const open: { destroy(): void }[] = [];
 let server: CollabServer | undefined;
 let url = '';
 
-async function startServer(opts: { debounce?: number; maxDebounce?: number } = {}) {
+async function startServer(
+  opts: Pick<ServerConfig, 'debounce' | 'maxDebounce' | 'recheckRetryDelays' | 'testHooks'> = {},
+) {
   server = createCollabServer({
     databaseUrl: serverDatabaseUrl,
     supabaseUrl,
     port: 0,
+    ...opts,
     debounce: opts.debounce ?? 0,
     maxDebounce: opts.maxDebounce ?? 0,
   });
@@ -58,7 +69,7 @@ function connect(
     opts.schemaVersion === undefined ? String(CONTENT_SCHEMA_VERSION) : opts.schemaVersion;
   const doc = new Y.Doc();
   if (opts.clientId !== undefined) doc.clientID = opts.clientId;
-  const client: Client = { doc, stateless: [], provider: undefined as never };
+  const client: Client = { doc, stateless: [], closes: [], provider: undefined as never };
   const socket =
     opts.socket ??
     new HocuspocusProviderWebsocket({
@@ -72,6 +83,10 @@ function connect(
     onAuthenticated: ({ scope }) => (client.scope = scope),
     onAuthenticationFailed: ({ reason }) => (client.refusal = reason),
     onStateless: ({ payload }) => client.stateless.push(payload),
+    onClose: ({ event }) => {
+      // The socket's own close comes here too; only the server's per-document Close counts.
+      if (socket.status === WebSocketStatus.Connected) client.closes.push(event.reason);
+    },
   });
   client.provider.attach();
   open.push(client.provider);
@@ -486,5 +501,281 @@ describe('presence', () => {
 
     sender.provider.destroy();
     await vi.waitFor(() => expect(peerState(peer, sender.doc.clientID)).toBeUndefined());
+  });
+});
+
+const ACCESS_CHANGED = JSON.stringify({ type: 'access_changed', readOnly: true });
+
+/** Tells the server a document's access changed, as a notification would, and waits. */
+async function changed(docId: string): Promise<void> {
+  server!.notifyAccessChanged(docId);
+  await server!.settled();
+}
+
+describe('access changes while connected', () => {
+  it('a revoked editor is closed with forbidden', async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const client = connect(`doc:${docId}`, editor.token);
+    await synced(client);
+    await revokeGrant(docId, editor.id);
+    await changed(docId);
+    await vi.waitFor(() => expect(client.closes).toEqual(['forbidden']));
+  });
+
+  it('a demoted editor becomes read-only and is told', async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const client = connect(`doc:${docId}`, editor.token);
+    await synced(client);
+    await setGrantRole(docId, editor.id, 'viewer');
+    await changed(docId);
+    await vi.waitFor(() => expect(client.stateless).toEqual([ACCESS_CHANGED]));
+    expect(client.closes).toEqual([]);
+
+    client.doc.getText('t').insert(0, 'late');
+    await sleep(200);
+    expect(await storedText(docId)).not.toContain('late');
+  });
+
+  it('a promoted viewer is told to reconnect', async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const client = connect(`doc:${docId}`, viewer.token);
+    await synced(client);
+    await setGrantRole(docId, viewer.id, 'editor');
+    await changed(docId);
+    await vi.waitFor(() => expect(client.closes).toEqual(['reconnect']));
+  });
+
+  it('trash closes non-owners with trashed and keeps the owner read-only', async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const ownerClient = connect(`doc:${docId}`, owner.token);
+    const editorClient = connect(`doc:${docId}`, editor.token);
+    await Promise.all([synced(ownerClient), synced(editorClient)]);
+    await trashDocument(docId);
+    await changed(docId);
+    await vi.waitFor(() => {
+      expect(editorClient.closes).toEqual(['trashed']);
+      expect(ownerClient.stateless).toEqual([ACCESS_CHANGED]);
+    });
+    expect(ownerClient.closes).toEqual([]);
+  });
+
+  it('restore reconnects the owner', async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const client = connect(`doc:${docId}`, owner.token);
+    await synced(client);
+    await trashDocument(docId);
+    await changed(docId);
+    await vi.waitFor(() => expect(client.stateless).toEqual([ACCESS_CHANGED]));
+    await restoreDocument(docId);
+    await changed(docId);
+    await vi.waitFor(() => expect(client.closes).toEqual(['reconnect']));
+  });
+
+  it('purge closes everyone with not_found', async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const ownerClient = connect(`doc:${docId}`, owner.token);
+    const viewerClient = connect(`doc:${docId}`, viewer.token);
+    await Promise.all([synced(ownerClient), synced(viewerClient)]);
+    await purgeDocument(docId);
+    await changed(docId);
+    await vi.waitFor(() => {
+      expect(ownerClient.closes).toEqual(['not_found']);
+      // purgeDocument trashes first; the listener may close the viewer on that already.
+      expect(viewerClient.closes).toHaveLength(1);
+    });
+    expect(['trashed', 'not_found']).toContain(viewerClient.closes[0]);
+  });
+
+  it('comments connections follow their own modes', async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const socket = new HocuspocusProviderWebsocket({
+      url: `${url}?schemaVersion=${CONTENT_SCHEMA_VERSION}`,
+    });
+    open.push(socket);
+    const content = connect(`doc:${docId}`, commenter.token, { socket });
+    const comments = connect(`doc:${docId}:comments`, commenter.token, { socket });
+    await Promise.all([synced(content), synced(comments)]);
+    await setGrantRole(docId, commenter.id, 'viewer');
+    await changed(docId);
+    await vi.waitFor(() => expect(comments.stateless).toEqual([ACCESS_CHANGED]));
+    expect(content.stateless).toEqual([]);
+    expect(content.closes).toEqual([]);
+  });
+
+  it('an outdated client is not reconnected by an unrelated grant change', async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const client = connect(`doc:${docId}`, editor.token, { schemaVersion: '0' });
+    await synced(client);
+    expect(client.scope).toBe('readonly');
+    await seedGrant(docId, stranger.id, 'viewer');
+    await changed(docId);
+    await sleep(100);
+    expect(client.closes).toEqual([]);
+    expect(client.stateless.map((m) => (JSON.parse(m) as { type: string }).type)).toEqual([
+      'outdated_schema',
+    ]);
+  });
+
+  it('unchanged access does nothing', async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const client = connect(`doc:${docId}`, editor.token);
+    await synced(client);
+    await changed(docId);
+    await sleep(100);
+    expect(client.closes).toEqual([]);
+    expect(client.stateless).toEqual([]);
+  });
+
+  it('a re-check that keeps failing closes with unavailable', async () => {
+    await startServer({ recheckRetryDelays: [10, 10, 10], testHooks: { failRecheck: () => true } });
+    const docId = await sharedDocument();
+    const client = connect(`doc:${docId}`, editor.token);
+    await synced(client);
+    await changed(docId);
+    await vi.waitFor(() => expect(client.closes).toEqual(['unavailable']));
+  });
+
+  it('a re-check that fails once is retried and closes nothing', async () => {
+    let faults = 1;
+    await startServer({
+      recheckRetryDelays: [10, 10, 10],
+      testHooks: { failRecheck: () => faults-- > 0 },
+    });
+    const docId = await sharedDocument();
+    const client = connect(`doc:${docId}`, editor.token);
+    await synced(client);
+    await changed(docId);
+    expect(faults).toBeLessThan(0);
+    await sleep(100);
+    expect(client.closes).toEqual([]);
+  });
+
+  it('a re-check round stops querying after its first failure', async () => {
+    let checks = 0;
+    await startServer({
+      recheckRetryDelays: [10, 10, 10],
+      testHooks: { failRecheck: () => (checks++, true) },
+    });
+    const docId = await sharedDocument();
+    const a = connect(`doc:${docId}`, editor.token);
+    const b = connect(`doc:${docId}`, owner.token);
+    await Promise.all([synced(a), synced(b)]);
+    await changed(docId);
+    await vi.waitFor(() => {
+      expect(a.closes).toEqual(['unavailable']);
+      expect(b.closes).toEqual(['unavailable']);
+    });
+    // One check per round (four rounds), not one per connection.
+    expect(checks).toBe(4);
+  });
+
+  it('a connection admitted while the listener recovers is refused', async () => {
+    let docId = '';
+    let raced = false;
+    await startServer({
+      testHooks: {
+        async afterAdmissionCheck() {
+          if (raced) return;
+          raced = true;
+          // A change whose notification was lost, then the listener's recovery.
+          await adminSql.begin(async (tx) => {
+            await tx`set local session_replication_role = replica`;
+            await tx`
+              update public.access_grants set revoked_at = now()
+              where resource_id = ${docId} and principal_id = ${viewer.id} and revoked_at is null`;
+          });
+          server!.recheckAll();
+        },
+      },
+    });
+    docId = await sharedDocument();
+    const client = connect(`doc:${docId}`, viewer.token);
+    await vi.waitFor(() => expect(client.refusal).toBe('forbidden'));
+    expect(client.scope).toBeUndefined();
+  });
+
+  it('a connection admitted while access changes is refused', async () => {
+    let docId = '';
+    let raced = false;
+    await startServer({
+      testHooks: {
+        async afterAdmissionCheck() {
+          if (raced) return;
+          raced = true;
+          await revokeGrant(docId, viewer.id);
+          server!.notifyAccessChanged(docId);
+        },
+      },
+    });
+    docId = await sharedDocument();
+    const client = connect(`doc:${docId}`, viewer.token);
+    await vi.waitFor(() => expect(client.refusal).toBe('forbidden'));
+    expect(client.scope).toBeUndefined();
+  });
+});
+
+/** Backends listening for access changes (the server's listener). */
+async function listenerBackends(): Promise<number[]> {
+  const rows = await adminSql<{ pid: number }[]>`
+    select pid from pg_stat_activity where query ilike 'listen%access_changed%'`;
+  return rows.map((r) => r.pid);
+}
+
+describe('access_changed from Postgres', () => {
+  it('a grant change reaches open connections through Postgres', async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const client = connect(`doc:${docId}`, editor.token);
+    await synced(client);
+    await revokeGrant(docId, editor.id);
+    await vi.waitFor(() => expect(client.closes).toEqual(['forbidden']));
+  });
+
+  it('trash through Postgres closes non-owners', async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const client = connect(`doc:${docId}`, editor.token);
+    await synced(client);
+    await trashDocument(docId);
+    await vi.waitFor(() => expect(client.closes).toEqual(['trashed']));
+  });
+
+  it("after the listener's connection drops, every open connection is re-checked", async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const client = connect(`doc:${docId}`, editor.token);
+    await synced(client);
+    // A change no notification announces, as if sent while the listener was down.
+    await adminSql.begin(async (tx) => {
+      await tx`set local session_replication_role = replica`;
+      await tx`
+        update public.access_grants set revoked_at = now()
+        where resource_id = ${docId} and principal_id = ${editor.id} and revoked_at is null`;
+    });
+    await sleep(200);
+    expect(client.closes).toEqual([]);
+
+    await adminSql`
+      select pg_terminate_backend(pid) from pg_stat_activity
+      where query ilike 'listen%access_changed%'`;
+    await vi.waitFor(() => expect(client.closes).toEqual(['forbidden']), { timeout: 15_000 });
+  });
+
+  it('destroy stops listening', async () => {
+    const before = (await listenerBackends()).length;
+    await startServer();
+    await vi.waitFor(async () => expect(await listenerBackends()).toHaveLength(before + 1));
+    await server!.destroy();
+    server = undefined;
+    await vi.waitFor(async () => expect(await listenerBackends()).toHaveLength(before));
   });
 });

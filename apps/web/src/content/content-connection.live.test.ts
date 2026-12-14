@@ -4,9 +4,11 @@ import { createCollabServer, type CollabServer } from '@coauthor/server';
 import {
   adminSql,
   createSignedInUser,
+  revokeGrant,
   seedDocument,
   seedGrant,
   serverDatabaseUrl,
+  setGrantRole,
   supabaseUrl,
   trashDocument,
 } from '@coauthor/server/testing';
@@ -23,6 +25,8 @@ type User = { id: string; token: string };
 let owner: User;
 let other: User;
 const cleanups: (() => unknown)[] = [];
+/** The server the last `startServer` started. */
+let current: CollabServer | undefined;
 
 beforeAll(async () => {
   // Sign-ins are rate limited: two users for the whole file.
@@ -43,6 +47,7 @@ async function startServer(databaseUrl = serverDatabaseUrl, port = 0): Promise<n
     maxDebounce: 0,
   });
   const listening = await server.listen();
+  current = server;
   cleanups.push(() => server.destroy());
   return listening.port;
 }
@@ -337,4 +342,88 @@ test.each([
   }
 
   await expectOnServer(port, documentId, text);
+});
+
+/** Every state the connection passes through, from now on. */
+function recordStates(connection: ContentConnection): ConnectionState[] {
+  const states: ConnectionState[] = [];
+  const unsubscribe = connection.subscribe(() => states.push(connection.getState()));
+  cleanups.push(unsubscribe);
+  return states;
+}
+
+test('demote, raise, then revoke while open', async () => {
+  const port = await startServer();
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, 'editor');
+  const { connection, doc } = connect(socketTo(port), documentId, tokenOf(other));
+  connection.start();
+  expect(await until(connection, isSynced)).toMatchObject({ readOnly: false });
+
+  const states = recordStates(connection);
+  await setGrantRole(documentId, other.id, 'viewer');
+  await until(connection, (s) => s.kind === 'connected' && s.readOnly);
+  // In place: the same connection, never reconnecting.
+  expect(states.map((s) => s.kind)).not.toContain('connecting');
+
+  await setGrantRole(documentId, other.id, 'editor');
+  await until(connection, (s) => s.kind === 'connected' && !s.readOnly && s.synced);
+  expect(states.map((s) => s.kind)).toContain('connecting');
+  doc.getText('t').insert(0, 'after the raise');
+  await expectOnServer(port, documentId, 'after the raise');
+
+  await revokeGrant(documentId, other.id);
+  expect(await until(connection, (s) => s.kind === 'refused')).toEqual({
+    kind: 'refused',
+    reason: 'forbidden',
+  });
+});
+
+test('trash while open is refused as trashed', async () => {
+  const port = await startServer();
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, 'editor');
+  const { connection } = connect(socketTo(port), documentId, tokenOf(other));
+  connection.start();
+  await until(connection, isSynced);
+  await trashDocument(documentId);
+  expect(await until(connection, (s) => s.kind === 'refused')).toEqual({
+    kind: 'refused',
+    reason: 'trashed',
+  });
+});
+
+test('an unknown server close retries as unavailable', async () => {
+  const port = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const { connection } = connect(socketTo(port), documentId, tokenOf(owner), {
+    retryDelays: [50],
+  });
+  connection.start();
+  await until(connection, isSynced);
+  const states = recordStates(connection);
+
+  const served = current!.hocuspocus.documents.get(`doc:${documentId}`)!.getConnections();
+  expect(served).toHaveLength(1);
+  served[0]!.close({ code: 1000, reason: 'Server closed the connection' });
+  await vi.waitFor(() => expect(states.map((s) => s.kind)).toContain('unavailable'));
+  await until(connection, isSynced);
+});
+
+test('a socket drop is offline, not refused', async () => {
+  const port = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const socket = socketTo(port);
+  const { connection } = connect(socket, documentId, tokenOf(owner));
+  connection.start();
+  await until(connection, isSynced);
+  const states = recordStates(connection);
+
+  socket.disconnect();
+  await until(connection, (s) => s.kind === 'offline');
+  void socket.connect();
+  await until(connection, isSynced);
+  const kinds = states.map((s) => s.kind);
+  expect(kinds).not.toContain('refused');
+  expect(kinds).not.toContain('unavailable');
 });

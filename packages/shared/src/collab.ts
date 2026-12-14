@@ -52,3 +52,22 @@ export function isFinalRefusal(reason: string): reason is FinalRefusalReason {
 
 /** The server's stateless message to a client whose content schema is older (ADR 0004). */
 export type OutdatedSchemaMessage = { type: 'outdated_schema'; serverVersion: number };
+
+/**
+ * Why the server closes a document connection it had admitted, when access changes while
+ * connected (spec §7.2). The final refusal reasons mean the same as at admission;
+ * `unavailable`: access couldn't be re-checked, so try again later; `reconnect`: write access
+ * was raised, so connect again for a fresh sync.
+ */
+export const CLOSE_REASONS = [
+  'invalid_name',
+  'not_found',
+  'forbidden',
+  'trashed',
+  'unavailable',
+  'reconnect',
+] as const;
+export type CloseReason = (typeof CLOSE_REASONS)[number];
+
+/** The server's stateless message to a connection whose write access was lowered. */
+export type AccessChangedMessage = { type: 'access_changed'; readOnly: true };
