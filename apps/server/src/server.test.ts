@@ -2,6 +2,7 @@ import { CONTENT_SCHEMA_VERSION } from '@coauthor/editor';
 import {
   HocuspocusProvider,
   HocuspocusProviderWebsocket,
+  WebSocketStatus,
   type AuthorizedScope,
 } from '@hocuspocus/provider';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -10,9 +11,13 @@ import { createCollabServer, type CollabServer } from './server';
 import {
   adminSql,
   createSignedInUser,
+  purgeDocument,
+  restoreDocument,
+  revokeGrant,
   seedDocument,
   seedGrant,
   serverDatabaseUrl,
+  setGrantRole,
   supabaseUrl,
   trashDocument,
 } from './test/local';
@@ -26,6 +31,8 @@ type Client = {
   scope?: AuthorizedScope;
   refusal?: string;
   stateless: string[];
+  /** Reasons of Closes the server sent for this document. */
+  closes: string[];
 };
 
 const open: { destroy(): void }[] = [];
@@ -58,7 +65,7 @@ function connect(
     opts.schemaVersion === undefined ? String(CONTENT_SCHEMA_VERSION) : opts.schemaVersion;
   const doc = new Y.Doc();
   if (opts.clientId !== undefined) doc.clientID = opts.clientId;
-  const client: Client = { doc, stateless: [], provider: undefined as never };
+  const client: Client = { doc, stateless: [], closes: [], provider: undefined as never };
   const socket =
     opts.socket ??
     new HocuspocusProviderWebsocket({
@@ -72,6 +79,10 @@ function connect(
     onAuthenticated: ({ scope }) => (client.scope = scope),
     onAuthenticationFailed: ({ reason }) => (client.refusal = reason),
     onStateless: ({ payload }) => client.stateless.push(payload),
+    onClose: ({ event }) => {
+      // The socket's own close comes here too; only the server's per-document Close counts.
+      if (socket.status === WebSocketStatus.Connected) client.closes.push(event.reason);
+    },
   });
   client.provider.attach();
   open.push(client.provider);
@@ -486,5 +497,114 @@ describe('presence', () => {
 
     sender.provider.destroy();
     await vi.waitFor(() => expect(peerState(peer, sender.doc.clientID)).toBeUndefined());
+  });
+});
+
+const ACCESS_CHANGED = JSON.stringify({ type: 'access_changed', readOnly: true });
+
+describe('access changes while connected', () => {
+  it('a revoked editor is closed with forbidden', async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const client = connect(`doc:${docId}`, editor.token);
+    await synced(client);
+    await revokeGrant(docId, editor.id);
+    await server!.recheckDocument(docId);
+    await vi.waitFor(() => expect(client.closes).toEqual(['forbidden']));
+  });
+
+  it('a demoted editor becomes read-only and is told', async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const client = connect(`doc:${docId}`, editor.token);
+    await synced(client);
+    await setGrantRole(docId, editor.id, 'viewer');
+    await server!.recheckDocument(docId);
+    await vi.waitFor(() => expect(client.stateless).toEqual([ACCESS_CHANGED]));
+    expect(client.closes).toEqual([]);
+
+    client.doc.getText('t').insert(0, 'late');
+    await sleep(200);
+    expect(await storedText(docId)).not.toContain('late');
+  });
+
+  it('a promoted viewer is told to reconnect', async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const client = connect(`doc:${docId}`, viewer.token);
+    await synced(client);
+    await setGrantRole(docId, viewer.id, 'editor');
+    await server!.recheckDocument(docId);
+    await vi.waitFor(() => expect(client.closes).toEqual(['reconnect']));
+  });
+
+  it('trash closes non-owners with trashed and keeps the owner read-only', async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const ownerClient = connect(`doc:${docId}`, owner.token);
+    const editorClient = connect(`doc:${docId}`, editor.token);
+    await Promise.all([synced(ownerClient), synced(editorClient)]);
+    await trashDocument(docId);
+    await server!.recheckDocument(docId);
+    await vi.waitFor(() => {
+      expect(editorClient.closes).toEqual(['trashed']);
+      expect(ownerClient.stateless).toEqual([ACCESS_CHANGED]);
+    });
+    expect(ownerClient.closes).toEqual([]);
+  });
+
+  it('restore reconnects the owner', async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const client = connect(`doc:${docId}`, owner.token);
+    await synced(client);
+    await trashDocument(docId);
+    await server!.recheckDocument(docId);
+    await vi.waitFor(() => expect(client.stateless).toEqual([ACCESS_CHANGED]));
+    await restoreDocument(docId);
+    await server!.recheckDocument(docId);
+    await vi.waitFor(() => expect(client.closes).toEqual(['reconnect']));
+  });
+
+  it('purge closes everyone with not_found', async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const ownerClient = connect(`doc:${docId}`, owner.token);
+    const viewerClient = connect(`doc:${docId}`, viewer.token);
+    await Promise.all([synced(ownerClient), synced(viewerClient)]);
+    await purgeDocument(docId);
+    await server!.recheckDocument(docId);
+    await vi.waitFor(() => {
+      expect(ownerClient.closes).toEqual(['not_found']);
+      expect(viewerClient.closes).toEqual(['not_found']);
+    });
+  });
+
+  it('comments connections follow their own modes', async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const socket = new HocuspocusProviderWebsocket({
+      url: `${url}?schemaVersion=${CONTENT_SCHEMA_VERSION}`,
+    });
+    open.push(socket);
+    const content = connect(`doc:${docId}`, commenter.token, { socket });
+    const comments = connect(`doc:${docId}:comments`, commenter.token, { socket });
+    await Promise.all([synced(content), synced(comments)]);
+    await setGrantRole(docId, commenter.id, 'viewer');
+    await server!.recheckDocument(docId);
+    await vi.waitFor(() => expect(comments.stateless).toEqual([ACCESS_CHANGED]));
+    expect(content.stateless).toEqual([]);
+    expect(content.closes).toEqual([]);
+  });
+
+  it('unchanged access does nothing', async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const client = connect(`doc:${docId}`, editor.token);
+    await synced(client);
+    await server!.recheckDocument(docId);
+    await sleep(100);
+    expect(client.closes).toEqual([]);
+    expect(client.stateless).toEqual([]);
   });
 });

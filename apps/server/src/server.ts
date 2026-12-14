@@ -9,6 +9,7 @@ import { checkAccess, type Access } from './access';
 import { DEFAULT_POOL_MAX, type ServerConfig } from './config';
 import { checkDatabase } from './database-check';
 import { checkPresence } from './presence';
+import { recheckDocument } from './recheck';
 import { asCollabServer, checkServerRole } from './server-role';
 import { fetchState, storeState } from './storage';
 import { createKeys, verifyToken } from './token';
@@ -19,6 +20,8 @@ export type ConnectionContext = {
   documentId: string;
   kind: DocumentKind;
   outdatedSchema: boolean;
+  /** The client's `schemaVersion` parameter, kept so re-checks give the same answer. */
+  schemaVersion: string | null;
 };
 
 export type CollabServer = {
@@ -27,6 +30,8 @@ export type CollabServer = {
   checkDatabase(): Promise<void>;
   /** Checks that queries run as collab_server, on the server's own pool. */
   checkRole(): Promise<void>;
+  /** Re-checks the open connections on a document (spec §7.2). Resolves true if all were checked. */
+  recheckDocument(documentId: string): Promise<boolean>;
   /** Starts listening. Resolves with the port, which matters when the config asked for 0. */
   listen(): Promise<{ port: number }>;
   /** Stores pending changes, closes every connection, then closes the database pool. */
@@ -64,10 +69,11 @@ export function createCollabServer(config: ServerConfig): CollabServer {
     async onAuthenticate({ token, documentName, requestParameters, connectionConfig }) {
       const userId = await verifyToken(token, keys, config.supabaseUrl);
       if (!userId) throw new RefusedError('unauthorized');
+      const schemaVersion = requestParameters.get('schemaVersion');
       let access: Access;
       try {
         access = await asCollabServer(sql, (tx) =>
-          checkAccess(tx, userId, documentName, requestParameters.get('schemaVersion')),
+          checkAccess(tx, userId, documentName, schemaVersion),
         );
       } catch (error) {
         // Not a decision about the user: the client may try again later.
@@ -81,6 +87,7 @@ export function createCollabServer(config: ServerConfig): CollabServer {
         documentId: access.documentId,
         kind: access.kind,
         outdatedSchema: access.outdatedSchema,
+        schemaVersion,
       };
       return context;
     },
@@ -117,6 +124,9 @@ export function createCollabServer(config: ServerConfig): CollabServer {
   let listening = false;
   return {
     hocuspocus: server.hocuspocus,
+    recheckDocument(documentId) {
+      return recheckDocument(server.hocuspocus, sql, documentId, { closeOnFailure: false });
+    },
     checkRole() {
       return checkServerRole(sql);
     },
