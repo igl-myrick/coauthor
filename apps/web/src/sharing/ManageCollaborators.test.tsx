@@ -292,3 +292,22 @@ test('phone rows put the controls on a second line', async () => {
       .closest('.share-dialog-person-controls'),
   ).not.toBeNull();
 });
+
+test("a confirmation's close event doesn't close the share dialog", async () => {
+  const confirmation = await startTransfer();
+  // As Chrome's close watcher does on Escape: the dialog closes natively, firing `close`.
+  fireEvent(confirmation, new Event('close'));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(screen.queryByRole('dialog', { name: 'Share "Notes"' })).not.toBeNull();
+});
+
+test('the transfer confirmation goes when the user stops being the owner', async () => {
+  await startTransfer();
+  await db.accessGrants.update(['document', documentId, 'user', userId], { role: 'editor' });
+  await waitFor(() => {
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+  expect((await db.outbox.toArray()).some((entry) => entry.op === 'grant.transferOwnership')).toBe(
+    false,
+  );
+});

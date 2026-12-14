@@ -42,6 +42,9 @@ export function ConfirmDialog({
     if (dialog !== null && !dialog.open) dialog.showModal();
     cancelRef.current?.focus();
     return () => {
+      // Closed first: while it is the top modal, everything under it is inert and can't take
+      // focus, and removing it from the page would then drop focus to the body.
+      if (dialog?.open === true) dialog.close();
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
       else fallbackRef.current?.()?.focus();
     };

@@ -145,3 +145,14 @@ test('Cancel writes nothing and returns focus to Leave document', async () => {
   expect(document.activeElement).toBe(leaveButton());
   expect(await db.documents.get(documentId)).toBeDefined();
 });
+
+test('the Leave confirmation goes when the user becomes the owner', async () => {
+  await sharedAs('editor');
+  await openFromDocument(SETTLED);
+  await askToLeave();
+  await db.accessGrants.update(['document', documentId, 'user', userId], { role: 'owner' });
+  await waitFor(() => {
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+  expect(await db.documents.get(documentId)).toBeDefined();
+});

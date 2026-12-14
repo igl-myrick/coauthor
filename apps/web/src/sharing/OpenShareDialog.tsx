@@ -57,6 +57,13 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
     (document !== undefined && (document.purgedAt !== null || document.deletedAt !== null)) ||
     role === null;
   const owner = role === 'owner';
+  // A confirmation belongs to the role it was asked for: a transfer to the owner, Leave to
+  // anyone else. If the role changes under it (a pull), it goes without acting.
+  const [askedAsOwner, setAskedAsOwner] = useState(owner);
+  if (askedAsOwner !== owner) {
+    setAskedAsOwner(owner);
+    setConfirming(null);
+  }
 
   // A control that had focus can go with a mode switch (a transfer): keep focus in the dialog.
   useEffect(() => {
@@ -114,11 +121,16 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
       tabIndex={-1}
       data-layout={phone ? 'phone' : 'wide'}
       aria-labelledby={headingId}
+      // A nested confirmation's own cancel and close reach here too (React dispatches them
+      // through the component tree): only this dialog's own close the share dialog.
       onCancel={(event) => {
+        if (event.target !== event.currentTarget) return;
         event.preventDefault();
         closeShare();
       }}
-      onClose={closeShare}
+      onClose={(event) => {
+        if (event.target === event.currentTarget) closeShare();
+      }}
       onPointerDown={(event) => {
         pressedOn.current = event.target;
       }}
@@ -178,7 +190,7 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
           {spoken}
         </p>
       </div>
-      {confirming?.kind === 'leave' && role !== undefined && role !== null && (
+      {confirming?.kind === 'leave' && role !== undefined && role !== null && !owner && (
         <ConfirmDialog
           title={`Leave "${displayTitle(document.title)}"?`}
           body={
@@ -212,7 +224,7 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
           fallbackFocus={() => dialogRef.current}
         />
       )}
-      {confirming?.kind === 'transfer' && (
+      {confirming?.kind === 'transfer' && owner && (
         <ConfirmDialog
           title={`Make ${confirming.name} the owner?`}
           body={

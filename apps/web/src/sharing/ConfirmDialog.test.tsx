@@ -143,3 +143,23 @@ test('the danger tone marks the confirm button', () => {
   setup({ tone: 'danger' });
   expect(screen.getByRole('button', { name: 'Leave' }).dataset.tone).toBe('danger');
 });
+
+test('closes itself before returning focus, so the opener is no longer inert', () => {
+  // jsdom has no inertness; in a browser, focusing the opener while the modal is still open
+  // does nothing, and removing the dialog then drops focus to the page.
+  const order: string[] = [];
+  const close = vi.spyOn(HTMLDialogElement.prototype, 'close');
+  close.mockImplementation(function (this: HTMLDialogElement) {
+    order.push('close');
+    this.removeAttribute('open');
+  });
+  render(<Opener removeOpener={false} />);
+  const ask = screen.getByRole('button', { name: 'Ask' });
+  ask.addEventListener('focus', () => order.push('focus opener'));
+  ask.focus();
+  order.length = 0;
+  fireEvent.click(ask);
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(order).toEqual(['close', 'focus opener']);
+  close.mockRestore();
+});
