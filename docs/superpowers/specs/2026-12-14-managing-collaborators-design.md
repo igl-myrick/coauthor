@@ -152,7 +152,7 @@ Vitest and React Testing Library, with `fake-indexeddb` for Dexie:
 - `Menu`: an item with `tone: 'danger'` renders with the danger style; items without it are unchanged.
 - Content manager: `discard` closes an entry with leases and edits in flight at once (its provider is gone; no grace timer), and leaves other entries connected.
 
-Playwright: none in this task **(call)**; the two-user flows are covered by Vitest at the dialog level, and the milestone's end-to-end tests come later.
+Playwright (`apps/web/e2e/manage-collaborators.e2e.ts`, Chromium and Firefox; added after the final review, maintainer 2026-12-14): where focus lands when a confirmation or the share dialog closes, Escape in a confirmation closing only the confirmation, and B leaving a document A shared. jsdom has no inertness, so only a real browser can check focus return. It also covers 2.4's share dialog focus return, fixed here with the same cause (maintainer, 2026-12-14).
 
 ## Left to the builder
 
