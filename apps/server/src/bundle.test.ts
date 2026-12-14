@@ -25,6 +25,7 @@ test('the server bundle contains no ProseMirror or Tiptap code', async () => {
   expect(code).not.toMatch(/prosemirror/i);
   expect(code).not.toMatch(/@tiptap/i);
   // npm packages stay external, so what is left is the server's own code (7.3 kB on
-  // 2026-12-10, down from 976 kB); the limit leaves room to grow.
-  expect(code.length).toBeLessThan(20_000);
+  // 2026-12-10, down from 976 kB; 22.7 kB with 4.3's access re-checks, 2026-12-14); the
+  // limit leaves room to grow while still catching an editor bundle (hundreds of kB).
+  expect(code.length).toBeLessThan(50_000);
 });
