@@ -15,7 +15,23 @@ export type ServerConfig = {
   maxDebounce?: number;
   /** Keys to verify tokens with, in place of the project's JWKS (tests). */
   keys?: JWTVerifyGetKey;
+  /** Waits before each retry of a failed access re-check (default `DEFAULT_RECHECK_RETRY_DELAYS`). */
+  recheckRetryDelays?: readonly number[];
+  /** Tests only; `main.ts` never sets these. */
+  testHooks?: {
+    /** Runs after an admission's first access check, before the server compares counts. */
+    afterAdmissionCheck?: (documentId: string) => Promise<void>;
+    /** Makes a re-check's access check throw while it returns true. */
+    failRecheck?: () => boolean;
+  };
 };
+
+/**
+ * A re-check that fails (database unreachable) is retried after these waits; when the last
+ * retry fails too, the connections it couldn't check close with `unavailable` (maintainer,
+ * 2026-12-14).
+ */
+export const DEFAULT_RECHECK_RETRY_DELAYS: readonly number[] = [1000, 2000, 4000];
 
 const DEFAULT_PORT = 1234;
 

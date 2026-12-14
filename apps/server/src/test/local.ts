@@ -85,6 +85,29 @@ export async function seedGrant(docId: string, userId: string, role: GrantRole):
     values (public._uuidv7(), 'document', ${docId}, 'user', ${userId}, ${role})`;
 }
 
+/** Changes a live non-owner grant's role. */
+export async function setGrantRole(docId: string, userId: string, role: GrantRole): Promise<void> {
+  await adminSql`
+    update public.access_grants set role = ${role}
+    where resource_type = 'document' and resource_id = ${docId}
+      and principal_type = 'user' and principal_id = ${userId} and revoked_at is null`;
+}
+
+/** Revokes a user's live grant on a document. */
+export async function revokeGrant(docId: string, userId: string): Promise<void> {
+  await adminSql`
+    update public.access_grants set revoked_at = now()
+    where resource_type = 'document' and resource_id = ${docId}
+      and principal_type = 'user' and principal_id = ${userId} and revoked_at is null`;
+}
+
+/** Restores a trashed document. */
+export async function restoreDocument(docId: string): Promise<void> {
+  await adminSql`
+    update public.documents set deleted_at = null, updated_at = now()
+    where id = ${docId} and deleted_at is not null`;
+}
+
 /** Moves a document to Trash. */
 export async function trashDocument(docId: string): Promise<void> {
   await adminSql`
