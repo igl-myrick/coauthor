@@ -9,6 +9,7 @@ import {
   type HocuspocusProviderWebsocket,
 } from '@hocuspocus/provider';
 import type * as Y from 'yjs';
+import { parseAccessChangedMessage } from './access-changed';
 import type { ConnectionState } from './connection-state';
 import { parseOutdatedMessage } from './outdated-store';
 import type { PresenceHandle } from './presence-handle';
@@ -53,7 +54,9 @@ export function createContentConnection(options: {
     for (const listener of listeners) listener();
   }
 
-  function setConnected(update: Partial<{ synced: boolean; unsyncedChanges: number }>): void {
+  function setConnected(
+    update: Partial<{ readOnly: boolean; synced: boolean; unsyncedChanges: number }>,
+  ): void {
     if (state.kind === 'connected') setState({ ...state, ...update });
   }
 
@@ -99,6 +102,24 @@ export function createContentConnection(options: {
     scheduleRetry();
   }
 
+  /**
+   * The server closed this document's connection while it was open (access changes design):
+   * access changed, or Hocuspocus closed it for its own reasons.
+   */
+  function onServerClose(reason: string): void {
+    if (reason === 'reconnect') {
+      // Write access was raised: a fresh connection syncs what the old one refused.
+      dropProvider();
+      connect();
+    } else if (isFinalRefusal(reason)) {
+      onRefused(reason);
+    } else {
+      // `unavailable`, or a reason this app doesn't know: never sit `connected` while
+      // nothing syncs; try again on the delays.
+      onRefused('unavailable');
+    }
+  }
+
   function connect(): void {
     if (closed || provider !== null || state.kind === 'refused') return;
     clearRetry();
@@ -123,6 +144,12 @@ export function createContentConnection(options: {
       onAuthenticationFailed: ({ reason }) => {
         onRefused(reason);
       },
+      onClose: ({ event }) => {
+        // The shared socket's own close reaches here too, after it has marked itself
+        // disconnected; `onStatus` handles that one.
+        if (provider !== created || socket.status === WebSocketStatus.Disconnected) return;
+        onServerClose(event.reason);
+      },
       onSynced: ({ state: synced }) => {
         setConnected({ synced });
       },
@@ -140,6 +167,10 @@ export function createContentConnection(options: {
         }
       },
       onStateless: ({ payload }) => {
+        if (parseAccessChangedMessage(payload)) {
+          setConnected({ readOnly: true });
+          return;
+        }
         const serverVersion = parseOutdatedMessage(payload);
         if (serverVersion !== null) onOutdated(serverVersion);
       },
