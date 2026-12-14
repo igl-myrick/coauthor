@@ -1,5 +1,5 @@
 import type { ProfileSearchResult, Uuid } from '@coauthor/shared';
-import { useId } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { Avatar, type AvatarPerson } from '../people/Avatar';
 import { CollaboratorControls, type ManageRows } from './CollaboratorControls';
 import type { CollaboratorEntry } from './collaborators';
@@ -23,10 +23,35 @@ export function CollaboratorList({
   manage: ManageRows | null;
 }) {
   const headingId = useId();
+  const listRef = useRef<HTMLUListElement>(null);
+  // A revoked row, and its place among the rows with controls, until it has left the list.
+  const revoked = useRef<{ principalId: Uuid; position: number } | null>(null);
+  const latest = useRef(entries);
+
+  // Focus goes to the row that took the revoked one's place, else the one before it, else the
+  // search field. Only once the row has gone: the list can lag behind the revoke, and a
+  // select in a row about to go would drop focus to the page.
+  const focusAfterRevoking = () => {
+    const pending = revoked.current;
+    if (pending === null) return;
+    if (latest.current.some((entry) => entry.principalId === pending.principalId)) return;
+    revoked.current = null;
+    const selects = [...(listRef.current?.querySelectorAll<HTMLElement>('select') ?? [])];
+    const next =
+      selects[pending.position] ?? selects[pending.position - 1] ?? manage?.searchField();
+    next?.focus();
+  };
+
+  useEffect(() => {
+    latest.current = entries;
+    focusAfterRevoking();
+  });
+
+  let position = 0;
   return (
     <section className="share-dialog-people" aria-labelledby={headingId}>
       <h3 id={headingId}>People with access</h3>
-      <ul aria-labelledby={headingId}>
+      <ul ref={listRef} aria-labelledby={headingId}>
         {entries.map((entry) => {
           const standIn = standIns.get(entry.principalId);
           const person: AvatarPerson | null = entry.person ?? standIn ?? null;
@@ -35,6 +60,7 @@ export function CollaboratorList({
             entry.principalId === userId ? 'You' : (person?.displayName ?? 'Unknown user');
           const { role } = entry;
           const managed = manage !== null && role !== 'owner' && entry.syncState !== 'conflict';
+          const place = managed ? position++ : -1;
           return (
             <li
               key={entry.principalId}
@@ -59,8 +85,9 @@ export function CollaboratorList({
                   entry={{ ...entry, role }}
                   name={name}
                   manage={manage}
-                  onRevoked={(focusNext) => {
-                    focusNext?.focus();
+                  onRevoked={() => {
+                    revoked.current = { principalId: entry.principalId, position: place };
+                    focusAfterRevoking();
                   }}
                 />
               ) : (

@@ -29,8 +29,8 @@ export function CollaboratorControls({
   entry: CollaboratorEntry & { role: SharedRole };
   name: string;
   manage: ManageRows;
-  /** Called once the grant is revoked, with where focus should go (found before revoking). */
-  onRevoked: (focusNext: HTMLElement | null) => void;
+  /** Called once the grant is revoked; the list moves focus once the row has gone. */
+  onRevoked: () => void;
 }) {
   const { db, documentId, announce } = manage;
 
@@ -44,11 +44,11 @@ export function CollaboratorControls({
     }
   };
 
-  const revoke = async (focusNext: HTMLElement | null) => {
+  const revoke = async () => {
     try {
       await revokeAccess(db, documentId, entry.principalId);
       announce(`Revoked access for ${name}`);
-      onRevoked(focusNext);
+      onRevoked();
     } catch (error) {
       console.warn('Revoking access failed', error);
       announce(`Couldn't revoke access for ${name}. Try again.`);
@@ -87,23 +87,11 @@ export function CollaboratorControls({
             label: 'Revoke access',
             tone: 'danger',
             onSelect: () => {
-              void revoke(focusAfterRevoking(entry.principalId, manage));
+              void revoke();
             },
           },
         ]}
       />
     </span>
   );
-}
-
-/** The next row's select, else the previous row's, else the search field. */
-function focusAfterRevoking(principalId: Uuid, manage: ManageRows): HTMLElement | null {
-  const row = document.querySelector(`li[data-principal-id="${principalId}"]`);
-  const selects = [
-    ...(row?.closest('ul')?.querySelectorAll<HTMLSelectElement>('li[data-principal-id] select') ??
-      []),
-  ];
-  const own = row?.querySelector('select');
-  const index = own === null || own === undefined ? -1 : selects.indexOf(own);
-  return selects[index + 1] ?? (index > 0 ? selects[index - 1] : undefined) ?? manage.searchField();
 }

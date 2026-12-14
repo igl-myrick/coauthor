@@ -1,6 +1,6 @@
 import type { ProfileSearchResult, Uuid } from '@coauthor/shared';
 import { transferOwnership } from '@coauthor/sync';
-import { useRouteContext, useRouterState } from '@tanstack/react-router';
+import { useNavigate, useRouteContext, useRouterState } from '@tanstack/react-router';
 import { X } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { displayTitle } from '../documents/display-title';
@@ -11,12 +11,16 @@ import { useUiStore } from '../ui-store';
 import { AddPeople } from './AddPeople';
 import { CollaboratorList } from './CollaboratorList';
 import { ConfirmDialog } from './ConfirmDialog';
+import { leaveAndGo } from './leave';
+import { leaveMayLoseEdits } from './leave-risk';
+import { LeaveSection } from './LeaveSection';
+import { useOpenConnectionState } from './use-open-connection';
 import { useDocumentCollaborators } from './collaborators';
 import { useAnnouncement } from './use-announcement';
 import './ShareDialog.css';
 
 /** A confirmation the dialog is showing. */
-type Confirming = { kind: 'transfer'; principalId: Uuid; name: string };
+type Confirming = { kind: 'transfer'; principalId: Uuid; name: string } | { kind: 'leave' };
 
 /**
  * The share dialog for one document, while `ShareDialog` has it open. The owner adds people
@@ -24,7 +28,9 @@ type Confirming = { kind: 'transfer'; principalId: Uuid; name: string };
  * design, "Who sees what"). A role change while it is open switches the mode in place.
  */
 export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
-  const { db, userId } = useRouteContext({ from: '/_signed-in' });
+  const { db, userId, content } = useRouteContext({ from: '/_signed-in' });
+  const navigate = useNavigate();
+  const connection = useOpenConnectionState(content, documentId, userId);
   const closeShare = useUiStore((state) => state.closeShare);
   const document = useDocumentRow(db, documentId);
   const role = useOwnRole(db, documentId, userId);
@@ -161,10 +167,51 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
               : null
           }
         />
+        {role !== null && role !== undefined && role !== 'owner' && (
+          <LeaveSection
+            onLeave={() => {
+              setConfirming({ kind: 'leave' });
+            }}
+          />
+        )}
         <p className="sr-only" role="status">
           {spoken}
         </p>
       </div>
+      {confirming?.kind === 'leave' && role !== undefined && role !== null && (
+        <ConfirmDialog
+          title={`Leave "${displayTitle(document.title)}"?`}
+          body={
+            <>
+              <p>
+                You&apos;ll lose access to this document, and it will be removed from this device.
+                The owner can share it with you again.
+              </p>
+              {leaveMayLoseEdits(role, connection) && (
+                <p className="share-dialog-note" data-tone="danger">
+                  Some of your changes may not have reached the server yet. If you leave now, they
+                  may be lost.
+                </p>
+              )}
+            </>
+          }
+          confirmLabel="Leave"
+          tone="danger"
+          onCancel={() => {
+            setConfirming(null);
+          }}
+          onConfirm={() => {
+            setConfirming(null);
+            void leaveAndGo({
+              db,
+              content,
+              documentId,
+              goHome: () => navigate({ to: '/' }),
+            });
+          }}
+          fallbackFocus={() => dialogRef.current}
+        />
+      )}
       {confirming?.kind === 'transfer' && (
         <ConfirmDialog
           title={`Make ${confirming.name} the owner?`}

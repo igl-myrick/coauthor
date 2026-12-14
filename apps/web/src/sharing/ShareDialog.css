@@ -138,3 +138,11 @@
   align-items: center;
   gap: var(--ply-space-xs);
 }
+
+.share-dialog-leave-section {
+  margin-top: var(--ply-space-lg);
+}
+
+.share-dialog-leave {
+  color: var(--co-danger);
+}

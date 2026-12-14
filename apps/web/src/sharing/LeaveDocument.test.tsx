@@ -1,0 +1,147 @@
+import 'fake-indexeddb/auto';
+import { uuidv7, type Role, type Uuid } from '@coauthor/shared';
+import { bindUser, createDocument, renameDocument, type LocalDatabase } from '@coauthor/sync';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, expect, test } from 'vitest';
+import type { ConnectionState } from '../content/connection-state';
+import { renderApp, testDatabase } from '../test/render-app';
+
+let db: LocalDatabase;
+let userId: Uuid;
+let documentId: Uuid;
+
+const WARNING =
+  'Some of your changes may not have reached the server yet. If you leave now, they may be lost.';
+const BODY =
+  "You'll lose access to this document, and it will be removed from this device. The owner can share it with you again.";
+const SETTLED: ConnectionState = {
+  kind: 'connected',
+  readOnly: false,
+  synced: true,
+  unsyncedChanges: 0,
+};
+
+beforeEach(async () => {
+  db = testDatabase();
+  userId = uuidv7();
+  await bindUser(db, userId);
+  documentId = await createDocument(db, { title: 'Notes' });
+});
+
+afterEach(async () => {
+  await db.delete();
+});
+
+/** Makes the document someone else's, shared with this user as `role`. */
+async function sharedAs(role: Role) {
+  const own = await db.accessGrants.get(['document', documentId, 'user', userId]);
+  if (own === undefined) throw new Error('no grant');
+  await db.accessGrants.put({ ...own, id: uuidv7(), principalId: uuidv7(), role: 'owner' });
+  await db.accessGrants.update(['document', documentId, 'user', userId], { role });
+}
+
+/** Opens the document, sets its connection, and opens Share from the header. */
+async function openFromDocument(state: ConnectionState) {
+  const app = renderApp(db, `/documents/${documentId}`);
+  await waitFor(() => {
+    expect(app.content.calls).toContain(`acquire:${documentId}`);
+  });
+  act(() => {
+    app.content.setState(documentId, state);
+  });
+  fireEvent.click(await screen.findByRole('button', { name: 'Share' }));
+  await screen.findByRole('dialog', { name: 'Share "Notes"' });
+  return app;
+}
+
+const leaveButton = () => screen.getByRole('button', { name: 'Leave document' });
+
+async function askToLeave() {
+  // The role's live query can land just after the dialog shows.
+  const button = await screen.findByRole('button', { name: 'Leave document' });
+  button.focus();
+  fireEvent.click(button);
+  return screen.findByRole('alertdialog', { name: 'Leave "Notes"?' });
+}
+
+test("non-owners see Leave document; the owner doesn't", async () => {
+  const app = renderApp(db, '/');
+  act(() => {
+    app.uiStore.getState().openShare(documentId);
+  });
+  await screen.findByRole('dialog', { name: 'Share "Notes"' });
+  expect(screen.queryByRole('button', { name: 'Leave document' })).toBeNull();
+
+  await sharedAs('commenter');
+  await waitFor(() => {
+    expect(leaveButton()).toBeTruthy();
+  });
+});
+
+test('Leave asks first, focus on Cancel', async () => {
+  await sharedAs('editor');
+  await openFromDocument(SETTLED);
+  const confirmation = await askToLeave();
+  expect(confirmation.textContent).toContain(BODY);
+  expect(document.activeElement).toBe(within(confirmation).getByRole('button', { name: 'Cancel' }));
+});
+
+test('no warning when connected and synced, even with outbox entries pending', async () => {
+  await sharedAs('editor');
+  await renameDocument(db, documentId, 'Notes');
+  await openFromDocument(SETTLED);
+  const confirmation = await askToLeave();
+  expect(confirmation.textContent).not.toContain(WARNING);
+});
+
+test('warns an editor when changes may not have reached the server', async () => {
+  await sharedAs('editor');
+  await openFromDocument({ kind: 'offline' });
+  expect((await askToLeave()).textContent).toContain(WARNING);
+});
+
+test("warns an editor when the connection can't be seen", async () => {
+  await sharedAs('editor');
+  const app = renderApp(db, '/');
+  act(() => {
+    app.uiStore.getState().openShare(documentId);
+  });
+  await screen.findByRole('dialog', { name: 'Share "Notes"' });
+  expect((await askToLeave()).textContent).toContain(WARNING);
+});
+
+test('no warning for a viewer', async () => {
+  await sharedAs('viewer');
+  await openFromDocument({ kind: 'offline' });
+  expect((await askToLeave()).textContent).not.toContain(WARNING);
+});
+
+test('confirming leaves and lands on All documents', async () => {
+  await sharedAs('editor');
+  const app = await openFromDocument(SETTLED);
+  const confirmation = await askToLeave();
+  fireEvent.click(within(confirmation).getByRole('button', { name: 'Leave' }));
+
+  await waitFor(async () => {
+    expect(await db.documents.get(documentId)).toBeUndefined();
+  });
+  expect(app.router.state.location.pathname).toBe('/');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(app.content.calls).toContain(`discard:${documentId}`);
+  const last = (await db.outbox.orderBy('createdAt').toArray()).at(-1);
+  expect(last?.op).toBe('grant.leave');
+});
+
+test('Cancel writes nothing and returns focus to Leave document', async () => {
+  await sharedAs('editor');
+  await openFromDocument(SETTLED);
+  const confirmation = await askToLeave();
+  const before = await db.outbox.count();
+  fireEvent.click(within(confirmation).getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => {
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+  expect(await db.outbox.count()).toBe(before);
+  expect(document.activeElement).toBe(leaveButton());
+  expect(await db.documents.get(documentId)).toBeDefined();
+});

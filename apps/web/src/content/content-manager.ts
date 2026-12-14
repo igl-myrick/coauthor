@@ -40,8 +40,8 @@ export type ContentManager = {
 
 /** An open document's connection, for useSyncExternalStore; `null` once it has closed. */
 export type ConnectionWatch = {
-  subscribe(listener: () => void): () => void;
-  getState(): ConnectionState | null;
+  subscribe: (listener: () => void) => () => void;
+  getState: () => ConnectionState | null;
 };
 
 export type ContentLease = {
