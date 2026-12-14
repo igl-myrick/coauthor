@@ -21,6 +21,8 @@ export type MenuEntry =
       onSelect: () => void;
       /** Shown and focusable, but not selectable (`aria-disabled`). */
       disabled?: boolean | undefined;
+      /** `danger` for an action that takes something away (Revoke access). */
+      tone?: 'danger' | undefined;
     }
   | { kind: 'radio'; label: string; checked: boolean; onSelect: () => void }
   /** On or off on its own (`menuitemcheckbox`), as the formatting toolbar's "More" uses. */
@@ -229,6 +231,7 @@ export function Menu({
           role={ROLES[entry.kind]}
           aria-checked={entry.kind === 'item' ? undefined : entry.checked}
           aria-disabled={entry.kind === 'item' && entry.disabled === true ? true : undefined}
+          data-tone={entry.kind === 'item' ? entry.tone : undefined}
           tabIndex={index === active ? 0 : -1}
           onClick={() => {
             select(entry);

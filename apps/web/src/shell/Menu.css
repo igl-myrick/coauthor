@@ -79,6 +79,10 @@
   background: var(--ply-bg-muted);
 }
 
+.menu-item[data-tone='danger'] {
+  color: var(--co-danger);
+}
+
 .menu-item[aria-disabled='true'] {
   color: var(--ply-color-muted);
   cursor: default;
