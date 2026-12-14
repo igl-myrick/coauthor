@@ -7,6 +7,7 @@ import {
 } from '@hocuspocus/provider';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
+import type { ServerConfig } from './config';
 import { createCollabServer, type CollabServer } from './server';
 import {
   adminSql,
@@ -39,11 +40,14 @@ const open: { destroy(): void }[] = [];
 let server: CollabServer | undefined;
 let url = '';
 
-async function startServer(opts: { debounce?: number; maxDebounce?: number } = {}) {
+async function startServer(
+  opts: Pick<ServerConfig, 'debounce' | 'maxDebounce' | 'recheckRetryDelays' | 'testHooks'> = {},
+) {
   server = createCollabServer({
     databaseUrl: serverDatabaseUrl,
     supabaseUrl,
     port: 0,
+    ...opts,
     debounce: opts.debounce ?? 0,
     maxDebounce: opts.maxDebounce ?? 0,
   });
@@ -502,6 +506,12 @@ describe('presence', () => {
 
 const ACCESS_CHANGED = JSON.stringify({ type: 'access_changed', readOnly: true });
 
+/** Tells the server a document's access changed, as a notification would, and waits. */
+async function changed(docId: string): Promise<void> {
+  server!.notifyAccessChanged(docId);
+  await server!.settled();
+}
+
 describe('access changes while connected', () => {
   it('a revoked editor is closed with forbidden', async () => {
     await startServer();
@@ -509,7 +519,7 @@ describe('access changes while connected', () => {
     const client = connect(`doc:${docId}`, editor.token);
     await synced(client);
     await revokeGrant(docId, editor.id);
-    await server!.recheckDocument(docId);
+    await changed(docId);
     await vi.waitFor(() => expect(client.closes).toEqual(['forbidden']));
   });
 
@@ -519,7 +529,7 @@ describe('access changes while connected', () => {
     const client = connect(`doc:${docId}`, editor.token);
     await synced(client);
     await setGrantRole(docId, editor.id, 'viewer');
-    await server!.recheckDocument(docId);
+    await changed(docId);
     await vi.waitFor(() => expect(client.stateless).toEqual([ACCESS_CHANGED]));
     expect(client.closes).toEqual([]);
 
@@ -534,7 +544,7 @@ describe('access changes while connected', () => {
     const client = connect(`doc:${docId}`, viewer.token);
     await synced(client);
     await setGrantRole(docId, viewer.id, 'editor');
-    await server!.recheckDocument(docId);
+    await changed(docId);
     await vi.waitFor(() => expect(client.closes).toEqual(['reconnect']));
   });
 
@@ -545,7 +555,7 @@ describe('access changes while connected', () => {
     const editorClient = connect(`doc:${docId}`, editor.token);
     await Promise.all([synced(ownerClient), synced(editorClient)]);
     await trashDocument(docId);
-    await server!.recheckDocument(docId);
+    await changed(docId);
     await vi.waitFor(() => {
       expect(editorClient.closes).toEqual(['trashed']);
       expect(ownerClient.stateless).toEqual([ACCESS_CHANGED]);
@@ -559,10 +569,10 @@ describe('access changes while connected', () => {
     const client = connect(`doc:${docId}`, owner.token);
     await synced(client);
     await trashDocument(docId);
-    await server!.recheckDocument(docId);
+    await changed(docId);
     await vi.waitFor(() => expect(client.stateless).toEqual([ACCESS_CHANGED]));
     await restoreDocument(docId);
-    await server!.recheckDocument(docId);
+    await changed(docId);
     await vi.waitFor(() => expect(client.closes).toEqual(['reconnect']));
   });
 
@@ -573,7 +583,7 @@ describe('access changes while connected', () => {
     const viewerClient = connect(`doc:${docId}`, viewer.token);
     await Promise.all([synced(ownerClient), synced(viewerClient)]);
     await purgeDocument(docId);
-    await server!.recheckDocument(docId);
+    await changed(docId);
     await vi.waitFor(() => {
       expect(ownerClient.closes).toEqual(['not_found']);
       expect(viewerClient.closes).toEqual(['not_found']);
@@ -591,7 +601,7 @@ describe('access changes while connected', () => {
     const comments = connect(`doc:${docId}:comments`, commenter.token, { socket });
     await Promise.all([synced(content), synced(comments)]);
     await setGrantRole(docId, commenter.id, 'viewer');
-    await server!.recheckDocument(docId);
+    await changed(docId);
     await vi.waitFor(() => expect(comments.stateless).toEqual([ACCESS_CHANGED]));
     expect(content.stateless).toEqual([]);
     expect(content.closes).toEqual([]);
@@ -602,9 +612,52 @@ describe('access changes while connected', () => {
     const docId = await sharedDocument();
     const client = connect(`doc:${docId}`, editor.token);
     await synced(client);
-    await server!.recheckDocument(docId);
+    await changed(docId);
     await sleep(100);
     expect(client.closes).toEqual([]);
     expect(client.stateless).toEqual([]);
+  });
+
+  it('a re-check that keeps failing closes with unavailable', async () => {
+    await startServer({ recheckRetryDelays: [10, 10, 10], testHooks: { failRecheck: () => true } });
+    const docId = await sharedDocument();
+    const client = connect(`doc:${docId}`, editor.token);
+    await synced(client);
+    await changed(docId);
+    await vi.waitFor(() => expect(client.closes).toEqual(['unavailable']));
+  });
+
+  it('a re-check that fails once is retried and closes nothing', async () => {
+    let faults = 1;
+    await startServer({
+      recheckRetryDelays: [10, 10, 10],
+      testHooks: { failRecheck: () => faults-- > 0 },
+    });
+    const docId = await sharedDocument();
+    const client = connect(`doc:${docId}`, editor.token);
+    await synced(client);
+    await changed(docId);
+    expect(faults).toBeLessThan(0);
+    await sleep(100);
+    expect(client.closes).toEqual([]);
+  });
+
+  it('a connection admitted while access changes is refused', async () => {
+    let docId = '';
+    let raced = false;
+    await startServer({
+      testHooks: {
+        async afterAdmissionCheck() {
+          if (raced) return;
+          raced = true;
+          await revokeGrant(docId, viewer.id);
+          server!.notifyAccessChanged(docId);
+        },
+      },
+    });
+    docId = await sharedDocument();
+    const client = connect(`doc:${docId}`, viewer.token);
+    await vi.waitFor(() => expect(client.refusal).toBe('forbidden'));
+    expect(client.scope).toBeUndefined();
   });
 });

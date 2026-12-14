@@ -4,12 +4,18 @@ import { CONTENT_SCHEMA_VERSION } from '@coauthor/editor/version';
 import { Database } from '@hocuspocus/extension-database';
 import { Server, type Hocuspocus } from '@hocuspocus/server';
 import postgres from 'postgres';
-import type { DocumentKind, OutdatedSchemaMessage, RefusalReason } from '@coauthor/shared';
+import {
+  parseDocumentName,
+  type DocumentKind,
+  type OutdatedSchemaMessage,
+  type RefusalReason,
+} from '@coauthor/shared';
 import { checkAccess, type Access } from './access';
-import { DEFAULT_POOL_MAX, type ServerConfig } from './config';
+import { DEFAULT_POOL_MAX, DEFAULT_RECHECK_RETRY_DELAYS, type ServerConfig } from './config';
 import { checkDatabase } from './database-check';
 import { checkPresence } from './presence';
 import { recheckDocument } from './recheck';
+import { createRecheckQueue } from './recheck-queue';
 import { asCollabServer, checkServerRole } from './server-role';
 import { fetchState, storeState } from './storage';
 import { createKeys, verifyToken } from './token';
@@ -22,6 +28,8 @@ export type ConnectionContext = {
   outdatedSchema: boolean;
   /** The client's `schemaVersion` parameter, kept so re-checks give the same answer. */
   schemaVersion: string | null;
+  /** The document's notification count when its admitting check ran. */
+  seen: number;
 };
 
 export type CollabServer = {
@@ -30,8 +38,12 @@ export type CollabServer = {
   checkDatabase(): Promise<void>;
   /** Checks that queries run as collab_server, on the server's own pool. */
   checkRole(): Promise<void>;
-  /** Re-checks the open connections on a document (spec §7.2). Resolves true if all were checked. */
-  recheckDocument(documentId: string): Promise<boolean>;
+  /** An `access_changed` notification for a document: re-checks its open connections. */
+  notifyAccessChanged(documentId: string): void;
+  /** Re-checks every open connection, after notifications may have been lost. */
+  recheckAll(): void;
+  /** Resolves once no re-check is running, queued or waiting to retry (tests). */
+  settled(): Promise<void>;
   /** Starts listening. Resolves with the port, which matters when the config asked for 0. */
   listen(): Promise<{ port: number }>;
   /** Stores pending changes, closes every connection, then closes the database pool. */
@@ -51,6 +63,16 @@ export function createCollabServer(config: ServerConfig): CollabServer {
     onnotice: () => {},
   });
   const keys = config.keys ?? createKeys(config.supabaseUrl);
+  const hooks = config.testHooks;
+  // Created before the server so the hooks can use it; `run` reads the server when it runs.
+  const queue = createRecheckQueue({
+    retryDelays: config.recheckRetryDelays ?? DEFAULT_RECHECK_RETRY_DELAYS,
+    run: (documentId, final) =>
+      recheckDocument(server.hocuspocus, sql, documentId, {
+        closeOnFailure: final,
+        ...(hooks?.failRecheck ? { failCheck: hooks.failRecheck } : {}),
+      }),
+  });
 
   const server = new Server<ConnectionContext>({
     port: config.port,
@@ -70,11 +92,23 @@ export function createCollabServer(config: ServerConfig): CollabServer {
       const userId = await verifyToken(token, keys, config.supabaseUrl);
       if (!userId) throw new RefusedError('unauthorized');
       const schemaVersion = requestParameters.get('schemaVersion');
+      const documentId = parseDocumentName(documentName)?.documentId;
+      const check = () =>
+        asCollabServer(sql, (tx) => checkAccess(tx, userId, documentName, schemaVersion));
       let access: Access;
+      let seen = documentId === undefined ? 0 : queue.count(documentId);
       try {
-        access = await asCollabServer(sql, (tx) =>
-          checkAccess(tx, userId, documentName, schemaVersion),
-        );
+        access = await check();
+        if (documentId !== undefined) {
+          await hooks?.afterAdmissionCheck?.(documentId);
+          // A change notified while the check ran may not be in what it read: check again,
+          // so a connection is never admitted on access it has already lost. Bounded; a
+          // change still racing after that is caught in `connected`.
+          for (let i = 0; i < 3 && queue.count(documentId) !== seen; i++) {
+            seen = queue.count(documentId);
+            access = await check();
+          }
+        }
       } catch (error) {
         // Not a decision about the user: the client may try again later.
         console.error('collab: access check failed', { documentName, error });
@@ -88,6 +122,7 @@ export function createCollabServer(config: ServerConfig): CollabServer {
         kind: access.kind,
         outdatedSchema: access.outdatedSchema,
         schemaVersion,
+        seen,
       };
       return context;
     },
@@ -110,6 +145,9 @@ export function createCollabServer(config: ServerConfig): CollabServer {
     },
     // Hocuspocus says only "readonly"; this tells an outdated client why (ADR 0004).
     connected({ context, connection }) {
+      // Fallback for a notification between admission and joining the document: the
+      // re-check it caused didn't see this connection.
+      if (queue.count(context.documentId) !== context.seen) queue.recheck(context.documentId);
       if (context.outdatedSchema) {
         const message: OutdatedSchemaMessage = {
           type: 'outdated_schema',
@@ -124,9 +162,16 @@ export function createCollabServer(config: ServerConfig): CollabServer {
   let listening = false;
   return {
     hocuspocus: server.hocuspocus,
-    recheckDocument(documentId) {
-      return recheckDocument(server.hocuspocus, sql, documentId, { closeOnFailure: false });
+    notifyAccessChanged: (documentId) => queue.notify(documentId),
+    recheckAll() {
+      const ids = new Set<string>();
+      for (const name of server.hocuspocus.documents.keys()) {
+        const parsed = parseDocumentName(name);
+        if (parsed) ids.add(parsed.documentId);
+      }
+      for (const id of ids) queue.recheck(id);
     },
+    settled: () => queue.idle(),
     checkRole() {
       return checkServerRole(sql);
     },
@@ -149,6 +194,7 @@ export function createCollabServer(config: ServerConfig): CollabServer {
       return { port: server.address.port };
     },
     async destroy() {
+      queue.stop();
       // Server.destroy flushes debounced stores and waits for every document to unload.
       if (listening) await server.destroy();
       else server.hocuspocus.flushPendingStores();
