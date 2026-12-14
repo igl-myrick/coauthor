@@ -586,8 +586,10 @@ describe('access changes while connected', () => {
     await changed(docId);
     await vi.waitFor(() => {
       expect(ownerClient.closes).toEqual(['not_found']);
-      expect(viewerClient.closes).toEqual(['not_found']);
+      // purgeDocument trashes first; the listener may close the viewer on that already.
+      expect(viewerClient.closes).toHaveLength(1);
     });
+    expect(['trashed', 'not_found']).toContain(viewerClient.closes[0]);
   });
 
   it('comments connections follow their own modes', async () => {
@@ -659,5 +661,62 @@ describe('access changes while connected', () => {
     const client = connect(`doc:${docId}`, viewer.token);
     await vi.waitFor(() => expect(client.refusal).toBe('forbidden'));
     expect(client.scope).toBeUndefined();
+  });
+});
+
+/** Backends listening for access changes (the server's listener). */
+async function listenerBackends(): Promise<number[]> {
+  const rows = await adminSql<{ pid: number }[]>`
+    select pid from pg_stat_activity where query ilike 'listen%access_changed%'`;
+  return rows.map((r) => r.pid);
+}
+
+describe('access_changed from Postgres', () => {
+  it('a grant change reaches open connections through Postgres', async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const client = connect(`doc:${docId}`, editor.token);
+    await synced(client);
+    await revokeGrant(docId, editor.id);
+    await vi.waitFor(() => expect(client.closes).toEqual(['forbidden']));
+  });
+
+  it('trash through Postgres closes non-owners', async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const client = connect(`doc:${docId}`, editor.token);
+    await synced(client);
+    await trashDocument(docId);
+    await vi.waitFor(() => expect(client.closes).toEqual(['trashed']));
+  });
+
+  it("after the listener's connection drops, every open connection is re-checked", async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const client = connect(`doc:${docId}`, editor.token);
+    await synced(client);
+    // A change no notification announces, as if sent while the listener was down.
+    await adminSql.begin(async (tx) => {
+      await tx`set local session_replication_role = replica`;
+      await tx`
+        update public.access_grants set revoked_at = now()
+        where resource_id = ${docId} and principal_id = ${editor.id} and revoked_at is null`;
+    });
+    await sleep(200);
+    expect(client.closes).toEqual([]);
+
+    await adminSql`
+      select pg_terminate_backend(pid) from pg_stat_activity
+      where query ilike 'listen%access_changed%'`;
+    await vi.waitFor(() => expect(client.closes).toEqual(['forbidden']), { timeout: 15_000 });
+  });
+
+  it('destroy stops listening', async () => {
+    const before = (await listenerBackends()).length;
+    await startServer();
+    await vi.waitFor(async () => expect(await listenerBackends()).toHaveLength(before + 1));
+    await server!.destroy();
+    server = undefined;
+    await vi.waitFor(async () => expect(await listenerBackends()).toHaveLength(before));
   });
 });

@@ -11,6 +11,7 @@ import {
   type RefusalReason,
 } from '@coauthor/shared';
 import { checkAccess, type Access } from './access';
+import { startAccessListener, type AccessListener } from './access-listener';
 import { DEFAULT_POOL_MAX, DEFAULT_RECHECK_RETRY_DELAYS, type ServerConfig } from './config';
 import { checkDatabase } from './database-check';
 import { checkPresence } from './presence';
@@ -159,18 +160,21 @@ export function createCollabServer(config: ServerConfig): CollabServer {
     },
   });
 
+  function recheckAll(): void {
+    const ids = new Set<string>();
+    for (const name of server.hocuspocus.documents.keys()) {
+      const parsed = parseDocumentName(name);
+      if (parsed) ids.add(parsed.documentId);
+    }
+    for (const id of ids) queue.recheck(id);
+  }
+
   let listening = false;
+  let listener: AccessListener | null = null;
   return {
     hocuspocus: server.hocuspocus,
     notifyAccessChanged: (documentId) => queue.notify(documentId),
-    recheckAll() {
-      const ids = new Set<string>();
-      for (const name of server.hocuspocus.documents.keys()) {
-        const parsed = parseDocumentName(name);
-        if (parsed) ids.add(parsed.documentId);
-      }
-      for (const id of ids) queue.recheck(id);
-    },
+    recheckAll,
     settled: () => queue.idle(),
     checkRole() {
       return checkServerRole(sql);
@@ -189,11 +193,20 @@ export function createCollabServer(config: ServerConfig): CollabServer {
       }
     },
     async listen() {
+      // Started before the WebSocket; each time it starts listening it re-checks everything
+      // open, which covers connections admitted before it listened.
+      listener = startAccessListener({
+        databaseUrl: config.databaseUrl,
+        onChange: (documentId) => queue.notify(documentId),
+        onListen: recheckAll,
+      });
       await server.listen(config.port);
       listening = true;
       return { port: server.address.port };
     },
     async destroy() {
+      await listener?.stop();
+      listener = null;
       queue.stop();
       // Server.destroy flushes debounced stores and waits for every document to unload.
       if (listening) await server.destroy();
