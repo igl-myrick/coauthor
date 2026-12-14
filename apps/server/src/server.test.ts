@@ -609,6 +609,21 @@ describe('access changes while connected', () => {
     expect(content.closes).toEqual([]);
   });
 
+  it('an outdated client is not reconnected by an unrelated grant change', async () => {
+    await startServer();
+    const docId = await sharedDocument();
+    const client = connect(`doc:${docId}`, editor.token, { schemaVersion: '0' });
+    await synced(client);
+    expect(client.scope).toBe('readonly');
+    await seedGrant(docId, stranger.id, 'viewer');
+    await changed(docId);
+    await sleep(100);
+    expect(client.closes).toEqual([]);
+    expect(client.stateless.map((m) => (JSON.parse(m) as { type: string }).type)).toEqual([
+      'outdated_schema',
+    ]);
+  });
+
   it('unchanged access does nothing', async () => {
     await startServer();
     const docId = await sharedDocument();
