@@ -5,8 +5,9 @@ import { useUiStore } from '../ui-store';
 import './ShareButton.css';
 
 /**
- * The document header's Share button: owner only (the role from their own grant), and not on
- * a trashed document, which the server would refuse to share. Opens the share dialog.
+ * The document header's Share button: for everyone with access (the role from their own
+ * grant), since non-owners see who has access and leave there; not on a trashed document.
+ * Opens the share dialog.
  */
 export function ShareButton({
   documentId,
@@ -19,7 +20,7 @@ export function ShareButton({
 }) {
   const openShare = useUiStore((state) => state.openShare);
   const phone = useLayout() === 'phone';
-  if (role !== 'owner' || trashed) return null;
+  if (role === null || trashed) return null;
 
   const onClick = () => {
     openShare(documentId);

@@ -32,20 +32,32 @@ function renderButton(role: Role | null, trashed = false) {
   return { store, id, unmount };
 }
 
-test('only the owner sees Share', () => {
-  for (const role of ['editor', 'commenter', 'viewer', null] as const) {
-    const { unmount } = renderButton(role);
-    expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
-    unmount();
-  }
+test('the owner sees Share', () => {
   const { store, id } = renderButton('owner');
   fireEvent.click(screen.getByRole('button', { name: 'Share' }));
   expect(store.getState().shareDocumentId).toBe(id);
 });
 
-test('hidden on a trashed document', () => {
-  renderButton('owner', true);
+test('shown for editors, commenters and viewers', () => {
+  for (const role of ['editor', 'commenter', 'viewer'] as const) {
+    const { store, id, unmount } = renderButton(role);
+    fireEvent.click(screen.getByRole('button', { name: 'Share' }));
+    expect(store.getState().shareDocumentId).toBe(id);
+    unmount();
+  }
+});
+
+test('hidden without access', () => {
+  renderButton(null);
   expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
+});
+
+test('hidden on a trashed document', () => {
+  for (const role of ['owner', 'editor'] as const) {
+    const { unmount } = renderButton(role, true);
+    expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
+    unmount();
+  }
 });
 
 test('opens the share dialog', async () => {

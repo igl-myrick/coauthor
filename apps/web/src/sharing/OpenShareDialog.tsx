@@ -1,4 +1,5 @@
 import type { ProfileSearchResult, Uuid } from '@coauthor/shared';
+import { transferOwnership } from '@coauthor/sync';
 import { useRouteContext, useRouterState } from '@tanstack/react-router';
 import { X } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
@@ -9,11 +10,19 @@ import { useLayout } from '../shell/layout';
 import { useUiStore } from '../ui-store';
 import { AddPeople } from './AddPeople';
 import { CollaboratorList } from './CollaboratorList';
+import { ConfirmDialog } from './ConfirmDialog';
 import { useDocumentCollaborators } from './collaborators';
 import { useAnnouncement } from './use-announcement';
 import './ShareDialog.css';
 
-/** The share dialog for one document, while `ShareDialog` has it open. */
+/** A confirmation the dialog is showing. */
+type Confirming = { kind: 'transfer'; principalId: Uuid; name: string };
+
+/**
+ * The share dialog for one document, while `ShareDialog` has it open. The owner adds people
+ * and manages collaborators; everyone else sees who has access (managing collaborators
+ * design, "Who sees what"). A role change while it is open switches the mode in place.
+ */
 export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
   const { db, userId } = useRouteContext({ from: '/_signed-in' });
   const closeShare = useUiStore((state) => state.closeShare);
@@ -26,6 +35,7 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
   const [standIns, setStandIns] = useState<ReadonlyMap<Uuid, ProfileSearchResult>>(new Map());
   const { spoken, announce } = useAnnouncement();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const [confirming, setConfirming] = useState<Confirming | null>(null);
 
   // Focus goes back to what opened the dialog, however it closes.
   useLayoutEffect(() => {
@@ -35,11 +45,18 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
     };
   }, []);
 
-  // A pull can trash, purge or remove the document, or end this user's ownership.
+  // A pull can trash, purge or remove the document, or end this user's access.
   const gone =
     document === null ||
     (document !== undefined && (document.purgedAt !== null || document.deletedAt !== null)) ||
-    (role !== undefined && role !== 'owner');
+    role === null;
+  const owner = role === 'owner';
+
+  // A control that had focus can go with a mode switch (a transfer): keep focus in the dialog.
+  useEffect(() => {
+    const active = window.document.activeElement;
+    if (active === null || active === window.document.body) dialogRef.current?.focus();
+  }, [owner]);
   useEffect(() => {
     if (gone) closeShare();
   }, [gone, closeShare]);
@@ -63,6 +80,16 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
     }
   };
 
+  const transferTo = async (principalId: Uuid, name: string) => {
+    try {
+      await transferOwnership(db, documentId, principalId);
+      announce(`${name} is now the owner`);
+    } catch (error) {
+      console.warn('Transferring ownership failed', error);
+      announce(`Couldn't make ${name} the owner. Try again.`);
+    }
+  };
+
   return (
     // The backdrop click is a pointer shortcut; Escape and the Close button do the same.
     <dialog
@@ -70,8 +97,11 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
         dialogRef.current = element;
         if (element === null || element.open) return;
         element.showModal();
-        // Start where the work is: the search field (the Close button comes first in order).
-        element.querySelector<HTMLInputElement>('input[type="search"]:not(:disabled)')?.focus();
+        // Start where the work is: the search field (the Close button comes first in order),
+        // or the dialog itself when there is none.
+        (
+          element.querySelector<HTMLInputElement>('input[type="search"]:not(:disabled)') ?? element
+        ).focus();
       }}
       className="share-dialog"
       // Focusable, so focus can stay in the dialog when a control under it is disabled.
@@ -100,27 +130,31 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
             <X size={18} strokeWidth={1.75} aria-hidden />
           </button>
         </header>
-        <AddPeople
-          db={db}
-          documentId={documentId}
-          userId={userId}
-          collaborators={collaborators ?? []}
-          onAdded={(person) => {
-            setStandIns((current) => new Map(current).set(person.id, person));
-          }}
-          announce={announce}
-        />
+        {owner && (
+          <AddPeople
+            db={db}
+            documentId={documentId}
+            userId={userId}
+            collaborators={collaborators ?? []}
+            onAdded={(person) => {
+              setStandIns((current) => new Map(current).set(person.id, person));
+            }}
+            announce={announce}
+          />
+        )}
         <CollaboratorList
           userId={userId}
           entries={collaborators ?? []}
           standIns={standIns}
           manage={
-            role === 'owner'
+            owner
               ? {
                   db,
                   documentId,
                   announce,
-                  onTransfer: () => undefined,
+                  onTransfer: (principalId, name) => {
+                    setConfirming({ kind: 'transfer', principalId, name });
+                  },
                   searchField: () =>
                     dialogRef.current?.querySelector<HTMLElement>('input[type="search"]') ?? null,
                 }
@@ -131,6 +165,28 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
           {spoken}
         </p>
       </div>
+      {confirming?.kind === 'transfer' && (
+        <ConfirmDialog
+          title={`Make ${confirming.name} the owner?`}
+          body={
+            <p>
+              {confirming.name} will be able to share, trash and delete this document. You&apos;ll
+              become an editor, and only {confirming.name} can make you the owner again.
+            </p>
+          }
+          confirmLabel="Make owner"
+          tone="primary"
+          onCancel={() => {
+            setConfirming(null);
+          }}
+          onConfirm={() => {
+            const { principalId, name } = confirming;
+            setConfirming(null);
+            void transferTo(principalId, name);
+          }}
+          fallbackFocus={() => dialogRef.current}
+        />
+      )}
     </dialog>
   );
 }

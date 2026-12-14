@@ -215,3 +215,65 @@ test('a failed role change keeps the stored role and says so', async () => {
   });
   expect(rowOf('Ana Diaz')).toBeTruthy();
 });
+
+test('a non-owner sees the list with roles as text and no Add people', async () => {
+  const owner = uuidv7();
+  await profile(owner, 'Olu Park');
+  await grant(owner, 'owner');
+  await db.accessGrants.update(['document', documentId, 'user', userId], { role: 'viewer' });
+  await open(2);
+  expect(screen.queryByRole('region', { name: 'Add people' })).toBeNull();
+  expect(screen.queryByRole('combobox')).toBeNull();
+  expect(within(rowOf('Olu Park')).getByText('Owner')).toBeTruthy();
+  expect(within(rowOf('You')).getByText('Viewer')).toBeTruthy();
+});
+
+async function startTransfer() {
+  await seedPeople();
+  await open(4);
+  const more = screen.getByRole('button', { name: 'More actions for Ana Diaz' });
+  more.focus();
+  fireEvent.click(more);
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Make owner' }));
+  return screen.findByRole('alertdialog', { name: 'Make Ana Diaz the owner?' });
+}
+
+test('Make owner asks first; Cancel writes nothing', async () => {
+  const confirmation = await startTransfer();
+  expect(confirmation.textContent).toContain(
+    "Ana Diaz will be able to share, trash and delete this document. You'll become an editor, and only Ana Diaz can make you the owner again.",
+  );
+  fireEvent.click(within(confirmation).getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => {
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+  expect((await db.outbox.toArray()).some((entry) => entry.op === 'grant.transferOwnership')).toBe(
+    false,
+  );
+  expect(document.activeElement).toBe(
+    screen.getByRole('button', { name: 'More actions for Ana Diaz' }),
+  );
+});
+
+test('switches to the read-only view after a transfer, focus on the dialog', async () => {
+  const confirmation = await startTransfer();
+  fireEvent.click(within(confirmation).getByRole('button', { name: 'Make owner' }));
+
+  await waitFor(() => {
+    expect(screen.queryByRole('region', { name: 'Add people' })).toBeNull();
+  });
+  const entry = await lastEntry();
+  expect(entry?.op).toBe('grant.transferOwnership');
+  expect(entry?.op === 'grant.transferOwnership' && entry.payload.toPrincipalId).toBe(ana);
+  expect(screen.queryByRole('combobox')).toBeNull();
+  await waitFor(() => {
+    const first = within(people()).getAllByRole('listitem')[0];
+    expect(first?.textContent).toContain('Ana Diaz');
+    expect(first?.textContent).toContain('Owner');
+  });
+  expect(within(rowOf('You')).getByText('Editor')).toBeTruthy();
+  await waitFor(() => {
+    expect(status()).toContain('Ana Diaz is now the owner');
+  });
+  expect(document.activeElement).toBe(screen.getByRole('dialog', { name: 'Share "Notes"' }));
+});
