@@ -1,0 +1,217 @@
+import 'fake-indexeddb/auto';
+import { uuidv7, type Role, type Uuid } from '@coauthor/shared';
+import {
+  bindUser,
+  createDocument,
+  type AccessGrantRecord,
+  type LocalDatabase,
+  type OutboxEntry,
+  type ProfileRecord,
+} from '@coauthor/sync';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { fakeSupabase } from '../test/fake-supabase';
+import { renderApp, testDatabase } from '../test/render-app';
+
+let db: LocalDatabase;
+let userId: Uuid;
+let documentId: Uuid;
+let ana: Uuid;
+let ben: Uuid;
+let cy: Uuid;
+
+beforeEach(async () => {
+  db = testDatabase();
+  userId = uuidv7();
+  await bindUser(db, userId);
+  documentId = await createDocument(db, { title: 'Notes' });
+  [ana, ben, cy] = [uuidv7(), uuidv7(), uuidv7()];
+});
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await db.delete();
+});
+
+const AT = '2026-12-01T09:00:00.000Z';
+
+async function grant(principalId: Uuid, role: Role, overrides: Partial<AccessGrantRecord> = {}) {
+  const owner = await db.accessGrants.get(['document', documentId, 'user', userId]);
+  if (owner === undefined) throw new Error('no owner grant');
+  await db.accessGrants.put({
+    ...owner,
+    id: uuidv7(),
+    principalId,
+    role,
+    syncState: 'synced',
+    ...overrides,
+  });
+}
+
+async function profile(id: Uuid, displayName: string, overrides: Partial<ProfileRecord> = {}) {
+  await db.profiles.put({
+    id,
+    displayName,
+    email: `${displayName.split(' ')[0]?.toLowerCase() ?? 'x'}@example.com`,
+    avatarUrl: null,
+    createdAt: AT,
+    updatedAt: AT,
+    changeSeq: 1,
+    deletedAt: null,
+    ...overrides,
+  });
+}
+
+/** Ana (editor), Ben (viewer), and Cy, whose grant the server rejected. */
+async function seedPeople() {
+  await profile(ana, 'Ana Diaz');
+  await profile(ben, 'Ben Ito');
+  await profile(cy, 'Cy Moss');
+  await grant(ana, 'editor');
+  await grant(ben, 'viewer');
+  await grant(cy, 'commenter', { syncState: 'conflict' });
+}
+
+async function open(rowCount: number) {
+  const app = renderApp(db, '/', fakeSupabase());
+  act(() => {
+    app.uiStore.getState().openShare(documentId);
+  });
+  await screen.findByRole('dialog', { name: 'Share "Notes"' });
+  await waitFor(() => {
+    expect(within(people()).getAllByRole('listitem')).toHaveLength(rowCount);
+  });
+  return app;
+}
+
+const people = () => screen.getByRole('list', { name: 'People with access' });
+const rowOf = (name: string) =>
+  within(people()).getByText(name, { selector: '.share-dialog-person-name' }).closest('li')!;
+const roleSelect = (name: string) =>
+  screen.getByRole<HTMLSelectElement>('combobox', { name: `Role for ${name}` });
+const status = () =>
+  screen
+    .getAllByRole('status')
+    .map((region) => region.textContent)
+    .join('|');
+
+async function lastEntry(): Promise<OutboxEntry | undefined> {
+  return (await db.outbox.orderBy('createdAt').toArray()).at(-1);
+}
+
+async function revoke(name: string) {
+  fireEvent.click(screen.getByRole('button', { name: `More actions for ${name}` }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Revoke access' }));
+}
+
+test("the owner's row and a Not saved row have no controls", async () => {
+  await seedPeople();
+  await open(4);
+  expect(within(rowOf('You')).queryByRole('combobox')).toBeNull();
+  expect(within(rowOf('You')).getByText('Owner')).toBeTruthy();
+  expect(within(rowOf('Cy Moss')).queryByRole('combobox')).toBeNull();
+  expect(within(rowOf('Cy Moss')).queryByRole('button', { name: /More actions/ })).toBeNull();
+  expect(within(rowOf('Cy Moss')).getByText('Commenter')).toBeTruthy();
+});
+
+test('changing a role writes grant.set and announces it', async () => {
+  await seedPeople();
+  await open(4);
+  expect(roleSelect('Ana Diaz').value).toBe('editor');
+  fireEvent.change(roleSelect('Ana Diaz'), { target: { value: 'commenter' } });
+
+  await waitFor(async () => {
+    expect((await db.accessGrants.get(['document', documentId, 'user', ana]))?.role).toBe(
+      'commenter',
+    );
+  });
+  const entry = await lastEntry();
+  expect(entry?.op).toBe('grant.set');
+  expect(entry?.op === 'grant.set' && entry.payload.role).toBe('commenter');
+  await waitFor(() => {
+    expect(status()).toContain('Ana Diaz is now a commenter');
+  });
+});
+
+test('a pending grant can still be changed', async () => {
+  await profile(ana, 'Ana Diaz');
+  await grant(ana, 'editor', { syncState: 'pending' });
+  await open(2);
+  expect(roleSelect('Ana Diaz').disabled).toBe(false);
+  fireEvent.change(roleSelect('Ana Diaz'), { target: { value: 'viewer' } });
+  await waitFor(async () => {
+    expect((await db.accessGrants.get(['document', documentId, 'user', ana]))?.role).toBe('viewer');
+  });
+});
+
+test('the row menu offers Make owner then Revoke access, the latter in the danger tone', async () => {
+  await seedPeople();
+  await open(4);
+  fireEvent.click(screen.getByRole('button', { name: 'More actions for Ana Diaz' }));
+  const items = await screen.findAllByRole('menuitem');
+  expect(items.map((item) => item.textContent)).toEqual(['Make owner', 'Revoke access']);
+  expect(items[1]?.dataset.tone).toBe('danger');
+});
+
+test('revoking writes grant.revoke, drops the row and announces it', async () => {
+  await seedPeople();
+  await open(4);
+  await revoke('Ana Diaz');
+  await waitFor(() => {
+    expect(within(people()).getAllByRole('listitem')).toHaveLength(3);
+  });
+  expect(
+    (await db.accessGrants.get(['document', documentId, 'user', ana]))?.revokedAt,
+  ).not.toBeNull();
+  expect((await lastEntry())?.op).toBe('grant.revoke');
+  await waitFor(() => {
+    expect(status()).toContain('Revoked access for Ana Diaz');
+  });
+});
+
+test("focus after revoking moves to the next row's select", async () => {
+  await seedPeople();
+  await open(4);
+  await revoke('Ana Diaz');
+  await waitFor(() => {
+    expect(document.activeElement).toBe(roleSelect('Ben Ito'));
+  });
+});
+
+test('focus after revoking the last row', async () => {
+  await profile(ana, 'Ana Diaz');
+  await profile(ben, 'Ben Ito');
+  await grant(ana, 'editor');
+  await grant(ben, 'viewer');
+  await open(3);
+
+  await revoke('Ben Ito');
+  await waitFor(() => {
+    expect(document.activeElement).toBe(roleSelect('Ana Diaz'));
+  });
+
+  await revoke('Ana Diaz');
+  await waitFor(() => {
+    expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Add people' }));
+  });
+});
+
+test('a failed role change keeps the stored role and says so', async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  await seedPeople();
+  await open(4);
+  // Without a signed-in user on the device, every repository write throws.
+  await db.syncMeta.delete('userId');
+
+  fireEvent.change(roleSelect('Ana Diaz'), { target: { value: 'viewer' } });
+  await waitFor(() => {
+    expect(status()).toContain("Couldn't change Ana Diaz's role. Try again.");
+  });
+  expect(roleSelect('Ana Diaz').value).toBe('editor');
+
+  await revoke('Ana Diaz');
+  await waitFor(() => {
+    expect(status()).toContain("Couldn't revoke access for Ana Diaz. Try again.");
+  });
+  expect(rowOf('Ana Diaz')).toBeTruthy();
+});

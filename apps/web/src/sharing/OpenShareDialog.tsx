@@ -10,6 +10,7 @@ import { useUiStore } from '../ui-store';
 import { AddPeople } from './AddPeople';
 import { CollaboratorList } from './CollaboratorList';
 import { useDocumentCollaborators } from './collaborators';
+import { useAnnouncement } from './use-announcement';
 import './ShareDialog.css';
 
 /** The share dialog for one document, while `ShareDialog` has it open. */
@@ -23,6 +24,8 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
   const collaborators = useDocumentCollaborators(db, documentId);
   // People added here, by their search result, until their profile reaches the device.
   const [standIns, setStandIns] = useState<ReadonlyMap<Uuid, ProfileSearchResult>>(new Map());
+  const { spoken, announce } = useAnnouncement();
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
 
   // Focus goes back to what opened the dialog, however it closes.
   useLayoutEffect(() => {
@@ -64,6 +67,7 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
     // The backdrop click is a pointer shortcut; Escape and the Close button do the same.
     <dialog
       ref={(element) => {
+        dialogRef.current = element;
         if (element === null || element.open) return;
         element.showModal();
         // Start where the work is: the search field (the Close button comes first in order).
@@ -104,8 +108,28 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
           onAdded={(person) => {
             setStandIns((current) => new Map(current).set(person.id, person));
           }}
+          announce={announce}
         />
-        <CollaboratorList userId={userId} entries={collaborators ?? []} standIns={standIns} />
+        <CollaboratorList
+          userId={userId}
+          entries={collaborators ?? []}
+          standIns={standIns}
+          manage={
+            role === 'owner'
+              ? {
+                  db,
+                  documentId,
+                  announce,
+                  onTransfer: () => undefined,
+                  searchField: () =>
+                    dialogRef.current?.querySelector<HTMLElement>('input[type="search"]') ?? null,
+                }
+              : null
+          }
+        />
+        <p className="sr-only" role="status">
+          {spoken}
+        </p>
       </div>
     </dialog>
   );
