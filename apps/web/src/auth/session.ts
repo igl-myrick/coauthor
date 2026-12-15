@@ -1,5 +1,5 @@
 import type { Uuid } from '@coauthor/shared';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js';
 import {
   bindUser,
   clearLocalData,
@@ -25,6 +25,11 @@ export type AuthSessionEvents = {
    * syncing waits for the user to sign in again.
    */
   onSessionEnded: () => void;
+  /**
+   * Pending invites became grants (`count`, above zero). The sync that sign-in starts can
+   * finish before this, so it takes another one to bring the documents to the device.
+   */
+  onInvitesAccepted: (count: number) => void;
   /** A follow-up after sign-in failed (accepting invites); the app is open regardless. */
   onError: (error: unknown) => void;
 };
@@ -52,11 +57,16 @@ export function startAuthSession(
   const acceptInvites = async (userId: Uuid, bound: BindResult) => {
     if (bound === 'unchanged' && invitesAccepted.has(userId)) return;
     invitesAccepted.add(userId);
-    const { error } = await supabase.rpc('accept_pending_invites');
+    const { data, error } = (await supabase.rpc('accept_pending_invites')) as {
+      data: unknown;
+      error: PostgrestError | null;
+    };
     if (error) {
       // Offline or a server error: the next sign-in or load tries again.
       invitesAccepted.delete(userId);
       events.onError(error);
+    } else if (typeof data === 'number' && data > 0) {
+      events.onInvitesAccepted(data);
     }
   };
 

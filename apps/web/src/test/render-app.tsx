@@ -2,6 +2,7 @@ import { createLocalDatabase, type LocalDatabase } from '@coauthor/sync';
 import { uuidv7 } from '@coauthor/shared';
 import { createMemoryHistory } from '@tanstack/react-router';
 import { render } from '@testing-library/react';
+import { vi } from 'vitest';
 import { App } from '../App';
 import { createSessionStatusStore } from '../auth/session-status';
 import { createSignInProblemStore } from '../auth/sign-in-problem';
@@ -47,6 +48,7 @@ export function renderApp(db: LocalDatabase, path: string, supabase = fakeSupaba
   const sessionStatus = createSessionStatusStore();
   const content = fakeContentManager(db);
   const outdated = createOutdatedStore({ storage: memoryStorage(), window: undefined });
+  const syncNow = vi.fn();
   const router = createAppRouter(
     {
       db,
@@ -55,10 +57,11 @@ export function renderApp(db: LocalDatabase, path: string, supabase = fakeSupaba
       sessionStatus,
       content: content.manager,
       outdated,
+      syncNow,
     },
     { history: createMemoryHistory({ initialEntries: [path] }) },
   );
   const uiStore = createUiStore();
   render(<App router={router} queryClient={createQueryClient()} uiStore={uiStore} />);
-  return { router, supabase, signInProblems, sessionStatus, content, outdated, uiStore };
+  return { router, supabase, signInProblems, sessionStatus, content, outdated, uiStore, syncNow };
 }

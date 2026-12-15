@@ -25,6 +25,7 @@ beforeEach(() => {
     onSignedIn: vi.fn(),
     onSignInFailed: vi.fn(),
     onSessionEnded: vi.fn(),
+    onInvitesAccepted: vi.fn(),
     onError: vi.fn(),
   };
   stop = startAuthSession(supabase.client, db, events);
@@ -122,6 +123,32 @@ describe('startAuthSession', () => {
     await vi.waitFor(() => {
       expect(supabase.rpc).toHaveBeenCalledTimes(2);
     });
+  });
+
+  test('accepted invites are reported', async () => {
+    supabase.rpc.mockResolvedValueOnce({ data: 2, error: null });
+
+    supabase.emit('SIGNED_IN', uuidv7());
+
+    await vi.waitFor(() => {
+      expect(events.onInvitesAccepted).toHaveBeenCalledTimes(1);
+    });
+    expect(events.onInvitesAccepted).toHaveBeenCalledWith(2);
+  });
+
+  test.each([
+    ['no accepted invites', { data: 0, error: null }],
+    ['a failed call', { data: 0, error: new Error('offline') }],
+  ])('%s: nothing is reported as accepted', async (_, answer) => {
+    supabase.rpc.mockResolvedValueOnce(answer);
+
+    supabase.emit('SIGNED_IN', uuidv7());
+
+    await vi.waitFor(() => {
+      expect(supabase.rpc).toHaveBeenCalledTimes(1);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(events.onInvitesAccepted).not.toHaveBeenCalled();
   });
 
   test('a session that ends on its own keeps the signed-in user and their data', async () => {

@@ -17,6 +17,8 @@ export type RouterContext = {
   content: ContentManager;
   /** Whether this app is too old to edit (ADR 0004). */
   outdated: OutdatedStore;
+  /** Asks for a metadata sync now, after an online RPC changed access on the server. */
+  syncNow: () => void;
 };
 
 export function createAppRouter(context: RouterContext, options: { history?: RouterHistory } = {}) {

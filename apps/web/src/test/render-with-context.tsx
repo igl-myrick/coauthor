@@ -7,6 +7,7 @@ import {
 } from '@tanstack/react-router';
 import { render } from '@testing-library/react';
 import type { ReactNode } from 'react';
+import { vi } from 'vitest';
 import { createSessionStatusStore } from '../auth/session-status';
 import { createQueryClient } from '../query-client';
 import type { RouterContext } from '../router';
@@ -19,7 +20,8 @@ import { fakeSupabase } from './fake-supabase';
  */
 export async function renderWithContext(ui: () => ReactNode, supabase = fakeSupabase()) {
   const sessionStatus = createSessionStatusStore();
-  const context = { supabase: supabase.client, sessionStatus } as unknown as RouterContext;
+  const syncNow = vi.fn();
+  const context = { supabase: supabase.client, sessionStatus, syncNow } as unknown as RouterContext;
   const rootRoute = createRootRouteWithContext<RouterContext>()({ component: ui });
   const router = createRouter({
     routeTree: rootRoute,
@@ -32,5 +34,5 @@ export async function renderWithContext(ui: () => ReactNode, supabase = fakeSupa
     </QueryClientProvider>,
   );
   await router.load();
-  return { ...view, supabase, sessionStatus, router };
+  return { ...view, supabase, sessionStatus, router, syncNow };
 }
