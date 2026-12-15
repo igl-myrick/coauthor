@@ -30,7 +30,13 @@ export function fakeSupabase() {
     signUp: vi.fn(() => Promise.resolve({ data: {}, error: null as Error | null })),
     signOut: vi.fn(() => Promise.resolve({ error: null })),
   };
-  const rpc = vi.fn(() => Promise.resolve({ data: 0, error: null as Error | null }));
+  // `list_invites` returns rows; typed as the others' count, which most tests set.
+  const rpc = vi.fn((name?: string) =>
+    Promise.resolve({
+      data: (name === 'list_invites' ? [] : 0) as number,
+      error: null as Error | null,
+    }),
+  );
 
   return {
     client: { auth, rpc } as unknown as SupabaseClient,

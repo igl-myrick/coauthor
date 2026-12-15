@@ -42,7 +42,7 @@ async function open(answer: () => Promise<unknown> = () => Promise.resolve([ana]
           (data) => ({ data, error: null }),
           (error: unknown) => ({ data: null, error }),
         )
-      : Promise.resolve({ data: 0, error: null })) as never);
+      : Promise.resolve({ data: name === 'list_invites' ? [] : 0, error: null })) as never);
   const app = renderApp(db, '/', supabase);
   act(() => {
     app.uiStore.getState().openShare(documentId);
@@ -161,10 +161,10 @@ test('Searching… only after 300 ms', async () => {
 test('no results, and errors', async () => {
   let fail = false;
   await open(() => (fail ? Promise.reject(new Error('down')) : Promise.resolve([])));
-  type('zed@example.com');
+  type('zedd');
   expect(
     await screen.findByText(
-      "No one found. People you haven't shared with yet are found by their full email address.",
+      'No one found. To share with someone new, type their full email address.',
     ),
   ).toBeTruthy();
   fail = true;

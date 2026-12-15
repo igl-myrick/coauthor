@@ -1,21 +1,21 @@
 // One-line wrappers for the online-only RPCs (spec §8) and the server-only account
 // cleanup, each called as the role that calls it in the app. Roles are plain strings so a
 // test can pass an invalid one.
+import type { CreateInviteResult } from '@coauthor/shared';
 import { asUser, sql } from './harness';
-
-export type InviteResult =
-  { kind: 'grant'; grant_id: string } | { kind: 'invite'; invite_id: string };
 
 export async function createInvite(
   ownerId: string,
   docId: string,
   email: string,
   role: string,
-): Promise<InviteResult> {
+): Promise<CreateInviteResult> {
   const [r] = await asUser(
     ownerId,
     (tx) =>
-      tx<{ r: InviteResult }[]>`select public.create_invite(${docId}, ${email}, ${role}) as r`,
+      tx<
+        { r: CreateInviteResult }[]
+      >`select public.create_invite(${docId}, ${email}, ${role}) as r`,
   );
   return r!.r;
 }

@@ -3,6 +3,7 @@ import { transferOwnership } from '@coauthor/sync';
 import { useNavigate, useRouteContext, useRouterState } from '@tanstack/react-router';
 import { X } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
+import { useKeyedLiveQuery } from '../data/use-keyed-live-query';
 import { displayTitle } from '../documents/display-title';
 import { useDocumentRow } from '../editor/use-document-row';
 import { useOwnRole } from '../editor/use-own-role';
@@ -14,9 +15,11 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { leaveAndGo } from './leave';
 import { leaveMayLoseEdits } from './leave-risk';
 import { LeaveSection } from './LeaveSection';
+import { PendingInvites } from './PendingInvites';
 import { useOpenConnectionState } from './use-open-connection';
 import { useDocumentCollaborators } from './collaborators';
 import { useAnnouncement } from './use-announcement';
+import { useInvites } from './use-invites';
 import './ShareDialog.css';
 
 /** A confirmation the dialog is showing. */
@@ -42,6 +45,19 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
   const collaborators = useDocumentCollaborators(db, documentId);
   // People added here, by their search result, until their profile reaches the device.
   const [standIns, setStandIns] = useState<ReadonlyMap<Uuid, ProfileSearchResult>>(new Map());
+  const ownEmail = useKeyedLiveQuery(
+    userId,
+    async () => (await db.profiles.get(userId))?.email ?? null,
+    [db],
+  );
+  const invites = useInvites({
+    userId,
+    documentId,
+    owner: role === 'owner',
+    documentSynced: document == null ? undefined : document.syncState === 'synced',
+    collaborators: collaborators ?? [],
+    standIns,
+  });
   const { spoken, announce } = useAnnouncement();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [confirming, setConfirming] = useState<Confirming | null>(null);
@@ -110,6 +126,9 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
     }
   };
 
+  const searchField = () =>
+    dialogRef.current?.querySelector<HTMLElement>('input[type="search"]') ?? null;
+
   return (
     // The backdrop click is a pointer shortcut; Escape and the Close button do the same.
     <dialog
@@ -165,6 +184,8 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
             documentId={documentId}
             userId={userId}
             collaborators={collaborators ?? []}
+            invites={invites}
+            ownEmail={ownEmail ?? null}
             onAdded={(person) => {
               setStandIns((current) => new Map(current).set(person.id, person));
             }}
@@ -187,12 +208,19 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
                   onRevoke: (name, revoke) => {
                     setConfirming({ kind: 'revoke', name, revoke });
                   },
-                  searchField: () =>
-                    dialogRef.current?.querySelector<HTMLElement>('input[type="search"]') ?? null,
+                  searchField,
                 }
               : null
           }
         />
+        {owner && (
+          <PendingInvites
+            invites={invites}
+            title={document.title}
+            announce={announce}
+            searchField={searchField}
+          />
+        )}
         {role !== null && role !== undefined && role !== 'owner' && (
           <LeaveSection
             onLeave={() => {

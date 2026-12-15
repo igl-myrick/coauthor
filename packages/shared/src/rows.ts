@@ -135,6 +135,47 @@ export type ProfileSearchRow = {
 
 export type ProfileSearchResult = CamelKeys<ProfileSearchRow>;
 
+/**
+ * `public.invites` (spec §4.7), as `list_invites` returns it: the document's invites that are
+ * neither accepted nor revoked, expired ones included. Online-only, never in Dexie.
+ */
+export type InviteRow = {
+  id: Uuid;
+  resource_type: 'document';
+  resource_id: Uuid;
+  email: string;
+  role: Exclude<Role, 'owner'>;
+  invited_by: Uuid;
+  created_at: Timestamp;
+  expires_at: Timestamp;
+  accepted_at: Timestamp | null;
+  accepted_by: Uuid | null;
+  revoked_at: Timestamp | null;
+};
+
+export const INVITE_ROW_KEYS = [
+  'id',
+  'resource_type',
+  'resource_id',
+  'email',
+  'role',
+  'invited_by',
+  'created_at',
+  'expires_at',
+  'accepted_at',
+  'accepted_by',
+  'revoked_at',
+] as const satisfies readonly (keyof InviteRow)[];
+
+export type Invite = CamelKeys<InviteRow>;
+
+/**
+ * What `create_invite` did (spec §4.7): stored an invite, or, when one account has the
+ * address, gave that user the role directly.
+ */
+export type CreateInviteResult =
+  { kind: 'grant'; grant_id: Uuid } | { kind: 'invite'; invite_id: Uuid };
+
 export const PROFILE_ROW_KEYS = [
   'id',
   'display_name',

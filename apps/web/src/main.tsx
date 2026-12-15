@@ -37,17 +37,28 @@ const contentAuth = wireContentAuth(supabase, (getToken) =>
   createContentManager({ db, url: readCollabUrl(import.meta.env), outdated, getToken }),
 );
 const { content } = contentAuth;
-const router = createAppRouter({ db, supabase, signInProblems, sessionStatus, content, outdated });
 // Pushes the outbox and pulls changes while a user is signed in; null where Web Locks are
 // missing (plain-HTTP LAN testing), so the app runs there without syncing.
 const syncWorker = startSync(db, supabase);
+const syncNow = () => {
+  void syncWorker?.syncNow();
+};
+const router = createAppRouter({
+  db,
+  supabase,
+  signInProblems,
+  sessionStatus,
+  content,
+  outdated,
+  syncNow,
+});
 
 startAuthSession(supabase, db, {
   onSignedIn: (userId) => {
     signInProblems.setState({ problem: null });
     sessionStatus.setState({ hasSession: true });
     // A run now, which also ends a pause from an expired session.
-    void syncWorker?.syncNow();
+    syncNow();
     // Connects this user's open documents, including any paused for want of a token, and
     // closes any opened for someone else.
     contentAuth.onSignedIn(userId);
@@ -63,6 +74,8 @@ startAuthSession(supabase, db, {
     // Editing goes on; only the connections stop until a session is back.
     contentAuth.onSessionEnded();
   },
+  // The sync above can finish before the invites are accepted.
+  onInvitesAccepted: syncNow,
   onError: (error) => {
     console.warn('Sign-in follow-up failed', error);
   },

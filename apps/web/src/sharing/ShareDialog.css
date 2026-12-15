@@ -138,6 +138,17 @@
   gap: var(--ply-space-xs);
 }
 
+.share-dialog-invite-retry {
+  margin-block-start: var(--ply-space-sm);
+}
+
+/* The invite message, shown to copy by hand when the browser refuses to. */
+.share-dialog-invite-message textarea {
+  width: 100%;
+  margin-block-start: var(--ply-space-xs);
+  font-size: 0.875rem;
+}
+
 .share-dialog-leave-section {
   margin-top: var(--ply-space-lg);
 }
@@ -171,8 +182,23 @@
   justify-content: space-between;
 }
 
-.share-dialog[data-layout='phone'] :is(.share-dialog-role, .share-dialog-add) {
+.share-dialog[data-layout='phone'] .share-dialog-invite-action {
+  flex: 1;
+}
+
+.share-dialog[data-layout='phone']
+  :is(
+    .share-dialog-role,
+    .share-dialog-add,
+    .share-dialog-invite-action,
+    .share-dialog-invite-more,
+    .share-dialog-invite-retry
+  ) {
   min-height: 44px;
+}
+
+.share-dialog[data-layout='phone'] .share-dialog-invite-more {
+  min-width: 44px;
 }
 
 .share-dialog[data-layout='phone'] .share-dialog-leave {
