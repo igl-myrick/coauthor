@@ -19,7 +19,7 @@ const PROVIDERS: { provider: Provider; label: string; className: string }[] = [
 
 /** The signed-out shell (design system spec §4.1). */
 export function SignInPage() {
-  const { supabase } = useRouteContext({ from: '__root__' });
+  const { supabase, waitingLink } = useRouteContext({ from: '__root__' });
   const search = useSearch({ from: '/sign-in' });
   const [starting, setStarting] = useState<Provider | null>(null);
   const [error, setError] = useState<string | null>(
@@ -52,7 +52,14 @@ export function SignInPage() {
     setStarting(provider);
     const { error: oauthError } = await supabase.auth.signInWithOAuth({
       provider,
-      options: { redirectTo: `${window.location.origin}/sign-in` },
+      options: {
+        redirectTo: `${window.location.origin}/sign-in`,
+        // They signed out to use another account: otherwise Google can sign them straight
+        // back in to the one they left.
+        ...(provider === 'google' && waitingLink.asksForAccount()
+          ? { queryParams: { prompt: 'select_account' } }
+          : {}),
+      },
     });
     if (oauthError) {
       setStarting(null);
@@ -68,7 +75,11 @@ export function SignInPage() {
           <p role="status">Signing you in…</p>
         ) : (
           <>
-            <p className="text-secondary">Sign in to open your documents.</p>
+            <p className="text-secondary">
+              {waitingLink.read() === null
+                ? 'Sign in to open your documents.'
+                : 'Sign in to open the shared document.'}
+            </p>
             <div className="sign-in-actions">
               {PROVIDERS.map(({ provider, label, className }) => (
                 <button

@@ -9,6 +9,7 @@ import { createSignInProblemStore } from '../auth/sign-in-problem';
 import { createOutdatedStore } from '../content/outdated-store';
 import { createQueryClient } from '../query-client';
 import { createAppRouter } from '../router';
+import { createWaitingLink } from '../share-link/waiting-link';
 import { createUiStore } from '../ui-store';
 import { fakeContentManager } from './fake-content';
 import { fakeSupabase } from './fake-supabase';
@@ -49,6 +50,7 @@ export function renderApp(db: LocalDatabase, path: string, supabase = fakeSupaba
   const content = fakeContentManager(db);
   const outdated = createOutdatedStore({ storage: memoryStorage(), window: undefined });
   const syncNow = vi.fn();
+  const waitingLink = createWaitingLink(memoryStorage());
   const router = createAppRouter(
     {
       db,
@@ -58,10 +60,21 @@ export function renderApp(db: LocalDatabase, path: string, supabase = fakeSupaba
       content: content.manager,
       outdated,
       syncNow,
+      waitingLink,
     },
     { history: createMemoryHistory({ initialEntries: [path] }) },
   );
   const uiStore = createUiStore();
   render(<App router={router} queryClient={createQueryClient()} uiStore={uiStore} />);
-  return { router, supabase, signInProblems, sessionStatus, content, outdated, uiStore, syncNow };
+  return {
+    router,
+    supabase,
+    signInProblems,
+    sessionStatus,
+    content,
+    outdated,
+    uiStore,
+    syncNow,
+    waitingLink,
+  };
 }

@@ -6,6 +6,7 @@ import type { SignInProblemStore } from './auth/sign-in-problem';
 import type { ContentManager } from './content/content-manager';
 import type { OutdatedStore } from './content/outdated-store';
 import { routeTree } from './routeTree.gen';
+import type { WaitingLink } from './share-link/waiting-link';
 
 /** What every route can reach. Loaders and guards read the local database, never the network. */
 export type RouterContext = {
@@ -19,6 +20,8 @@ export type RouterContext = {
   outdated: OutdatedStore;
   /** Asks for a metadata sync now, after an online RPC changed access on the server. */
   syncNow: () => void;
+  /** The share link this tab opened, until its document does. */
+  waitingLink: WaitingLink;
 };
 
 export function createAppRouter(context: RouterContext, options: { history?: RouterHistory } = {}) {

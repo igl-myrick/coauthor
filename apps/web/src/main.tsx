@@ -15,6 +15,7 @@ import { createContentManager } from './content/content-manager';
 import { createOutdatedStore } from './content/outdated-store';
 import { createQueryClient } from './query-client';
 import { createAppRouter } from './router';
+import { createWaitingLink, tabStorage } from './share-link/waiting-link';
 import { createSupabase, readSupabaseConfig } from './supabase';
 import { startSync } from './sync/start-sync';
 
@@ -51,6 +52,7 @@ const router = createAppRouter({
   content,
   outdated,
   syncNow,
+  waitingLink: createWaitingLink(tabStorage()),
 });
 
 startAuthSession(supabase, db, {

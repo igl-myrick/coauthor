@@ -17,14 +17,15 @@ export const Route = createFileRoute('/sign-in')({
     };
   },
   // A signed-in user is sent home, unless their session ended (they are signing in again)
-  // or the provider just sent them back here; once the session is theirs, they go home.
+  // or the provider just sent them back here; once the session is theirs, they go home, or to
+  // the share link that brought them here.
   beforeLoad: async ({ context, search }) => {
     if ((await signedInUserId(context.db)) === undefined) return;
     const { hasSession } = context.sessionStatus.getState();
     const returning = search.code !== undefined || search.error_description !== undefined;
     if (hasSession === true || (hasSession === null && !returning)) {
       // eslint-disable-next-line @typescript-eslint/only-throw-error -- TanStack Router's redirect is thrown by design
-      throw redirect({ to: '/' });
+      throw redirect({ to: context.waitingLink.read() === null ? '/' : '/share' });
     }
   },
   component: SignInPage,
