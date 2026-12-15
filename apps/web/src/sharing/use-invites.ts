@@ -1,7 +1,7 @@
 import type { Invite, ProfileSearchResult, Uuid } from '@coauthor/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouteContext } from '@tanstack/react-router';
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { useHasSession } from '../auth/session-status';
 import { useOnline } from '../net/use-online';
 import type { SharedRole } from './AddPeople';
@@ -67,9 +67,14 @@ export function useInvites({
     retry: false,
   });
 
-  const reload = () => {
-    void queryClient.invalidateQueries({ queryKey: invitesKey(userId, documentId) });
-  };
+  // A first load still running is stopped first: invalidating would reuse it, and its answer
+  // may predate the change this reload is for.
+  const reload = useCallback(() => {
+    const queryKey = invitesKey(userId, documentId);
+    void queryClient
+      .cancelQueries({ queryKey })
+      .then(() => queryClient.invalidateQueries({ queryKey }));
+  }, [queryClient, userId, documentId]);
 
   // An accepted invite shows here as a new collaborator: the list is out of date then. So it
   // is once a new document reaches the server. First loads don't count as changes.
@@ -84,9 +89,9 @@ export function useInvites({
     const peopleChanged = before.people !== '' && before.people !== people;
     const justSynced = before.documentSynced === false && documentSynced === true;
     if (peopleChanged || justSynced) {
-      void queryClient.invalidateQueries({ queryKey: invitesKey(userId, documentId) });
+      reload();
     }
-  }, [people, documentSynced, queryClient, userId, documentId]);
+  }, [people, documentSynced, reload]);
 
   const withAccess = collaborators
     .filter((entry) => entry.syncState !== 'conflict')

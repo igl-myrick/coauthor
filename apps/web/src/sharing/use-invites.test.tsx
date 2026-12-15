@@ -248,6 +248,53 @@ test('inviting returns invited and reloads the list', async () => {
   expect(t.syncNow).not.toHaveBeenCalled();
 });
 
+test('an invite made while the list first loads still shows', async () => {
+  let finishFirst: (rows: InviteRow[]) => void = () => undefined;
+  let loads = 0;
+  const t = await setup({
+    rpcs: {
+      list_invites: () =>
+        ++loads === 1
+          ? new Promise((resolve) => {
+              finishFirst = resolve;
+            })
+          : [inviteFor('ana@example.com')],
+      create_invite: () => ({ kind: 'invite', invite_id: uuidv7() }),
+    },
+  });
+  await waitFor(() => {
+    expect(loads).toBe(1);
+  });
+  await act(() => t.invites().invite('ana@example.com', 'viewer'));
+  // The first load answers late, with the list as it was before the invite.
+  act(() => {
+    finishFirst([]);
+  });
+  await settle();
+  expect(t.emails()).toEqual(['ana@example.com']);
+});
+
+test('a revoke during a reload stays revoked', async () => {
+  const [ana, cy] = [inviteFor('ana@example.com'), inviteFor('cy@example.com')];
+  let loads = 0;
+  const t = await setup({
+    rpcs: { list_invites: () => (++loads === 1 ? [ana, cy] : new Promise(() => undefined)) },
+  });
+  await waitFor(() => {
+    expect(t.emails()).toHaveLength(2);
+  });
+  // A collaborator appears: the list reloads, and that load is still running.
+  t.set({ collaborators: [self, collaborator()] });
+  await waitFor(() => {
+    expect(loads).toBe(2);
+  });
+  const first = t.invites().pending[0];
+  if (first === undefined) throw new Error('no invite');
+  await act(() => t.invites().revoke(first));
+  await settle();
+  expect(t.emails()).toEqual(['cy@example.com']);
+});
+
 test('inviting someone with an account returns added, closes their old invite and syncs', async () => {
   const old = inviteFor('ana@example.com');
   const t = await setup({
