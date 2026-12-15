@@ -7,3 +7,4 @@ supabase/.temp
 PLY.md
 supabase/config.jsonc
 apps/web/src/routeTree.gen.ts
+.claude/worktrees

@@ -4,7 +4,7 @@ Status: draft for maintainer approval · 2026-12-04 · builder check answered 20
 
 This is the build order for the rest of V1: which milestones come in which order, what each one delivers, and the tasks inside each one. It also records the product decisions made while planning it (content schema, import/export, deployment). It builds on `CLAUDE.md` and the architecture spec (`docs/superpowers/specs/2026-12-01-domain-model-and-database-design.md`, "the spec") and repeats neither. Terms follow `GLOSSARY.md`.
 
-Each task below becomes its own implementation plan (`docs/superpowers/plans/`) and its own worktree and branch when it starts, per `CLAUDE.md`. This document does not replace those plans; it says what they are and in what order.
+Each task below becomes its own implementation plan (`docs/superpowers/plans/`) and its own branch when it starts, per `CLAUDE.md`. This document does not replace those plans; it says what they are and in what order.
 
 Decisions marked **(call)** were made by the plan's author, not the maintainer; flag any you want changed.
 
