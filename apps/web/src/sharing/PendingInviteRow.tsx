@@ -1,25 +1,19 @@
 import type { Invite } from '@coauthor/shared';
 import { Ellipsis } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { Avatar } from '../people/Avatar';
 import { Menu } from '../shell/Menu';
 import { inviteMessage } from './invite-message';
 import { inviteFailure, isExpired } from './invites';
 import { ROLE_LABELS } from './role-words';
+import { shortDate } from './short-date';
+import { useCopied } from './use-copied';
 import type { Invites } from './use-invites';
-
-const COPIED_FOR_MS = 2000;
 
 /** `Expires Jan 14`, with the year when it isn't this one, or `Expired`. */
 function expiryText(invite: Invite, now: Date): string {
   if (isExpired(invite, now)) return 'Expired';
-  const at = new Date(invite.expiresAt);
-  const day = new Intl.DateTimeFormat(undefined, {
-    month: 'short',
-    day: 'numeric',
-    ...(at.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
-  }).format(at);
-  return `Expires ${day}`;
+  return `Expires ${shortDate(invite.expiresAt, now)}`;
 }
 
 /**
@@ -45,21 +39,10 @@ export function PendingInviteRow({
   const { email, role } = invite;
   const emailId = useId();
   const [failure, setFailure] = useState<string | null>(null);
-  // Each copy is a new object, so copying again restarts the wait.
-  const [copied, setCopied] = useState<object | null>(null);
+  const [copied, markCopied] = useCopied();
   const [uncopied, setUncopied] = useState<string | null>(null);
   const busy = useRef(false);
   const expired = isExpired(invite, new Date());
-
-  useEffect(() => {
-    if (copied === null) return;
-    const timer = setTimeout(() => {
-      setCopied(null);
-    }, COPIED_FOR_MS);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [copied]);
 
   /** Runs one action at a time; a failure shows in the row. */
   const run = async (action: () => Promise<void>, failed: (error: unknown) => string) => {
@@ -87,7 +70,7 @@ export function PendingInviteRow({
     try {
       // Missing outside a secure context, whatever its type says: that throws here too.
       await navigator.clipboard.writeText(message);
-      setCopied({});
+      markCopied();
       announce(`Copied the message for ${email}`);
     } catch (error) {
       console.warn('Copying the invite message failed', error);
@@ -137,7 +120,7 @@ export function PendingInviteRow({
               void (expired ? inviteAgain() : copy());
             }}
           >
-            {expired ? 'Invite again' : copied !== null ? 'Copied' : 'Copy message'}
+            {expired ? 'Invite again' : copied ? 'Copied' : 'Copy message'}
           </button>
           <Menu
             label={`More actions for ${email}`}
