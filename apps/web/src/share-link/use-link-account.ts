@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { useHasSession } from '../auth/session-status';
 import { useKeyedLiveQuery } from '../data/use-keyed-live-query';
 import { useOnline } from '../net/use-online';
+import { askSessionUntilKnown } from './ask-session';
 
 /** The account a share link would give access to. */
 export type LinkAccount = { id: Uuid; name: string | null; email: string | null };
@@ -21,8 +22,8 @@ function nameOf({ user_metadata: metadata }: User): string | null {
 /**
  * The account to name before a share link opens: the Supabase session's user, since the
  * server gives that one access, and the local profile may not be here yet. `undefined` while
- * unknown, which includes a session that isn't (yet) the device's user, `userId`. Offline
- * without a session, the local profile stands in.
+ * unknown, which includes a session that isn't (yet) the device's user, `userId`. Offline, the
+ * local profile stands in.
  */
 export function useLinkAccount(userId: Uuid): LinkAccount | undefined {
   const { supabase, db } = useRouteContext({ from: '__root__' });
@@ -34,17 +35,14 @@ export function useLinkAccount(userId: Uuid): LinkAccount | undefined {
   ]);
 
   useEffect(() => {
-    if (hasSession !== true) return;
-    let cancelled = false;
-    void supabase.auth.getSession().then(({ data: { session } }) => {
-      if (cancelled || session === null) return;
+    // Offline, asking could start a token refresh that fails, and Supabase then waits a minute.
+    if (hasSession !== true || !online) return;
+    return askSessionUntilKnown(supabase, (session) => {
+      if (session === 'none') return;
       const { user } = session;
       setAccount({ id: user.id, name: nameOf(user), email: user.email ?? null });
     });
-    return () => {
-      cancelled = true;
-    };
-  }, [supabase, hasSession, userId]);
+  }, [supabase, online, hasSession, userId]);
 
   if (account?.id === userId) return account;
   if (online || profile === undefined) return undefined;

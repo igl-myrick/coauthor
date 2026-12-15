@@ -1,3 +1,4 @@
+import type { Uuid } from '@coauthor/shared';
 import type { LocalDatabase } from '@coauthor/sync';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createRouter, type RouterHistory } from '@tanstack/react-router';
@@ -22,6 +23,11 @@ export type RouterContext = {
   syncNow: () => void;
   /** The share link this tab opened, until its document does. */
   waitingLink: WaitingLink;
+  /**
+   * Supabase has the device's user's session after all, once the session had ended in this
+   * tab: syncing and open documents carry on, as after a sign-in.
+   */
+  onSessionBack: (userId: Uuid) => void;
 };
 
 export function createAppRouter(context: RouterContext, options: { history?: RouterHistory } = {}) {

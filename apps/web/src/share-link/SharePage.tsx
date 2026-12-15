@@ -1,11 +1,11 @@
 import type { Uuid } from '@coauthor/shared';
-import { isAuthRetryableFetchError } from '@supabase/supabase-js';
 import { Link, useRouteContext, useRouter } from '@tanstack/react-router';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useHasSession } from '../auth/session-status';
 import { useSignOut } from '../auth/use-sign-out';
 import { useOnline } from '../net/use-online';
 import { Arriving } from './Arriving';
+import { askSession, askSessionUntilKnown } from './ask-session';
 import { openShareLink } from './open-link';
 import { useLinkAccount } from './use-link-account';
 import '../auth/SignInPage.css';
@@ -78,7 +78,9 @@ function OpenSharedDocument({
   userId: Uuid;
   onDead: (token: string) => void;
 }) {
-  const { supabase, sessionStatus, syncNow, waitingLink } = useRouteContext({ from: '__root__' });
+  const { supabase, sessionStatus, syncNow, waitingLink, onSessionBack } = useRouteContext({
+    from: '__root__',
+  });
   const router = useRouter();
   const online = useOnline();
   const hasSession = useHasSession();
@@ -98,18 +100,19 @@ function OpenSharedDocument({
       return;
     }
     if (hasSession !== false) return;
-    let cancelled = false;
-    void (async () => {
-      const session = wasOffline.current ? (await supabase.auth.getSession()).data.session : null;
-      if (cancelled) return;
-      wasOffline.current = false;
-      if (session === null) await router.navigate({ to: '/sign-in', replace: true });
-      else sessionStatus.setState({ hasSession: true });
-    })();
-    return () => {
-      cancelled = true;
+    const toSignIn = () => {
+      void router.navigate({ to: '/sign-in', replace: true });
     };
-  }, [online, hasSession, supabase, sessionStatus, router]);
+    if (!wasOffline.current) {
+      toSignIn();
+      return;
+    }
+    return askSessionUntilKnown(supabase, (session) => {
+      wasOffline.current = false;
+      if (session !== 'none' && session.user.id === userId) onSessionBack(userId);
+      else toSignIn();
+    });
+  }, [online, hasSession, userId, supabase, onSessionBack, router]);
 
   const endSession = () => {
     // Not checked again: Supabase may still hold the session the server refused. Saying it
@@ -121,13 +124,16 @@ function OpenSharedDocument({
   /** Whether the document is on its way; a `false` leaves the page ready for another press. */
   const open = async (): Promise<boolean> => {
     // Another tab may have switched accounts since this page named one.
-    const { data, error } = await supabase.auth.getSession();
-    if (data.session === null) {
-      if (isAuthRetryableFetchError(error)) setFailure('failed');
-      else endSession();
+    const session = await askSession(supabase);
+    if (session === 'unreachable') {
+      setFailure('failed');
       return false;
     }
-    if (data.session.user.id !== userId) {
+    if (session === 'none') {
+      endSession();
+      return false;
+    }
+    if (session.user.id !== userId) {
       await router.invalidate();
       return false;
     }
@@ -159,7 +165,8 @@ function OpenSharedDocument({
   };
 
   if (online && (hasSession !== true || account === undefined)) {
-    return <p role="status">Loading…</p>;
+    // Asking Supabase again can take a minute (`askSession`).
+    return <p role="status">{hasSession === false ? 'Reconnecting…' : 'Loading…'}</p>;
   }
 
   const name = account?.name ?? account?.email ?? null;

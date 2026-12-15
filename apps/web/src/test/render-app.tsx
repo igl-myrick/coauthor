@@ -1,5 +1,5 @@
 import { createLocalDatabase, type LocalDatabase } from '@coauthor/sync';
-import { uuidv7 } from '@coauthor/shared';
+import { uuidv7, type Uuid } from '@coauthor/shared';
 import { createMemoryHistory } from '@tanstack/react-router';
 import { render } from '@testing-library/react';
 import { vi } from 'vitest';
@@ -51,6 +51,9 @@ export function renderApp(db: LocalDatabase, path: string, supabase = fakeSupaba
   const outdated = createOutdatedStore({ storage: memoryStorage(), window: undefined });
   const syncNow = vi.fn();
   const waitingLink = createWaitingLink(memoryStorage());
+  const onSessionBack = vi.fn<(userId: Uuid) => void>(() => {
+    sessionStatus.setState({ hasSession: true });
+  });
   const router = createAppRouter(
     {
       db,
@@ -61,6 +64,7 @@ export function renderApp(db: LocalDatabase, path: string, supabase = fakeSupaba
       outdated,
       syncNow,
       waitingLink,
+      onSessionBack,
     },
     { history: createMemoryHistory({ initialEntries: [path] }) },
   );
@@ -76,5 +80,6 @@ export function renderApp(db: LocalDatabase, path: string, supabase = fakeSupaba
     uiStore,
     syncNow,
     waitingLink,
+    onSessionBack,
   };
 }

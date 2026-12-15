@@ -2,6 +2,7 @@ import '@fontsource-variable/inter';
 import 'ply-css/dist/css/ply.min.css';
 // After ply: same specificity as ply's :root, so order decides.
 import './theme/theme.css';
+import type { Uuid } from '@coauthor/shared';
 import { createLocalDatabase } from '@coauthor/sync';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -44,6 +45,18 @@ const syncWorker = startSync(db, supabase);
 const syncNow = () => {
   void syncWorker?.syncNow();
 };
+/** The device's user has a live session: after a sign-in, or once an ended one is back. */
+const onSignedIn = (userId: Uuid) => {
+  signInProblems.setState({ problem: null });
+  sessionStatus.setState({ hasSession: true });
+  // A run now, which also ends a pause from an expired session.
+  syncNow();
+  // Connects this user's open documents, including any paused for want of a token, and
+  // closes any opened for someone else.
+  contentAuth.onSignedIn(userId);
+  // Re-run the route guards: the sign-in page sends a now signed-in user home.
+  void router.invalidate();
+};
 const router = createAppRouter({
   db,
   supabase,
@@ -53,20 +66,11 @@ const router = createAppRouter({
   outdated,
   syncNow,
   waitingLink: createWaitingLink(tabStorage()),
+  onSessionBack: onSignedIn,
 });
 
 startAuthSession(supabase, db, {
-  onSignedIn: (userId) => {
-    signInProblems.setState({ problem: null });
-    sessionStatus.setState({ hasSession: true });
-    // A run now, which also ends a pause from an expired session.
-    syncNow();
-    // Connects this user's open documents, including any paused for want of a token, and
-    // closes any opened for someone else.
-    contentAuth.onSignedIn(userId);
-    // Re-run the route guards: the sign-in page sends a now signed-in user home.
-    void router.invalidate();
-  },
+  onSignedIn,
   onSignInFailed: (problem, cause) => {
     signInProblems.setState({ problem });
     console.warn('Sign-in did not open the app', cause);

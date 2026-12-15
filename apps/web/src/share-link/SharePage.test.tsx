@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { uuidv7, type Uuid } from '@coauthor/shared';
 import { bindUser, renameDocument, signedInUserId, type LocalDatabase } from '@coauthor/sync';
-import type { Session } from '@supabase/supabase-js';
+import { AuthRetryableFetchError, type Session } from '@supabase/supabase-js';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { fakeSupabase } from '../test/fake-supabase';
@@ -240,6 +240,69 @@ test('back online with a session that really ended, goes to sign-in', async () =
   setOnline(true);
   await waitFor(() => {
     expect(path()).toBe('/sign-in');
+  });
+});
+
+/** What Supabase answers for a while after a token refresh that couldn't reach it. */
+const unreachable = {
+  data: { session: null },
+  error: new AuthRetryableFetchError('Failed to fetch', 0),
+} as never;
+
+test('back online before Supabase can be reached, keeps asking, then carries on as signed in', async () => {
+  setOnline(false);
+  const { supabase, setSession, path, onSessionBack } = await open({
+    session: null,
+    hasSession: false,
+  });
+  await openButton();
+  supabase.auth.getSession.mockResolvedValue(unreachable);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  setOnline(true);
+  await act(() => vi.advanceTimersByTimeAsync(20_000));
+  expect(path()).toBe('/share');
+  expect(screen.getByText('Reconnecting…')).toBeDefined();
+  expect(onSessionBack).not.toHaveBeenCalled();
+
+  setSession(sessionOf(userId));
+  await act(() => vi.advanceTimersByTimeAsync(6_000));
+  vi.useRealTimers();
+  expect((await openButton()).disabled).toBe(false);
+  expect(screen.getByText("You're signed in as Ben Okafor")).toBeDefined();
+  expect(onSessionBack).toHaveBeenCalledExactlyOnceWith(userId);
+});
+
+test('a token that expired offline while the app was running is asked about again', async () => {
+  const { supabase, setSession, sessionStatus } = await open({ hasSession: null });
+  await screen.findByText('Loading…');
+  supabase.auth.getSession.mockResolvedValue(unreachable);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  act(() => {
+    sessionStatus.setState({ hasSession: true });
+  });
+  await act(() => vi.advanceTimersByTimeAsync(6_000));
+  expect(screen.getByText('Loading…')).toBeDefined();
+  setSession(sessionOf(userId));
+  await act(() => vi.advanceTimersByTimeAsync(6_000));
+  vi.useRealTimers();
+  expect(await screen.findByText("You're signed in as Ben Okafor")).toBeDefined();
+});
+
+test.each([
+  ["can't be reached", () => Promise.resolve(unreachable)],
+  ['throws', () => Promise.reject(new Error('storage failed'))],
+])('when Supabase %s at the press, it can be pressed again', async (_, answer) => {
+  const { supabase, redeemed, path } = await open();
+  await openButton();
+  supabase.auth.getSession.mockImplementationOnce(answer);
+  await press();
+  expect((await screen.findByRole('alert')).textContent).toBe(
+    "Couldn't open the document. Try again.",
+  );
+  expect(path()).toBe('/share');
+  await press();
+  await waitFor(() => {
+    expect(redeemed()).toEqual([TOKEN]);
   });
 });
 
