@@ -92,6 +92,10 @@ test("a link opened in a second tab doesn't wait for the interval", async ({ bro
     await signIn(pageA, ana);
     const { url } = await shareByLink(pageA, title);
 
+    // Right after the first tab's own sync, so its next one is too far off to be what brings the
+    // document. Nothing is happening there by now, so this one is the interval's.
+    await firstTab.waitForResponse('**/rest/v1/rpc/pull_changes', { timeout: ONE_SYNC });
+
     const secondTab = await contextB.newPage();
     await secondTab.goto(url);
     await secondTab.getByRole('button', { name: 'Open document' }).click();
