@@ -8,11 +8,13 @@ import {
   INVITE_ROW_KEYS,
   type InviteRow,
   PROFILE_ROW_KEYS,
+  SHARE_LINK_ROW_KEYS,
+  type ShareLinkRow,
 } from '@coauthor/shared';
 import { describe, expect, it } from 'vitest';
 import { asUser, createUser, seedDocument, seedGrant, sql, uniqueEmail } from './harness';
 import { pullAllAs } from './mutations';
-import { createInvite } from './rpcs';
+import { createInvite, createLink } from './rpcs';
 
 const sortedKeys = (row: object | undefined) => Object.keys(row ?? {}).sort();
 
@@ -54,5 +56,19 @@ describe('wire format', () => {
     expect(sortedKeys(granted)).toEqual(['grant_id', 'kind']);
     expect(rows).toHaveLength(1);
     expect(sortedKeys(rows[0]?.i)).toEqual([...INVITE_ROW_KEYS].sort());
+  });
+
+  it('share links match their shared type', async () => {
+    const owner = await createUser();
+    const { docId } = await seedDocument(owner);
+    await createLink(owner, docId, 'viewer');
+
+    const rows = await asUser(
+      owner,
+      (tx) => tx<{ l: ShareLinkRow }[]>`select public.list_share_links(${docId}) as l`,
+    );
+
+    expect(rows).toHaveLength(1);
+    expect(sortedKeys(rows[0]?.l)).toEqual([...SHARE_LINK_ROW_KEYS].sort());
   });
 });
