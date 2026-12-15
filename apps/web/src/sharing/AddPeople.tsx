@@ -1,8 +1,10 @@
 import type { ProfileSearchResult, Role, Uuid } from '@coauthor/shared';
 import { NotSignedInError, shareDocument, type LocalDatabase } from '@coauthor/sync';
 import { useRouter } from '@tanstack/react-router';
+import { ChevronDown } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Avatar } from '../people/Avatar';
+import { Menu } from '../shell/Menu';
 import type { CollaboratorEntry } from './collaborators';
 import { useProfileSearch } from './profile-search';
 import { SHARED_ROLE_OPTIONS } from './role-words';
@@ -50,7 +52,6 @@ export function AddPeople({
   announce: (text: string) => void;
 }) {
   const [text, setText] = useState('');
-  const [role, setRole] = useState<SharedRole>('editor');
   const [adding, setAdding] = useState<Uuid | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const router = useRouter();
@@ -60,7 +61,6 @@ export function AddPeople({
   const search = useProfileSearch(userId, text);
   const searching = useDelayedFlag(search.status === 'loading' || search.stale, SEARCHING_AFTER_MS);
   const fieldId = useId();
-  const roleId = useId();
   const disabled = search.availability !== 'available';
   const stateOf = new Map(collaborators.map((entry) => [entry.principalId, entry.syncState]));
 
@@ -75,7 +75,7 @@ export function AddPeople({
     }
   }, [disabled]);
 
-  const add = async (person: ProfileSearchResult) => {
+  const add = async (person: ProfileSearchResult, role: SharedRole) => {
     if (busy.current) return;
     busy.current = true;
     setAdding(person.id);
@@ -125,23 +125,6 @@ export function AddPeople({
             }}
           />
         </div>
-        <div>
-          <label htmlFor={roleId}>Role</label>
-          <select
-            id={roleId}
-            value={role}
-            disabled={disabled}
-            onChange={(event) => {
-              setRole(event.target.value as SharedRole);
-            }}
-          >
-            {SHARED_ROLE_OPTIONS.map(({ value, label }) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </div>
       </div>
       {failure !== null && (
         <p role="alert" className="share-dialog-note" data-tone="danger">
@@ -166,17 +149,27 @@ export function AddPeople({
                   <span className="share-dialog-person-email">{person.email}</span>
                 </span>
                 {state === undefined ? (
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    aria-label={`Add ${person.displayName}`}
-                    disabled={adding !== null || search.stale}
-                    onClick={() => {
-                      void add(person);
-                    }}
-                  >
-                    Add
-                  </button>
+                  <Menu
+                    label={`Add ${person.displayName} as`}
+                    buttonLabel={`Add ${person.displayName}`}
+                    button={
+                      <>
+                        Add
+                        <ChevronDown size={16} strokeWidth={1.75} aria-hidden />
+                      </>
+                    }
+                    buttonClassName="btn btn-sm share-dialog-add"
+                    // The person being added keeps an enabled button, where the menu returns
+                    // focus; a second choice is ignored while the add runs.
+                    buttonDisabled={search.stale || (adding !== null && adding !== person.id)}
+                    entries={SHARED_ROLE_OPTIONS.map(({ value }) => ({
+                      kind: 'item' as const,
+                      label: `Add as ${value}`,
+                      onSelect: () => {
+                        void add(person, value);
+                      },
+                    }))}
+                  />
                 ) : state === 'conflict' ? (
                   <span className="share-dialog-person-state" data-tone="danger">
                     Not saved

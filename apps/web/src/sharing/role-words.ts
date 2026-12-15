@@ -21,7 +21,7 @@ export function roleWithArticle(role: SharedRole): string {
   return WITH_ARTICLE[role];
 }
 
-/** The roles a collaborator can be given, in the order selects list them. */
+/** The roles a collaborator can be given, in the order the role menus list them. */
 export const SHARED_ROLE_OPTIONS: readonly { value: SharedRole; label: string }[] = [
   { value: 'editor', label: 'Editor' },
   { value: 'commenter', label: 'Commenter' },

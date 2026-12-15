@@ -68,6 +68,7 @@ export function Menu({
   buttonRef: externalButtonRef,
   buttonTabIndex,
   buttonTitle,
+  buttonDisabled = false,
 }: {
   /** The menu's and the button's accessible name. */
   label: string;
@@ -87,6 +88,8 @@ export function Menu({
   buttonTabIndex?: number;
   /** A tooltip for an icon-only button, in the same words as its name (design system §3.7). */
   buttonTitle?: string;
+  /** Disables the button; an open menu closes. */
+  buttonDisabled?: boolean;
 }) {
   const layout = useLayout();
   const menuId = useId();
@@ -110,6 +113,11 @@ export function Menu({
   useEffect(() => {
     if (active !== null) itemRefs.current[active]?.focus();
   }, [active]);
+
+  // Disabled while open (the share dialog's Add, when its results go stale): it closes, and
+  // stays closed when the button is enabled again. Set during render, React's pattern for
+  // state that follows a prop.
+  if (buttonDisabled && active !== null) setActive(null);
 
   // Before paint, so the popover never shows at the window's corner first.
   useLayoutEffect(() => {
@@ -251,6 +259,7 @@ export function Menu({
         ref={setButton}
         tabIndex={buttonTabIndex}
         title={buttonTitle}
+        disabled={buttonDisabled}
         type="button"
         className={buttonClassName}
         aria-label={buttonLabel ?? label}

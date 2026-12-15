@@ -118,6 +118,7 @@ test('a just-added person shows their search name until the profile arrives', as
     target: { value: 'ana' },
   });
   fireEvent.click(await screen.findByRole('button', { name: 'Add Ana' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Add as editor' }));
   await waitFor(() => {
     expect(within(rowOf('Ana')).getByText('Editor')).toBeTruthy();
   });
