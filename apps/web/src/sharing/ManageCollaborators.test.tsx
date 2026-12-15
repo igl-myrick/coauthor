@@ -12,6 +12,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { fakeSupabase } from '../test/fake-supabase';
 import { installMatchMedia } from '../test/match-media';
+import { openShareLinks, shareLinkRow } from '../test/open-share-dialog';
 import { renderApp, testDatabase } from '../test/render-app';
 
 let db: LocalDatabase;
@@ -397,3 +398,33 @@ test('the transfer confirmation goes when the user stops being the owner', async
     false,
   );
 });
+
+const LINK_WARNING =
+  'A share link to this document still works, so Ana Diaz could join again. Revoke the link too to prevent that.';
+
+test('revoking a person warns about a share link that still works', async () => {
+  await seedPeople();
+  await openShareLinks(db, documentId, [shareLinkRow(documentId, { days: null })]);
+  await screen.findByRole('list', { name: 'Share links' });
+  expect((await askToRevoke('Ana Diaz')).textContent).toContain(LINK_WARNING);
+});
+
+test.each(['expired', 'not loaded'])(
+  'revoking a person says nothing of a share link when it is %s',
+  async (kind) => {
+    await seedPeople();
+    const { calls } = await openShareLinks(
+      db,
+      documentId,
+      [shareLinkRow(documentId, { days: -1 })],
+      kind === 'expired' ? {} : { list_share_links: () => new Promise(() => undefined) },
+    );
+    await waitFor(() => {
+      expect(calls('list_share_links')).toHaveLength(1);
+    });
+    await within(await screen.findByRole('list', { name: 'People with access' })).findByText(
+      'Ana Diaz',
+    );
+    expect((await askToRevoke('Ana Diaz')).textContent).not.toContain('share link');
+  },
+);
