@@ -59,7 +59,10 @@ async function profile(id: Uuid, displayName: string, overrides: Partial<Profile
 async function open(search: ProfileSearchRow[] = []) {
   const supabase = fakeSupabase();
   supabase.rpc.mockImplementation(((name: string) =>
-    Promise.resolve({ data: name === 'search_profiles' ? search : 0, error: null })) as never);
+    Promise.resolve({
+      data: name === 'search_profiles' ? search : name === 'list_invites' ? [] : 0,
+      error: null,
+    })) as never);
   const app = renderApp(db, '/', supabase);
   act(() => {
     app.uiStore.getState().openShare(documentId);
