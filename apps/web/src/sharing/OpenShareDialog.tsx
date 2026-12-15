@@ -15,6 +15,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { leaveAndGo } from './leave';
 import { leaveMayLoseEdits } from './leave-risk';
 import { LeaveSection } from './LeaveSection';
+import { PendingInvites } from './PendingInvites';
 import { useOpenConnectionState } from './use-open-connection';
 import { useDocumentCollaborators } from './collaborators';
 import { useAnnouncement } from './use-announcement';
@@ -125,6 +126,9 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
     }
   };
 
+  const searchField = () =>
+    dialogRef.current?.querySelector<HTMLElement>('input[type="search"]') ?? null;
+
   return (
     // The backdrop click is a pointer shortcut; Escape and the Close button do the same.
     <dialog
@@ -204,12 +208,19 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
                   onRevoke: (name, revoke) => {
                     setConfirming({ kind: 'revoke', name, revoke });
                   },
-                  searchField: () =>
-                    dialogRef.current?.querySelector<HTMLElement>('input[type="search"]') ?? null,
+                  searchField,
                 }
               : null
           }
         />
+        {owner && (
+          <PendingInvites
+            invites={invites}
+            title={document.title}
+            announce={announce}
+            searchField={searchField}
+          />
+        )}
         {role !== null && role !== undefined && role !== 'owner' && (
           <LeaveSection
             onLeave={() => {

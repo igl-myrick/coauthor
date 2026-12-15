@@ -50,7 +50,11 @@ export function useInvites({
   const queryClient = useQueryClient();
   const online = useOnline();
   const hasSession = useHasSession();
-  const canChange = owner && online && hasSession !== false;
+  // The user's role and the collaborators are read separately, so a transfer can reach the
+  // collaborators first: then, too, the list is no longer theirs to ask for.
+  const own = collaborators.find((entry) => entry.principalId === userId);
+  const isOwner = owner && (own === undefined || own.role === 'owner');
+  const canChange = isOwner && online && hasSession !== false;
 
   // The Supabase client is one per app and never changes what a query returns, so it is not
   // part of the key.
@@ -125,7 +129,7 @@ export function useInvites({
   };
 
   const status =
-    !owner || (result.data === undefined && !canChange)
+    !isOwner || (result.data === undefined && !canChange)
       ? 'none'
       : result.data !== undefined
         ? 'ready'
