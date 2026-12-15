@@ -1,0 +1,4 @@
+/* The page a share link opens: the sign-in card (SignInPage.css), with notes after its buttons. */
+.share-page-note {
+  margin-block: var(--ply-space) 0;
+}

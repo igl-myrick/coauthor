@@ -11,8 +11,8 @@ function unsyncedMessage(count: number): string {
 }
 
 /**
- * Signs this device, whose user is `userId`, out (`signOut` in `session.ts`), then lets the signed-in guard send the
- * tab to sign-in. `message` says why it didn't, when it didn't.
+ * Signs this device, whose user is `userId`, out (`signOut` in `session.ts`), then lets the
+ * route's guard send the tab to sign-in. `message` says why it didn't, when it didn't.
  */
 export function useSignOut(userId: Uuid): {
   signOut: () => Promise<void>;
@@ -29,7 +29,7 @@ export function useSignOut(userId: Uuid): {
     setPending(true);
     try {
       await signOutDevice(supabase, db, content, userId);
-      // The signed-in guard now finds no user and sends this tab to sign-in.
+      // The route's guard now finds no user and sends this tab to sign-in.
       await router.invalidate();
     } catch (error) {
       setMessage(

@@ -181,8 +181,10 @@
   margin-block-start: var(--ply-space-sm);
 }
 
-.share-dialog-link-url {
+/* The element too: ply styles input[type="text"], which beats a class alone. */
+input.share-dialog-link-url {
   width: 100%;
+  border-radius: var(--ply-radius-lg);
   font-size: 0.875rem;
 }
 
@@ -289,4 +291,15 @@
 
 .share-dialog[data-layout='phone'] .share-dialog-link-more {
   min-width: 44px;
+}
+
+/* One small button: it stays beside the link's text instead of taking a line of its own. */
+.share-dialog[data-layout='phone']
+  .share-dialog-person-controls:has(> .menu:only-child .share-dialog-link-more) {
+  flex-basis: auto;
+  padding-inline-start: 0;
+}
+
+.share-dialog[data-layout='phone'] .share-dialog-person:has(.share-dialog-link-more) {
+  flex-wrap: nowrap;
 }
