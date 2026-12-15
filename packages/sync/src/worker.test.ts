@@ -64,6 +64,12 @@ function gate(): { wait: Promise<void>; open: () => void } {
   return { wait, open };
 }
 
+/** Waits until `holder` has the lock and has finished the run that start begins. */
+async function settled(holder: SyncWorker, pulled: unknown[]): Promise<void> {
+  await vi.waitFor(() => expect(pulled.length).toBeGreaterThan(0));
+  await holder.syncNow();
+}
+
 describe('lock', () => {
   it('only the lock holder runs', async () => {
     const locks = fakeLocks();
@@ -95,6 +101,85 @@ describe('lock', () => {
     const pulledByFirst = firstTransport.pulled.length;
     await vi.waitFor(() => expect(secondTransport.pulled.length).toBeGreaterThan(0));
     expect(firstTransport.pulled).toHaveLength(pulledByFirst);
+  });
+
+  it('syncNow without the lock makes the holder run', async () => {
+    const locks = fakeLocks();
+    const firstTransport = fakeTransport();
+    const secondTransport = fakeTransport();
+    const first = worker(firstTransport, { locks, intervalMs: NEVER });
+    const second = worker(secondTransport, { locks, intervalMs: NEVER });
+    first.start();
+    second.start();
+    await settled(first, firstTransport.pulled);
+    const before = firstTransport.pulled.length;
+
+    await second.syncNow();
+
+    await vi.waitFor(() => expect(firstTransport.pulled).toHaveLength(before + 1));
+    await sleep(50);
+    expect(firstTransport.pulled).toHaveLength(before + 1);
+    expect(secondTransport.pulled).toEqual([]);
+  });
+
+  it("a request from another worker ends the holder's pause", async () => {
+    await renameDocument(db, docId, 'Renamed');
+    const locks = fakeLocks();
+    let authorized = false;
+    const transport = fakeTransport({
+      push: (batch) =>
+        authorized ? Promise.resolve(acceptAll(batch)) : Promise.reject(new SyncAuthError()),
+    });
+    const first = worker(transport, { locks, intervalMs: 30 });
+    const second = worker(fakeTransport(), { locks, intervalMs: NEVER });
+    first.start();
+    second.start();
+    await vi.waitFor(() => expect(first.lastError).toBeInstanceOf(SyncAuthError));
+
+    authorized = true;
+    await second.syncNow();
+
+    // More than the one run asked for: the interval works again too.
+    await vi.waitFor(() => expect(transport.pulled.length).toBeGreaterThan(2));
+    expect(first.lastError).toBeNull();
+  });
+
+  it('a request to a stopped or signed-out holder does nothing', async () => {
+    const locks = fakeLocks();
+    const transport = fakeTransport();
+    const first = worker(transport, { locks, intervalMs: NEVER });
+    const second = worker(fakeTransport(), { locks, intervalMs: NEVER });
+    first.start();
+    second.start();
+    await settled(first, transport.pulled);
+    const before = transport.pulled.length;
+
+    await db.syncMeta.delete('userId');
+    await second.syncNow();
+    await sleep(50);
+    expect(transport.pulled).toHaveLength(before);
+
+    await signIn(db);
+    await first.stop();
+    await second.syncNow();
+    await sleep(50);
+    expect(transport.pulled).toHaveLength(before);
+  });
+
+  it('works without BroadcastChannel', async () => {
+    vi.stubGlobal('BroadcastChannel', undefined);
+    try {
+      const locks = fakeLocks();
+      const transport = fakeTransport();
+      const first = worker(transport, { locks, intervalMs: NEVER });
+      const second = worker(fakeTransport(), { locks, intervalMs: NEVER });
+      first.start();
+      second.start();
+      await settled(first, transport.pulled);
+      await expect(second.syncNow()).resolves.toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('start throws without a lock manager', () => {
