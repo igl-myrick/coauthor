@@ -178,7 +178,7 @@ The route is `/share`, outside the signed-in layout, drawn as a centered card li
 
 - It sits after the `#`, which browsers don't send to the web host, so it stays out of Vercel's logs.
 - On arrival the page stores it in `sessionStorage`. The URL's token wins over a stored one, and opening another link in the same tab replaces it.
-- It is cleared when the link has been redeemed, when the server says the link is dead, and when the visitor chooses `Go to your documents`.
+- It then leaves the address bar. The tab forgets it when the document opens, when the server says the link is dead, and when the visitor chooses `Go to your documents`.
 - If `sessionStorage` is blocked, the link still works for someone already signed in.
 
 ### Who is visiting
@@ -209,7 +209,7 @@ While a link is waiting, `/sign-in` sends a signed-in user to `/share` instead o
 On `Open document`:
 
 1. Call `redeem_share_link`. The button stays, a second press is ignored, and the page says `Opening the document…` in a live region.
-2. On success, clear the token and ask for a sync.
+2. On success, ask for a sync. The link is kept until the document opens, so a reload while waiting can open it again (call, from writing the plan).
 3. Wait until the document and the user's own live grant are in the local database, then replace this page with the document, so Back doesn't return to a used link. Going sooner would show "This document isn't on this device." Someone who already had the document goes straight there.
 4. If that takes more than 10 seconds, add `This is taking longer than usual. The document will appear in your list when it's ready.` with `Go to your documents`, and keep waiting **(call)**.
 
