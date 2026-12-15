@@ -26,11 +26,12 @@ Read the relevant section before working in its area. This file holds the rules;
 
 1. **One component per task.** Build only the single component the task asks for. Do not build adjacent components, scaffolding for future tasks, or "while I'm here" improvements.
 2. **Stay in scope.** Do not modify files outside the current task's scope. A task may touch the files its component needs (its own source, tests, types, and a migration if approved). If the task requires changes elsewhere, stop and ask.
-3. **Isolated worktree per task.** Each task runs in its own git worktree on its own branch, created from `main`:
+3. **One branch per task.** Each task runs on its own branch, created from an up-to-date `main`, in the main checkout:
    ```bash
-   git worktree add ../<repo>-<task-slug> -b <type>/<task-slug> main
+   git switch -c <type>/<task-slug> main
    ```
    Branch types: `feat/`, `fix/`, `chore/`, `test/`, `docs/`, `spike/`.
+   Use a git worktree only when the maintainer asks for one (this overrides any skill that defaults to one). Copy the git-ignored `.env.local` files from `apps/web` and `apps/server` into it, or the app won't start there.
 4. **Never commit to `main`.** All work happens on branches and is merged by pull request.
 5. **Never touch `production`.** `production` is a separate release branch managed only by the maintainer. Do not commit to it, merge into it, rebase it, or open PRs against it.
 6. **Exact tech stack.** Use only the libraries listed in "Tech stack." Never substitute a library, never install a library that has not been approved for the current task, and never upgrade or downgrade a dependency without asking first.
@@ -224,7 +225,7 @@ Changing anything in this section requires asking first. Never weaken these sett
 
 ## Testing and definition of done
 
-A task is done only when all of the following pass in its worktree:
+A task is done only when all of the following pass on its branch:
 
 ```bash
 pnpm typecheck && pnpm lint && pnpm test
