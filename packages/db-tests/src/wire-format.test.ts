@@ -5,11 +5,14 @@ import {
   ACCESS_GRANT_ROW_KEYS,
   DOCUMENT_ROW_KEYS,
   DOCUMENT_USER_STATE_ROW_KEYS,
+  INVITE_ROW_KEYS,
+  type InviteRow,
   PROFILE_ROW_KEYS,
 } from '@coauthor/shared';
 import { describe, expect, it } from 'vitest';
-import { createUser, seedDocument, seedGrant, sql } from './harness';
+import { asUser, createUser, seedDocument, seedGrant, sql, uniqueEmail } from './harness';
 import { pullAllAs } from './mutations';
+import { createInvite } from './rpcs';
 
 const sortedKeys = (row: object | undefined) => Object.keys(row ?? {}).sort();
 
@@ -32,5 +35,24 @@ describe('wire format', () => {
     expect(sortedKeys(page.grants[0])).toEqual([...ACCESS_GRANT_ROW_KEYS].sort());
     expect(sortedKeys(page.user_state[0])).toEqual([...DOCUMENT_USER_STATE_ROW_KEYS].sort());
     expect(sortedKeys(page.profiles[0])).toEqual([...PROFILE_ROW_KEYS].sort());
+  });
+
+  it('invite payloads match their shared types', async () => {
+    const owner = await createUser();
+    const email = uniqueEmail('has-account');
+    await createUser({ email });
+    const { docId } = await seedDocument(owner);
+
+    const invited = await createInvite(owner, docId, uniqueEmail('no-account'), 'viewer');
+    const granted = await createInvite(owner, docId, email, 'viewer');
+    const rows = await asUser(
+      owner,
+      (tx) => tx<{ i: InviteRow }[]>`select public.list_invites(${docId}) as i`,
+    );
+
+    expect(sortedKeys(invited)).toEqual(['invite_id', 'kind']);
+    expect(sortedKeys(granted)).toEqual(['grant_id', 'kind']);
+    expect(rows).toHaveLength(1);
+    expect(sortedKeys(rows[0]?.i)).toEqual([...INVITE_ROW_KEYS].sort());
   });
 });

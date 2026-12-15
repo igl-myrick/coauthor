@@ -1,3 +1,4 @@
+import type { CreateInviteResult } from '@coauthor/shared';
 import { describe, expect, it } from 'vitest';
 import {
   asUser,
@@ -11,7 +12,7 @@ import {
 } from './harness';
 import { applyIn, applyOne, applyAs, currentCursor, mutation, pullAs } from './mutations';
 import { grantOf, linkIdOf, profileOf } from './reads';
-import { createInvite, createLink, deleteAccountData, type InviteResult } from './rpcs';
+import { createInvite, createLink, deleteAccountData } from './rpcs';
 import { errorMessage, expectBlocked, settle, withSessions } from './sessions';
 
 // Asymmetric matchers are typed `any`; held as unknown so they nest in expected objects.
@@ -372,7 +373,7 @@ describe('delete_account_data', () => {
       await deleter!.sql`select public.delete_account_data(${user})`; // uncommitted
 
       await inviter!.beginAs(x);
-      const invite = inviter!.sql<{ r: InviteResult }[]>`
+      const invite = inviter!.sql<{ r: CreateInviteResult }[]>`
         select public.create_invite(${xDoc}, ${email}, 'editor') as r`;
       const settled = settle(invite);
       await expectBlocked(inviter!, deleter!);
