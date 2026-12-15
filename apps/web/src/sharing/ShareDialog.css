@@ -130,3 +130,44 @@
 .share-dialog-results[data-stale] {
   opacity: 0.6;
 }
+
+/* The owner's controls on a collaborator row: the role select and its "⋯" menu. */
+.share-dialog-person-controls {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--ply-space-xs);
+}
+
+.share-dialog-leave-section {
+  margin-top: var(--ply-space-lg);
+}
+
+/* ply's secondary outline, in the danger color: outlined at rest, filled on hover and focus
+   (the surface color reads on the danger color in both themes, as on the confirm button). */
+.share-dialog-leave[data-tone='danger'] {
+  --ply-color-muted: var(--co-danger);
+  --ply-btn-secondary-bg: var(--co-danger);
+  --ply-btn-secondary-color: var(--ply-bg-surface);
+}
+
+/* Phones: a managed row wraps, its controls on a second line under the name (past the
+   32px avatar and the row's gap), and Leave takes the full width. */
+.share-dialog[data-layout='phone'] .share-dialog-person {
+  flex-wrap: wrap;
+}
+
+.share-dialog[data-layout='phone'] .share-dialog-person-controls {
+  flex-basis: 100%;
+  padding-inline-start: calc(32px + var(--ply-space-sm));
+}
+
+.share-dialog[data-layout='phone'] .share-dialog-person-controls select {
+  flex: 1;
+  min-height: 44px;
+}
+
+.share-dialog[data-layout='phone'] .share-dialog-leave {
+  width: 100%;
+  min-height: 44px;
+}

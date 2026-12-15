@@ -703,3 +703,88 @@ test('another user who takes this user’s client ID in a reconnect gap doesn’
   await until(a, isSynced);
   await seesPresence(b, owner.id);
 });
+
+test('observe never opens a document', async () => {
+  const server = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const manager = managerFor(server.port, tokenOf(owner));
+  manager.resume(owner.id);
+
+  expect(manager.observe(documentId, owner.id)).toBeNull();
+  await sleep(300);
+  expect(server.asked).toEqual([]);
+  expect(server.openSockets.size).toBe(0);
+});
+
+test('observe follows an open document and ends with it', async () => {
+  const { port } = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const manager = managerFor(port, tokenOf(owner));
+  const lease = manager.acquire(documentId, owner.id);
+  const watch = manager.observe(documentId, owner.id);
+  if (watch === null) throw new Error('not observed');
+  let calls = 0;
+  watch.subscribe(() => {
+    calls += 1;
+  });
+
+  lease.setOnServer();
+  manager.resume(owner.id);
+  await until(lease, isSettled);
+  expect(watch.getState()).toEqual(lease.getState());
+  expect(calls).toBeGreaterThan(0);
+
+  lease.release();
+  expect(watch.getState()).toBeNull();
+  expect(manager.observe(documentId, owner.id)).toBeNull();
+});
+
+test("observe is null for another user's entry", async () => {
+  const { port } = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const manager = managerFor(port, tokenOf(owner));
+  manager.acquire(documentId, owner.id);
+  expect(manager.observe(documentId, other.id)).toBeNull();
+});
+
+test('discard closes at once with leases and edits in flight', async () => {
+  const { port } = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const manager = managerFor(port, tokenOf(owner));
+  const lease = await openLive(manager, documentId, owner);
+
+  const watch = manager.observe(documentId, owner.id);
+  if (watch === null) throw new Error('not observed');
+  const seen: (ConnectionState | null)[] = [];
+  watch.subscribe(() => seen.push(watch.getState()));
+
+  lease.session.doc.getText('t').insert(0, 'about to be discarded');
+  manager.discard(documentId);
+
+  expect(seen.at(-1)).toBeNull();
+  expect(manager.observe(documentId, owner.id)).toBeNull();
+  expect(lease.getState()).toEqual({ kind: 'paused' });
+  expect(lease.session.doc.isDestroyed).toBe(true);
+  expect(() => {
+    lease.release();
+  }).not.toThrow();
+  // Discarding what isn't open does nothing.
+  expect(() => {
+    manager.discard(documentId);
+  }).not.toThrow();
+});
+
+test('discard leaves other documents connected', async () => {
+  const server = await startServer();
+  const a = await seedDocument(owner.id);
+  const b = await seedDocument(owner.id);
+  const manager = managerFor(server.port, tokenOf(owner));
+  await openLive(manager, a, owner);
+  const bLease = await openLive(manager, b, owner);
+  const sockets = server.openSockets.size;
+
+  manager.discard(a);
+  await sleep(300);
+  expect(bLease.getState().kind).toBe('connected');
+  expect(server.openSockets.size).toBe(sockets);
+});

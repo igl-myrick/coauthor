@@ -1,0 +1,55 @@
+.confirm-dialog {
+  width: min(26rem, calc(100vw - 2 * var(--ply-space)));
+  /* The body carries the padding, so the dialog element is hit only on its backdrop. */
+  padding: 0;
+  border: 1px solid var(--co-border-strong);
+  border-radius: var(--ply-radius-lg);
+  background: var(--ply-bg-surface);
+  color: var(--ply-color-body);
+}
+
+.confirm-dialog-body {
+  padding: var(--ply-space-lg);
+}
+
+.confirm-dialog h2 {
+  margin: 0 0 var(--ply-space-sm);
+  font-size: 1.125rem;
+}
+
+.confirm-dialog-body p {
+  margin: 0 0 var(--ply-space-sm);
+}
+
+.confirm-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--ply-space-sm);
+  margin-top: var(--ply-space-md);
+}
+
+.confirm-dialog-danger {
+  border-color: var(--co-danger);
+  background: var(--co-danger);
+  /* The surface color reads on the danger color in both themes. */
+  color: var(--ply-bg-surface);
+}
+
+/* Phones: a bottom sheet, its buttons stacked full width (design system §4.5). */
+.confirm-dialog[data-layout='phone'] {
+  width: 100vw;
+  max-width: none;
+  margin: auto 0 0;
+  border-width: 1px 0 0;
+  border-radius: var(--ply-radius-lg) var(--ply-radius-lg) 0 0;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.confirm-dialog[data-layout='phone'] .confirm-dialog-actions {
+  flex-direction: column-reverse;
+}
+
+.confirm-dialog[data-layout='phone'] .confirm-dialog-actions .btn {
+  width: 100%;
+  min-height: 44px;
+}

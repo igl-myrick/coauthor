@@ -27,7 +27,7 @@ export function fakeContentManager(db: LocalDatabase): {
   setState(documentId: Uuid, state: ConnectionState): void;
   /** The document of every `setOnServer` call, in order. */
   onServerCalls: Uuid[];
-  /** `acquire:<id>`, `release:<id>`, `pause`, `resume:<userId>`, `closeAll`, in order. */
+  /** `acquire:<id>`, `release:<id>`, `discard:<id>`, `pause`, `resume:<userId>`, `closeAll`, in order. */
   calls: string[];
 } {
   const entries = new Map<Uuid, Entry>();
@@ -103,6 +103,29 @@ export function fakeContentManager(db: LocalDatabase): {
     closeAll() {
       calls.push('closeAll');
       for (const [documentId, entry] of [...entries]) close(documentId, entry);
+    },
+    observe(documentId, userId) {
+      const entry = entries.get(documentId);
+      if (entry === undefined || entry.userId !== userId) return null;
+      return {
+        subscribe(listener) {
+          entry.listeners.add(listener);
+          return () => {
+            entry.listeners.delete(listener);
+          };
+        },
+        getState() {
+          return entries.get(documentId) === entry ? entry.state : null;
+        },
+      };
+    },
+    discard(documentId) {
+      calls.push(`discard:${documentId}`);
+      const entry = entries.get(documentId);
+      if (entry === undefined) return;
+      const listeners = [...entry.listeners];
+      close(documentId, entry);
+      for (const listener of listeners) listener();
     },
   };
 

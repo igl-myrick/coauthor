@@ -384,3 +384,24 @@ describe('near the right edge', () => {
     expect(popover?.style.getPropertyValue('--menu-left')).toBe('492px');
   });
 });
+
+describe('tone', () => {
+  function renderToned() {
+    const entries: MenuEntry[] = [
+      { kind: 'item', label: 'Make owner', onSelect: vi.fn() },
+      { kind: 'item', label: 'Revoke access', tone: 'danger', onSelect: vi.fn() },
+    ];
+    render(<Menu label="Options" button="Open" entries={entries} />);
+    fireEvent.click(menuButton());
+  }
+
+  test('an item with the danger tone is marked', () => {
+    renderToned();
+    expect(item('Revoke access').dataset.tone).toBe('danger');
+  });
+
+  test('items without a tone carry none', () => {
+    renderToned();
+    expect(item('Make owner').dataset.tone).toBeUndefined();
+  });
+});

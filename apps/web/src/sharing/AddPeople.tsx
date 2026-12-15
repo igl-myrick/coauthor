@@ -5,17 +5,11 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Avatar } from '../people/Avatar';
 import type { CollaboratorEntry } from './collaborators';
 import { useProfileSearch } from './profile-search';
+import { SHARED_ROLE_OPTIONS } from './role-words';
 
 export type SharedRole = Exclude<Role, 'owner'>;
 
-const ROLES: { value: SharedRole; label: string }[] = [
-  { value: 'editor', label: 'Editor' },
-  { value: 'commenter', label: 'Commenter' },
-  { value: 'viewer', label: 'Viewer' },
-];
-
 const SEARCHING_AFTER_MS = 300;
-const ANNOUNCE_DELAY_MS = 100;
 
 /** `flag`, but only once it has been true for `ms` milliseconds. */
 function useDelayedFlag(flag: boolean, ms: number): boolean {
@@ -37,7 +31,8 @@ function useDelayedFlag(flag: boolean, ms: number): boolean {
 /**
  * The share dialog's search: find a person and add them with a role (`grant.set` through
  * `shareDocument`, so it is in the outbox). People who already have access can't be added
- * again: that would change their role, which is not this dialog's job yet.
+ * again: their role changes in the collaborators list. An add is announced through the
+ * dialog's one live region (`announce`).
  */
 export function AddPeople({
   db,
@@ -45,20 +40,19 @@ export function AddPeople({
   userId,
   collaborators,
   onAdded,
+  announce,
 }: {
   db: LocalDatabase;
   documentId: Uuid;
   userId: Uuid;
   collaborators: CollaboratorEntry[];
   onAdded: (person: ProfileSearchResult, role: SharedRole) => void;
+  announce: (text: string) => void;
 }) {
   const [text, setText] = useState('');
   const [role, setRole] = useState<SharedRole>('editor');
   const [adding, setAdding] = useState<Uuid | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  // A new object per add, so the same words are announced again.
-  const [announcement, setAnnouncement] = useState<{ text: string } | null>(null);
-  const [spoken, setSpoken] = useState('');
   const router = useRouter();
   const sectionRef = useRef<HTMLElement>(null);
   const fieldRef = useRef<HTMLInputElement>(null);
@@ -81,18 +75,6 @@ export function AddPeople({
     }
   }, [disabled]);
 
-  // The live region is emptied when an add starts and filled a moment later, so a screen
-  // reader reads a repeated message again.
-  useEffect(() => {
-    if (announcement === null) return;
-    const timer = setTimeout(() => {
-      setSpoken(announcement.text);
-    }, ANNOUNCE_DELAY_MS);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [announcement]);
-
   const add = async (person: ProfileSearchResult) => {
     if (busy.current) return;
     busy.current = true;
@@ -101,8 +83,7 @@ export function AddPeople({
     try {
       await shareDocument(db, documentId, person.id, role);
       onAdded(person, role);
-      setSpoken('');
-      setAnnouncement({ text: `Added ${person.displayName} as ${role}` });
+      announce(`Added ${person.displayName} as ${role}`);
       setText('');
       fieldRef.current?.focus();
     } catch (error) {
@@ -154,7 +135,7 @@ export function AddPeople({
               setRole(event.target.value as SharedRole);
             }}
           >
-            {ROLES.map(({ value, label }) => (
+            {SHARED_ROLE_OPTIONS.map(({ value, label }) => (
               <option key={value} value={value}>
                 {label}
               </option>
@@ -208,9 +189,6 @@ export function AddPeople({
           })}
         </ul>
       )}
-      <p className="sr-only" role="status">
-        {spoken}
-      </p>
     </section>
   );
 }

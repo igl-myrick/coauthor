@@ -26,6 +26,22 @@ export type ContentManager = {
   resume(userId: Uuid): void;
   /** Closes everything at once (device cleared, user switched, tests). */
   closeAll(): void;
+  /**
+   * The connection of a document already open for `userId`, without opening or connecting
+   * anything: `null` when it isn't open for them.
+   */
+  observe(documentId: Uuid, userId: Uuid): ConnectionWatch | null;
+  /**
+   * Closes the document now, whatever its leases or edits in flight (leaving it: its content
+   * is about to be cleared). Keeps the shared socket. Does nothing if it isn't open.
+   */
+  discard(documentId: Uuid): void;
+};
+
+/** An open document's connection, for useSyncExternalStore; `null` once it has closed. */
+export type ConnectionWatch = {
+  subscribe: (listener: () => void) => () => void;
+  getState: () => ConnectionState | null;
 };
 
 export type ContentLease = {
@@ -234,6 +250,17 @@ export function createContentManager(options: {
     return entry;
   }
 
+  /** What a lease on the entry shows. */
+  function shownState(entry: Entry): ConnectionState {
+    // A closed entry's session ended (closeAll, another user): its last state is stale.
+    if (entry.closed) return PAUSED;
+    const state = entry.connection.getState();
+    const waits = paused || entry.userId !== userId;
+    if (!waits || state.kind === 'refused') return state;
+    // Starting, before any session is known: waiting, not "Not syncing".
+    return userId === null && !sessionEnded ? WAITING : PAUSED;
+  }
+
   function closeAll(): void {
     for (const entry of [...entries.values()]) closeEntry(entry);
     destroySocket();
@@ -267,13 +294,7 @@ export function createContentManager(options: {
           };
         },
         getState() {
-          // A closed entry's session ended (closeAll, another user): its last state is stale.
-          if (entry.closed) return PAUSED;
-          const state = entry.connection.getState();
-          const waits = paused || entry.userId !== userId;
-          if (!waits || state.kind === 'refused') return state;
-          // Starting, before any session is known: waiting, not "Not syncing".
-          return userId === null && !sessionEnded ? WAITING : PAUSED;
+          return shownState(entry);
         },
         release() {
           if (released || entry.closed) return;
@@ -320,5 +341,29 @@ export function createContentManager(options: {
       }
     },
     closeAll,
+    observe(documentId, owner) {
+      const entry = entries.get(documentId);
+      if (entry === undefined || entry.userId !== owner) return null;
+      return {
+        subscribe(listener) {
+          if (entry.closed) return () => undefined;
+          entry.listeners.add(listener);
+          return () => {
+            entry.listeners.delete(listener);
+          };
+        },
+        getState() {
+          return entry.closed ? null : shownState(entry);
+        },
+      };
+    },
+    discard(documentId) {
+      const entry = entries.get(documentId);
+      if (entry === undefined) return;
+      // Observers re-read once it is closed (`null`); `closeEntry` drops them unnotified.
+      const listeners = [...entry.listeners];
+      closeEntry(entry);
+      for (const listener of listeners) listener();
+    },
   };
 }

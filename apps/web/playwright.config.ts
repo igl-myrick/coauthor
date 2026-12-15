@@ -40,12 +40,13 @@ export default defineConfig({
         'account-menu.e2e.ts',
         'formatting.e2e.ts',
         'access-changes.e2e.ts',
+        'manage-collaborators.e2e.ts',
       ],
     },
     {
       name: 'firefox',
       use: { browserName: 'firefox' },
-      testMatch: ['share-space-key.e2e.ts', 'account-menu.e2e.ts'],
+      testMatch: ['share-space-key.e2e.ts', 'account-menu.e2e.ts', 'manage-collaborators.e2e.ts'],
     },
   ],
   webServer: {

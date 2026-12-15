@@ -83,11 +83,25 @@ test('closes when the document is trashed, purged or removed', async () => {
   expect(dialog()).toBeNull();
 });
 
-test('closes when the user is no longer the owner', async () => {
+test("stays open when the user's role changes", async () => {
   const id = await createDocument(db, { title: 'Notes' });
   const { uiStore } = renderApp(db, '/');
   await openFor(uiStore, id);
   await db.accessGrants.update(['document', id, 'user', userId], { role: 'editor' });
+  await waitFor(() => {
+    expect(screen.queryByRole('region', { name: 'Add people' })).toBeNull();
+  });
+  expect(uiStore.getState().shareDocumentId).toBe(id);
+  expect(dialog()).not.toBeNull();
+});
+
+test('closes when the user loses access', async () => {
+  const id = await createDocument(db, { title: 'Notes' });
+  const { uiStore } = renderApp(db, '/');
+  await openFor(uiStore, id);
+  await db.accessGrants.update(['document', id, 'user', userId], {
+    revokedAt: '2026-12-14T09:00:00.000Z',
+  });
   await waitFor(() => {
     expect(uiStore.getState().shareDocumentId).toBeNull();
   });
