@@ -72,7 +72,7 @@ The dialog has two modes, chosen by the user's own role from `useOwnRole`:
 
 The heading stays `Share "{title}"` for both **(call)**: the button that opens it says Share, and the design system names it that.
 
-**The header Share button shows for every role** on a live document, as the design system's §4.4 already says for 4.4. It stays hidden on a trashed document (non-owners can't open one anyway). The list row's menu is unchanged.
+**The header Share button shows for every role** on a live document, as the design system's §4.4 already says for 4.4. For non-owners it reads `People` (Lucide `Users`), the dialog's title is `People with access to "{title}"`, and a line above the list says `Only the owner can share this document.` (maintainer, 2026-12-14, after hand-testing: "Share" promised what a non-owner can't do; the glossary avoids "permission"). It stays hidden on a trashed document (non-owners can't open one anyway). The list row's menu is unchanged.
 
 ### Closing rules, revised
 
@@ -91,7 +91,7 @@ The heading stays `Share "{title}"` for both **(call)**: the button that opens i
 Beside the select, a `Menu` labelled `More actions for {name}`, with two items **(call: the order)**:
 
 1. `Make owner`: opens the transfer confirmation.
-2. `Revoke access`: in the danger color, through the new `tone: 'danger'` on `MenuEntry`. Calls `revokeAccess` at once, with no confirmation **(call)**. Adding the person again undoes it. The row disappears (revoked grants are not collaborators), and the live region says `Revoked access for {name}`. Focus moves to the next row's select, or to the previous one's, or to the search field if the list holds only the owner **(call)**.
+2. `Revoke access`: in the danger color, through the new `tone: 'danger'` on `MenuEntry`. First asks **(maintainer, 2026-12-14, after hand-testing; this replaces the earlier "at once, no confirmation" call, since a revoke discards the person's unsynced edits)**: title `Revoke access for {name}?`, body `They'll lose access right away. Changes they haven't synced yet won't be saved.`, buttons `Revoke access` (danger) and `Cancel`, focus on `Cancel`; like the transfer confirmation, it goes without acting if the user stops being the owner. On confirm, `revokeAccess`. The row disappears (revoked grants are not collaborators), and the live region says `Revoked access for {name}`. Focus moves to the next row's select, or to the previous one's, or to the search field if the list holds only the owner **(call)**.
 
 Every row keeps the menu, `Make owner` included, while its grant is waiting to sync: `grant.set` is pushed before `grant.transferOwnership`, and the server accepts the transfer once the grant exists.
 
@@ -144,7 +144,7 @@ One `ConfirmDialog` component for both confirmations: a native `<dialog>` opened
 
 Vitest and React Testing Library, with `fake-indexeddb` for Dexie:
 
-- `OpenShareDialog`, owner mode: the role select writes a grant and an outbox entry with the chosen role; no controls on the owner's row or a `Not saved` row; Revoke writes `grant.revoke`, the row goes, focus moves as described; Make owner opens the confirmation, Cancel writes nothing, confirm writes `grant.transferOwnership` and switches the dialog to non-owner mode in place; live region messages.
+- `OpenShareDialog`, owner mode: the role select writes a grant and an outbox entry with the chosen role; no controls on the owner's row or a `Not saved` row; Revoke asks first and Cancel writes nothing; confirmed, it writes `grant.revoke`, the row goes, focus moves as described; Make owner opens the confirmation, Cancel writes nothing, confirm writes `grant.transferOwnership` and switches the dialog to non-owner mode in place; live region messages.
 - `OpenShareDialog`, non-owner mode: no Add people, roles as text, `Leave document` shown; the dialog stays open when the role changes and closes when the document leaves the device.
 - Leave confirmation: no warning when connected and synced, even with outbox entries pending; the warning for each unconfirmed connection state; none for viewers and commenters; confirm discards the content entry, calls `leaveDocument`, and navigates to All documents.
 - `ConfirmDialog`: focus starts on Cancel and returns to the opener; Escape cancels; the backdrop doesn't.
