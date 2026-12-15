@@ -1,10 +1,10 @@
 import { ChevronDown } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Menu } from '../shell/Menu';
 import type { SharedRole } from './AddPeople';
+import { NewShareLink } from './NewShareLink';
 import { ROLE_LABELS, roleWithArticle, SHARED_ROLE_OPTIONS } from './role-words';
 import { createLinkFailure, LINK_EXPIRIES, shareLinkUrl, type LinkExpiry } from './share-links';
-import { useCopied } from './use-copied';
 import type { ShareLinksState } from './use-share-links';
 
 /**
@@ -122,79 +122,6 @@ export function CreateShareLink({
         </button>
         <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
           Cancel
-        </button>
-      </div>
-    </div>
-  );
-}
-
-/** The link just created: the only time it can be copied, since the server keeps its hash. */
-function NewShareLink({
-  url,
-  announce,
-  onDone,
-}: {
-  url: string;
-  announce: (text: string) => void;
-  onDone: () => void;
-}) {
-  const [copied, markCopied] = useCopied();
-  const [refused, setRefused] = useState(false);
-  const noteId = useId();
-  const copyRef = useRef<HTMLButtonElement>(null);
-  const fieldRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    copyRef.current?.focus();
-  }, []);
-
-  const copy = async () => {
-    setRefused(false);
-    try {
-      // Missing outside a secure context, whatever its type says: that throws here too.
-      await navigator.clipboard.writeText(url);
-      markCopied();
-      announce('Copied the link');
-    } catch (error) {
-      console.warn('Copying the share link failed', error);
-      setRefused(true);
-      fieldRef.current?.focus();
-      fieldRef.current?.select();
-    }
-  };
-
-  return (
-    <div className="share-dialog-link-form">
-      <input
-        ref={fieldRef}
-        className="share-dialog-link-url"
-        type="text"
-        readOnly
-        aria-label="The new link"
-        aria-describedby={noteId}
-        value={url}
-      />
-      {refused && (
-        <p role="alert" className="share-dialog-note">
-          Couldn&apos;t copy. Copy it from here.
-        </p>
-      )}
-      <p id={noteId} className="share-dialog-note">
-        Copy it now. You won&apos;t be able to see it again.
-      </p>
-      <div className="share-dialog-link-actions">
-        <button
-          ref={copyRef}
-          type="button"
-          className="btn btn-primary btn-sm"
-          onClick={() => {
-            void copy();
-          }}
-        >
-          {copied ? 'Copied' : 'Copy link'}
-        </button>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={onDone}>
-          Done
         </button>
       </div>
     </div>

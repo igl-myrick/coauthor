@@ -122,6 +122,20 @@ test('shows the link once, with Copy link focused', async () => {
   });
 });
 
+test('a new link leaves focus where the owner has moved it', async () => {
+  let finish: (token: string) => void = () => undefined;
+  await openShareLinks(db, documentId, [], {
+    create_share_link: () => new Promise((resolve) => (finish = resolve)),
+  });
+  await openForm();
+  fireEvent.click(create());
+  const search = screen.getByRole('searchbox', { name: 'Add people' });
+  search.focus();
+  finish('new-token');
+  await copyButton();
+  expect(document.activeElement).toBe(search);
+});
+
 test('Copy link copies the whole link and says Copied', async () => {
   const writeText = vi.fn(() => Promise.resolve());
   stubClipboard(writeText);

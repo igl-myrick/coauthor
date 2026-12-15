@@ -5,11 +5,12 @@
 const KEY = 'coauthor:share-link';
 
 /** A token is 32 random bytes in base64url. */
-const TOKEN = /^#?([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])/;
+const TOKEN = /^#?([A-Za-z0-9_-]{43})/;
 
 /**
  * The token in a share link's hash, or `null` when there isn't a whole one. Whatever a chat
- * or an email stuck to the link's end (a bracket, a full stop) is left out.
+ * or an email stuck to the link's end (a bracket, a full stop, an underscore) is left
+ * out.
  */
 export function tokenFrom(hash: string): string | null {
   return TOKEN.exec(hash)?.[1] ?? null;

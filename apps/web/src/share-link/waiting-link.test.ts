@@ -8,14 +8,19 @@ test('the test token is as long as a real one', () => {
   expect(TOKEN).toHaveLength(43);
 });
 
-test.each([TOKEN, `#${TOKEN}`, `#${TOKEN}).`, `#${TOKEN}%20`, `#${TOKEN}>`])(
-  '%s holds the whole token',
-  (hash) => {
-    expect(tokenFrom(hash)).toBe(TOKEN);
-  },
-);
+test.each([
+  TOKEN,
+  `#${TOKEN}`,
+  `#${TOKEN}).`,
+  `#${TOKEN}%20`,
+  `#${TOKEN}>`,
+  `#${TOKEN}_`,
+  `#${TOKEN}-`,
+])('%s holds the whole token', (hash) => {
+  expect(tokenFrom(hash)).toBe(TOKEN);
+});
 
-test.each(['', '#', `#${TOKEN.slice(1)}`, `#${TOKEN}x`, '#error=access_denied'])(
+test.each(['', '#', `#${TOKEN.slice(1)}`, '#error=access_denied'])(
   '"%s" holds no whole token',
   (hash) => {
     expect(tokenFrom(hash)).toBeNull();

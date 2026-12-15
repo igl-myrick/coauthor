@@ -69,7 +69,8 @@ export function ShareLinks({
   useEffect(() => {
     latest.current = links;
     focusAfterLeaving();
-    if (closed.current) {
+    // Not before `Create link` is back: the last render's effect can still run after the press.
+    if (closed.current && !creating) {
       closed.current = false;
       focusCreate();
     }

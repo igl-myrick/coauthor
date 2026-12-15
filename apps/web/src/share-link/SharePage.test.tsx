@@ -316,6 +316,14 @@ test('Go to your documents forgets the link', async () => {
   expect(waitingLink.read()).toBeNull();
 });
 
+test('opening your documents in another tab keeps the link in this one', async () => {
+  const { path, waitingLink } = await open();
+  await openButton();
+  fireEvent.click(screen.getByRole('link', { name: 'Go to your documents' }), { ctrlKey: true });
+  expect(waitingLink.read()).toBe(TOKEN);
+  expect(path()).toBe('/share');
+});
+
 // The account -------------------------------------------------------------------------------
 
 test.each([
