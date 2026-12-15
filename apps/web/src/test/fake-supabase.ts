@@ -30,10 +30,10 @@ export function fakeSupabase() {
     signUp: vi.fn(() => Promise.resolve({ data: {}, error: null as Error | null })),
     signOut: vi.fn(() => Promise.resolve({ error: null })),
   };
-  // `list_invites` returns rows; typed as the others' count, which most tests set.
+  // `list_invites` and `list_share_links` return rows; typed as the others' count, which most tests set.
   const rpc = vi.fn((name?: string) =>
     Promise.resolve({
-      data: (name === 'list_invites' ? [] : 0) as number,
+      data: (name === 'list_invites' || name === 'list_share_links' ? [] : 0) as number,
       error: null as Error | null,
     }),
   );

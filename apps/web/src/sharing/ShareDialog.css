@@ -142,6 +142,61 @@
   margin-block-start: var(--ply-space-sm);
 }
 
+/* Share links: the heading with Create link beside it, then the form or the new link. */
+.share-dialog-links-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ply-space-sm);
+  margin-block-start: var(--ply-space);
+}
+
+.share-dialog-links-header h3 {
+  margin: 0;
+}
+
+.share-dialog-link-form {
+  margin-block: var(--ply-space-sm);
+  padding: var(--ply-space-sm);
+  border: 1px solid var(--ply-border-color);
+  border-radius: var(--ply-radius-lg);
+}
+
+.share-dialog-link-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ply-space-sm) var(--ply-space);
+}
+
+.share-dialog-link-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--ply-space-sm);
+  font-size: 0.875rem;
+}
+
+.share-dialog-link-actions {
+  display: flex;
+  gap: var(--ply-space-sm);
+  margin-block-start: var(--ply-space-sm);
+}
+
+/* The element too: ply styles input[type="text"], which beats a class alone. */
+input.share-dialog-link-url {
+  width: 100%;
+  border-radius: var(--ply-radius-lg);
+  font-size: 0.875rem;
+}
+
+/* As wide as the avatars above, so the rows' text lines up. */
+.share-dialog-link-icon {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  width: 32px;
+  color: var(--ply-color-secondary);
+}
+
 /* The invite message, shown to copy by hand when the browser refuses to. */
 .share-dialog-invite-message textarea {
   width: 100%;
@@ -204,4 +259,47 @@
 .share-dialog[data-layout='phone'] .share-dialog-leave {
   width: 100%;
   min-height: 44px;
+}
+
+/* Phones: the link form's choices and buttons each take the full width. */
+.share-dialog[data-layout='phone'] :is(.share-dialog-link-choices, .share-dialog-link-actions) {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.share-dialog[data-layout='phone'] .share-dialog-link-choice {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--ply-space-xs);
+}
+
+.share-dialog[data-layout='phone'] .share-dialog-link-menu {
+  width: 100%;
+  justify-content: space-between;
+}
+
+.share-dialog[data-layout='phone']
+  :is(
+    .share-dialog-link-create,
+    .share-dialog-link-menu,
+    .share-dialog-link-more,
+    .share-dialog-link-url,
+    .share-dialog-link-actions .btn
+  ) {
+  min-height: 44px;
+}
+
+.share-dialog[data-layout='phone'] .share-dialog-link-more {
+  min-width: 44px;
+}
+
+/* One small button: it stays beside the link's text instead of taking a line of its own. */
+.share-dialog[data-layout='phone']
+  .share-dialog-person-controls:has(> .menu:only-child .share-dialog-link-more) {
+  flex-basis: auto;
+  padding-inline-start: 0;
+}
+
+.share-dialog[data-layout='phone'] .share-dialog-person:has(.share-dialog-link-more) {
+  flex-wrap: nowrap;
 }

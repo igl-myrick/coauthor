@@ -1,3 +1,4 @@
+import type { Uuid } from '@coauthor/shared';
 import { UnsyncedChangesError } from '@coauthor/sync';
 import { useRouteContext, useRouter } from '@tanstack/react-router';
 import { useState } from 'react';
@@ -10,16 +11,15 @@ function unsyncedMessage(count: number): string {
 }
 
 /**
- * Signs this device out (`signOut` in `session.ts`), then lets the signed-in guard send the
- * tab to sign-in. `message` says why it didn't, when it didn't.
+ * Signs this device, whose user is `userId`, out (`signOut` in `session.ts`), then lets the
+ * route's guard send the tab to sign-in. `message` says why it didn't, when it didn't.
  */
-export function useSignOut(): {
+export function useSignOut(userId: Uuid): {
   signOut: () => Promise<void>;
   pending: boolean;
   message: string | null;
 } {
-  // Under the signed-in layout (the account menu): its user is the one signing out.
-  const { supabase, db, content, userId } = useRouteContext({ from: '/_signed-in' });
+  const { supabase, db, content } = useRouteContext({ from: '__root__' });
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -29,7 +29,7 @@ export function useSignOut(): {
     setPending(true);
     try {
       await signOutDevice(supabase, db, content, userId);
-      // The signed-in guard now finds no user and sends this tab to sign-in.
+      // The route's guard now finds no user and sends this tab to sign-in.
       await router.invalidate();
     } catch (error) {
       setMessage(

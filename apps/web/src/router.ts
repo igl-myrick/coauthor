@@ -1,3 +1,4 @@
+import type { Uuid } from '@coauthor/shared';
 import type { LocalDatabase } from '@coauthor/sync';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createRouter, type RouterHistory } from '@tanstack/react-router';
@@ -6,6 +7,7 @@ import type { SignInProblemStore } from './auth/sign-in-problem';
 import type { ContentManager } from './content/content-manager';
 import type { OutdatedStore } from './content/outdated-store';
 import { routeTree } from './routeTree.gen';
+import type { WaitingLink } from './share-link/waiting-link';
 
 /** What every route can reach. Loaders and guards read the local database, never the network. */
 export type RouterContext = {
@@ -19,6 +21,13 @@ export type RouterContext = {
   outdated: OutdatedStore;
   /** Asks for a metadata sync now, after an online RPC changed access on the server. */
   syncNow: () => void;
+  /** The share link this tab opened, until its document does. */
+  waitingLink: WaitingLink;
+  /**
+   * Supabase has the device's user's session after all, once the session had ended in this
+   * tab: syncing and open documents carry on, as after a sign-in.
+   */
+  onSessionBack: (userId: Uuid) => void;
 };
 
 export function createAppRouter(context: RouterContext, options: { history?: RouterHistory } = {}) {

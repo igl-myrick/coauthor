@@ -122,3 +122,74 @@ test("a refused switch shows on the signed-in user's screen, and can be dismisse
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
   expect(screen.queryByRole('alert')).toBeNull();
 });
+
+const TO_DOCUMENTS = 'Sign in to open your documents.';
+const TO_SHARED = 'Sign in to open the shared document.';
+
+test('says what signing in opens', async () => {
+  renderApp(db, '/sign-in');
+  expect(await screen.findByText(TO_DOCUMENTS)).toBeDefined();
+  expect(screen.queryByText(TO_SHARED)).toBeNull();
+});
+
+test('says so when signing in opens a shared document', async () => {
+  const { router, waitingLink } = renderApp(db, '/');
+  waitingLink.keep('token');
+  await act(() => router.navigate({ to: '/sign-in' }));
+  expect(await screen.findByText(TO_SHARED)).toBeDefined();
+  expect(screen.queryByText(TO_DOCUMENTS)).toBeNull();
+});
+
+test.each([
+  ['/share', 'token'],
+  ['/', null],
+])('signing in goes to %s when the waiting link is %s', async (path, token) => {
+  const { router, waitingLink, sessionStatus } = renderApp(db, '/sign-in');
+  await screen.findByText(TO_DOCUMENTS);
+  if (token !== null) waitingLink.keep(token);
+
+  // What the app does once a session is the device's (main.tsx).
+  await bindUser(db, uuidv7());
+  await act(async () => {
+    sessionStatus.setState({ hasSession: true });
+    await router.invalidate();
+  });
+
+  expect(router.state.location.pathname).toBe(path);
+});
+
+test('Google asks which account to use only when that was wanted', async () => {
+  const { supabase, waitingLink } = renderApp(db, '/sign-in');
+  waitingLink.keep('token');
+  fireEvent.click(await screen.findByRole('button', { name: 'Continue with Google' }));
+  const redirectTo = `${window.location.origin}/sign-in`;
+  expect(supabase.auth.signInWithOAuth).toHaveBeenLastCalledWith({
+    provider: 'google',
+    options: { redirectTo },
+  });
+});
+
+test.each([
+  ['Google', 'google', { queryParams: { prompt: 'select_account' } }],
+  ['GitHub', 'github', {}],
+])(
+  'after asking to use another account, %s is told if it can be',
+  async (label, provider, extra) => {
+    const { supabase, waitingLink } = renderApp(db, '/sign-in');
+    waitingLink.askForAccount();
+    fireEvent.click(await screen.findByRole('button', { name: `Continue with ${label}` }));
+    expect(supabase.auth.signInWithOAuth).toHaveBeenLastCalledWith({
+      provider,
+      options: { redirectTo: `${window.location.origin}/sign-in`, ...extra },
+    });
+  },
+);
+
+test('a sign-in that fails keeps the waiting link', async () => {
+  const { supabase, waitingLink } = renderApp(db, '/sign-in');
+  waitingLink.keep('token');
+  supabase.auth.signInWithOAuth.mockResolvedValueOnce({ data: {}, error: new Error('offline') });
+  fireEvent.click(await screen.findByRole('button', { name: 'Continue with Google' }));
+  await screen.findByRole('alert');
+  expect(waitingLink.read()).toBe('token');
+});

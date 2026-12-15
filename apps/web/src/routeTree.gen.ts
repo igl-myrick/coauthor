@@ -10,12 +10,18 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as SignedInRouteImport } from './routes/_signed-in'
+import { Route as ShareRouteImport } from './routes/share'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SignedInIndexRouteImport } from './routes/_signed-in/index'
 import { Route as SignedInDocumentsDocumentIdRouteImport } from './routes/_signed-in/documents.$documentId'
 
 const SignedInRoute = SignedInRouteImport.update({
   id: '/_signed-in',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ShareRoute = ShareRouteImport.update({
+  id: '/share',
+  path: '/share',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SignInRoute = SignInRouteImport.update({
@@ -37,10 +43,12 @@ const SignedInDocumentsDocumentIdRoute =
 
 export interface FileRoutesByFullPath {
   '/': typeof SignedInIndexRoute
+  '/share': typeof ShareRoute
   '/sign-in': typeof SignInRoute
   '/documents/$documentId': typeof SignedInDocumentsDocumentIdRoute
 }
 export interface FileRoutesByTo {
+  '/share': typeof ShareRoute
   '/sign-in': typeof SignInRoute
   '/': typeof SignedInIndexRoute
   '/documents/$documentId': typeof SignedInDocumentsDocumentIdRoute
@@ -48,18 +56,20 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_signed-in': typeof SignedInRouteWithChildren
+  '/share': typeof ShareRoute
   '/sign-in': typeof SignInRoute
   '/_signed-in/': typeof SignedInIndexRoute
   '/_signed-in/documents/$documentId': typeof SignedInDocumentsDocumentIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/sign-in' | '/documents/$documentId'
+  fullPaths: '/' | '/share' | '/sign-in' | '/documents/$documentId'
   fileRoutesByTo: FileRoutesByTo
-  to: '/sign-in' | '/' | '/documents/$documentId'
+  to: '/share' | '/sign-in' | '/' | '/documents/$documentId'
   id:
     | '__root__'
     | '/_signed-in'
+    | '/share'
     | '/sign-in'
     | '/_signed-in/'
     | '/_signed-in/documents/$documentId'
@@ -67,6 +77,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   SignedInRoute: typeof SignedInRouteWithChildren
+  ShareRoute: typeof ShareRoute
   SignInRoute: typeof SignInRoute
 }
 
@@ -77,6 +88,13 @@ declare module '@tanstack/react-router' {
       path: ''
       fullPath: '/'
       preLoaderRoute: typeof SignedInRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/share': {
+      id: '/share'
+      path: '/share'
+      fullPath: '/share'
+      preLoaderRoute: typeof ShareRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/sign-in': {
@@ -119,6 +137,7 @@ const SignedInRouteWithChildren = SignedInRoute._addFileChildren(
 
 const rootRouteChildren: RootRouteChildren = {
   SignedInRoute: SignedInRouteWithChildren,
+  ShareRoute: ShareRoute,
   SignInRoute: SignInRoute,
 }
 export const routeTree = rootRouteImport

@@ -27,7 +27,7 @@ export function AccountMenu({ collapsed }: { collapsed: boolean }) {
 
   const theme = usePreferences((state) => state.theme);
   const setTheme = usePreferences((state) => state.setTheme);
-  const { signOut, pending, message } = useSignOut();
+  const { signOut, pending, message } = useSignOut(userId);
 
   const entries: MenuEntry[] = [
     {

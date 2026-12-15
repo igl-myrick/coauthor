@@ -16,10 +16,13 @@ import { leaveAndGo } from './leave';
 import { leaveMayLoseEdits } from './leave-risk';
 import { LeaveSection } from './LeaveSection';
 import { PendingInvites } from './PendingInvites';
+import { isLinkExpired } from './share-links';
+import { ShareLinks } from './ShareLinks';
 import { useOpenConnectionState } from './use-open-connection';
 import { useDocumentCollaborators } from './collaborators';
 import { useAnnouncement } from './use-announcement';
 import { useInvites } from './use-invites';
+import { useShareLinks } from './use-share-links';
 import './ShareDialog.css';
 
 /** A confirmation the dialog is showing. */
@@ -50,13 +53,20 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
     async () => (await db.profiles.get(userId))?.email ?? null,
     [db],
   );
+  const documentSynced = document == null ? undefined : document.syncState === 'synced';
   const invites = useInvites({
     userId,
     documentId,
     owner: role === 'owner',
-    documentSynced: document == null ? undefined : document.syncState === 'synced',
+    documentSynced,
     collaborators: collaborators ?? [],
     standIns,
+  });
+  const shareLinks = useShareLinks({
+    userId,
+    documentId,
+    owner: role === 'owner',
+    documentSynced,
   });
   const { spoken, announce } = useAnnouncement();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -221,6 +231,9 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
             searchField={searchField}
           />
         )}
+        {owner && (
+          <ShareLinks db={db} documentId={documentId} shareLinks={shareLinks} announce={announce} />
+        )}
         {role !== null && role !== undefined && role !== 'owner' && (
           <LeaveSection
             onLeave={() => {
@@ -292,10 +305,19 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
         <ConfirmDialog
           title={`Revoke access for ${confirming.name}?`}
           body={
-            <p>
-              They&apos;ll lose access right away. Changes they haven&apos;t synced yet won&apos;t
-              be saved.
-            </p>
+            <>
+              <p>
+                They&apos;ll lose access right away. Changes they haven&apos;t synced yet won&apos;t
+                be saved.
+              </p>
+              {/* Redeeming a link gives access back, however they first got it. */}
+              {shareLinks.links.some((link) => !isLinkExpired(link, new Date())) && (
+                <p>
+                  A share link to this document still works, so {confirming.name} could join again.
+                  Revoke the link too to prevent that.
+                </p>
+              )}
+            </>
           }
           confirmLabel="Revoke access"
           tone="danger"

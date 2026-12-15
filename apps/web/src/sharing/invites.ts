@@ -9,6 +9,7 @@ import {
   type Uuid,
 } from '@coauthor/shared';
 import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js';
+import { reasonOf } from '../supabase-errors';
 import type { SharedRole } from './AddPeople';
 
 /**
@@ -33,15 +34,6 @@ export function isExpired(invite: Invite, now: Date): boolean {
 /** The query key. It holds the signed-in user, as every online-only query's does. */
 export function invitesKey(userId: Uuid, documentId: Uuid) {
   return ['list_invites', userId, documentId] as const;
-}
-
-/**
- * The reason an RPC refused: its error's message, up to the detail some database functions
- * add after a colon.
- */
-function reasonOf(error: unknown): string | null {
-  if (typeof error !== 'object' || error === null || !('message' in error)) return null;
-  return typeof error.message === 'string' ? (error.message.split(':')[0] ?? null) : null;
 }
 
 // The client has no generated database types, so each RPC's result is typed here.

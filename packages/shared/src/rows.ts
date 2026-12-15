@@ -176,6 +176,36 @@ export type Invite = CamelKeys<InviteRow>;
 export type CreateInviteResult =
   { kind: 'grant'; grant_id: Uuid } | { kind: 'invite'; invite_id: Uuid };
 
+/**
+ * `public.share_links` (spec §4.8), as `list_share_links` returns it: the document's links that
+ * are not revoked, expired ones included. Never with `token_hash`: the token is shown once,
+ * when the link is created. Online-only, never in Dexie.
+ */
+export type ShareLinkRow = {
+  id: Uuid;
+  resource_type: 'document';
+  resource_id: Uuid;
+  role: Exclude<Role, 'owner'>;
+  created_by: Uuid;
+  created_at: Timestamp;
+  /** `null` when the link never expires. */
+  expires_at: Timestamp | null;
+  revoked_at: Timestamp | null;
+};
+
+export const SHARE_LINK_ROW_KEYS = [
+  'id',
+  'resource_type',
+  'resource_id',
+  'role',
+  'created_by',
+  'created_at',
+  'expires_at',
+  'revoked_at',
+] as const satisfies readonly (keyof ShareLinkRow)[];
+
+export type ShareLink = CamelKeys<ShareLinkRow>;
+
 export const PROFILE_ROW_KEYS = [
   'id',
   'display_name',

@@ -31,8 +31,8 @@ export type SyncWorker = {
   stop(): Promise<void>;
   /**
    * Runs once, or after the run in progress, and resolves when that run is done. Clears a
-   * pause. Resolves at once without running when this worker doesn't hold the lock. Rejects
-   * only when the database is closed.
+   * pause. When another worker on this database holds the lock (another tab), asks that one to
+   * do the same and resolves at once. Rejects only when the database is closed.
    */
   syncNow(): Promise<void>;
   /** The last run's error, or `null` once a run completes. A user switch is not recorded. */
@@ -48,7 +48,12 @@ type Session = {
   lock: Promise<void>;
   holding: boolean;
   removeTriggers: () => void;
+  /** Where workers ask the one holding the lock to run; `null` without `BroadcastChannel`. */
+  channel: BroadcastChannel | null;
 };
+
+/** The one message workers send each other: "run, as if `syncNow` had been called on you". */
+const SYNC_NOW = 'sync-now';
 
 type Deferred = { promise: Promise<void>; resolve: () => void; reject: (error: unknown) => void };
 
@@ -186,7 +191,14 @@ export function createSyncWorker(
         lock: Promise.resolve(),
         holding: false,
         removeTriggers: () => undefined,
+        channel: openChannel(`coauthor-sync:${db.name}`),
       };
+      // Only the holder answers. A channel never delivers a worker's own messages to itself.
+      s.channel?.addEventListener('message', (event: MessageEvent<unknown>) => {
+        if (event.data !== SYNC_NOW || !s.holding) return;
+        paused = false;
+        tryRun();
+      });
       const granted = locks.request(`coauthor-sync:${db.name}`, { signal: abort.signal }, () => {
         if (abort.signal.aborted) return undefined;
         s.holding = true;
@@ -212,12 +224,14 @@ export function createSyncWorker(
       s.holding = false;
       s.abort.abort();
       s.removeTriggers();
+      s.channel?.close();
       while (running !== null) await running.catch(() => undefined);
       s.release();
       await s.lock;
     },
 
     syncNow() {
+      if (session !== null && !session.holding) session.channel?.postMessage(SYNC_NOW);
       paused = false;
       return requestRun('try');
     },
@@ -231,6 +245,12 @@ export function createSyncWorker(
 function defaultEvents(): EventTarget | null {
   const target = globalThis as Partial<EventTarget>;
   return typeof target.addEventListener === 'function' ? globalThis : null;
+}
+
+/** Some browsers, and some test environments, have no `BroadcastChannel`. */
+function openChannel(name: string): BroadcastChannel | null {
+  const Channel = (globalThis as Partial<typeof globalThis>).BroadcastChannel;
+  return Channel === undefined ? null : new Channel(name);
 }
 
 /** Only an explicit `false`: Node, and some browsers, don't report connectivity. */

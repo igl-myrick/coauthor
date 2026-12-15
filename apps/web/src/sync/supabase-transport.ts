@@ -4,9 +4,7 @@
 import type { PullResponse, PushBatch, PushResults } from '@coauthor/shared';
 import { SyncAuthError, type SyncTransport } from '@coauthor/sync';
 import type { SupabaseClient } from '@supabase/supabase-js';
-
-/** PostgREST's codes for a missing, invalid or expired JWT. */
-const AUTH_CODES = new Set(['PGRST301', 'PGRST302', 'PGRST303']);
+import { isAuthRefusal } from '../supabase-errors';
 
 export function createSupabaseTransport(supabase: SupabaseClient): SyncTransport {
   async function call<T>(name: string, args: Record<string, unknown>): Promise<T> {
@@ -17,7 +15,7 @@ export function createSupabaseTransport(supabase: SupabaseClient): SyncTransport
     const response = await supabase.rpc(name, args);
     const { error, status } = response;
     if (error !== null) {
-      if (status === 401 || AUTH_CODES.has(error.code)) throw new SyncAuthError(error.message);
+      if (isAuthRefusal(error, status)) throw new SyncAuthError(error.message);
       throw new Error(error.message);
     }
     // The client has no generated database types, so the RPC's result is untyped here; its
