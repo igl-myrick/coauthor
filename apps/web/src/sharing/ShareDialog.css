@@ -63,8 +63,7 @@
   font-size: 0.875rem;
 }
 
-.share-dialog-search input,
-.share-dialog-search select {
+.share-dialog-search input {
   width: 100%;
 }
 
@@ -131,7 +130,7 @@
   opacity: 0.6;
 }
 
-/* The owner's controls on a collaborator row: the role select and its "⋯" menu. */
+/* The owner's controls on a collaborator row: the role menu and its "⋯" menu. */
 .share-dialog-person-controls {
   display: flex;
   flex-shrink: 0;
@@ -162,8 +161,17 @@
   padding-inline-start: calc(32px + var(--ply-space-sm));
 }
 
-.share-dialog[data-layout='phone'] .share-dialog-person-controls select {
+/* The role menu fills the line, its role at the start and its chevron at the end. */
+.share-dialog[data-layout='phone'] .share-dialog-person-controls > .menu:first-child {
   flex: 1;
+}
+
+.share-dialog[data-layout='phone'] .share-dialog-role {
+  width: 100%;
+  justify-content: space-between;
+}
+
+.share-dialog[data-layout='phone'] :is(.share-dialog-role, .share-dialog-add) {
   min-height: 44px;
 }
 

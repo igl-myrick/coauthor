@@ -18,6 +18,7 @@ async function shareWith(page: Page, title: string, email: string, name: string)
     .getByRole('list', { name: 'Search results' })
     .getByRole('button', { name: `Add ${name}` })
     .click();
+  await page.getByRole('menuitem', { name: 'Add as editor' }).click();
   const withAccess = dialog.getByRole('list', { name: 'People with access' });
   await expect(withAccess.getByRole('listitem').filter({ hasText: name })).toContainText(name);
   await expect(withAccess.getByText('Waiting to sync')).toHaveCount(0, { timeout: ONE_SYNC });
@@ -37,6 +38,23 @@ test('focus returns to what opened a confirmation, and to Share when the dialog 
   const confirmation = page.getByRole('alertdialog', {
     name: `Make ${ben.displayName} the owner?`,
   });
+
+  // The role menu opens over the modal share dialog; a choice writes, Escape goes back to it.
+  const role = dialog.getByRole('button', { name: `Role for ${ben.displayName}` });
+  await expect(role).toHaveText('Editor');
+  await role.click();
+  await page.getByRole('menuitemradio', { name: 'Viewer' }).click();
+  await expect(role).toHaveText('Viewer');
+  await expect(role).toBeFocused();
+  await role.click();
+  await expect(page.getByRole('menuitemradio', { name: 'Viewer' })).toHaveAttribute(
+    'aria-checked',
+    'true',
+  );
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  await expect(role).toBeFocused();
 
   // Cancel: back on the row's "⋯".
   await more.click();

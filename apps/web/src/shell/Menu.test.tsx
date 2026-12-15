@@ -190,6 +190,18 @@ test('the button can carry a longer name than the menu', () => {
   expect(screen.getByRole('menu', { name: 'Account' })).toBeDefined();
 });
 
+test("a disabled button doesn't open, and disabling it closes the menu", () => {
+  const entries: MenuEntry[] = [{ kind: 'item', label: 'One', onSelect: vi.fn() }];
+  const { rerender } = render(<Menu label="Options" button="Open" entries={entries} />);
+  fireEvent.click(menuButton());
+  expect(screen.getByRole('menu')).toBeDefined();
+  rerender(<Menu label="Options" button="Open" entries={entries} buttonDisabled />);
+  expect(screen.queryByRole('menu')).toBeNull();
+  expect(menuButton()).toHaveProperty('disabled', true);
+  fireEvent.click(menuButton());
+  expect(screen.queryByRole('menu')).toBeNull();
+});
+
 describe('the popover', () => {
   // jsdom has no Popover API; these stand in for the browser's.
   let showPopover: ReturnType<typeof vi.fn>;

@@ -8,8 +8,8 @@ import { ROLE_LABELS } from './role-words';
 /**
  * The share dialog's "People with access": every unrevoked grant, the owner first. A person
  * just added here shows their search result's name until their profile reaches the device.
- * With `manage` (the owner), every row but the owner's and a rejected one gets a role select
- * and a menu; otherwise roles show as text.
+ * With `manage` (the owner), every row but the owner's and a rejected one gets a role menu
+ * and a "⋯" menu; otherwise roles show as text.
  */
 export function CollaboratorList({
   userId,
@@ -29,16 +29,15 @@ export function CollaboratorList({
   const latest = useRef(entries);
 
   // Focus goes to the row that took the revoked one's place, else the one before it, else the
-  // search field. Only once the row has gone: the list can lag behind the revoke, and a
-  // select in a row about to go would drop focus to the page.
+  // search field. Only once the row has gone: the list can lag behind the revoke, and a role
+  // button in a row about to go would drop focus to the page.
   const focusAfterRevoking = () => {
     const pending = revoked.current;
     if (pending === null) return;
     if (latest.current.some((entry) => entry.principalId === pending.principalId)) return;
     revoked.current = null;
-    const selects = [...(listRef.current?.querySelectorAll<HTMLElement>('select') ?? [])];
-    const next =
-      selects[pending.position] ?? selects[pending.position - 1] ?? manage?.searchField();
+    const roles = [...(listRef.current?.querySelectorAll<HTMLElement>('.share-dialog-role') ?? [])];
+    const next = roles[pending.position] ?? roles[pending.position - 1] ?? manage?.searchField();
     next?.focus();
   };
 

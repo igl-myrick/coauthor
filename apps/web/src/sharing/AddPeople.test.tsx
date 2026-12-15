@@ -52,7 +52,12 @@ async function open(answer: () => Promise<unknown> = () => Promise.resolve([ana]
 }
 
 const field = () => screen.getByRole('searchbox', { name: 'Add people' });
-const role = () => screen.getByRole('combobox', { name: 'Role' });
+/** Opens a result's Add menu and chooses a role (`Add as editor`, …). */
+async function addAs(name: string, role: string, button?: HTMLElement) {
+  const add = button ?? within(await results()).getByRole('button', { name: `Add ${name}` });
+  fireEvent.click(add);
+  fireEvent.click(await screen.findByRole('menuitem', { name: `Add as ${role}` }));
+}
 const type = (text: string) => {
   fireEvent.change(field(), { target: { value: text } });
 };
@@ -62,12 +67,37 @@ const grantsOn = () =>
 const grantSets = async () =>
   (await db.outbox.toArray()).filter((entry) => entry.op === 'grant.set');
 
-test('adds a person with the chosen role', async () => {
+test('has no Role select: Add offers the three roles', async () => {
   await open();
-  expect((role() as HTMLSelectElement).value).toBe('editor');
-  fireEvent.change(role(), { target: { value: 'commenter' } });
+  expect(screen.queryByRole('combobox')).toBeNull();
   type('ana');
   fireEvent.click(within(await results()).getByRole('button', { name: 'Add Ana' }));
+  const menu = await screen.findByRole('menu', { name: 'Add Ana as' });
+  expect(
+    within(menu)
+      .getAllByRole('menuitem')
+      .map((item) => item.textContent),
+  ).toEqual(['Add as editor', 'Add as commenter', 'Add as viewer']);
+  expect(await grantSets()).toHaveLength(0);
+});
+
+test('Escape closes the Add menu, writes nothing, and returns focus to Add', async () => {
+  await open();
+  type('ana');
+  const add = within(await results()).getByRole('button', { name: 'Add Ana' });
+  fireEvent.click(add);
+  fireEvent.keyDown(await screen.findByRole('menuitem', { name: 'Add as editor' }), {
+    key: 'Escape',
+  });
+  expect(screen.queryByRole('menu')).toBeNull();
+  expect(document.activeElement).toBe(add);
+  expect(await grantSets()).toHaveLength(0);
+});
+
+test('adds a person with the chosen role', async () => {
+  await open();
+  type('ana');
+  await addAs('Ana', 'commenter');
 
   await waitFor(async () => {
     expect((await grantsOn()).find((g) => g.principalId === ana.id)?.role).toBe('commenter');
@@ -99,12 +129,15 @@ test('a collaborator shows Has access, a rejected grant Not saved', async () => 
   expect(within(item('Ben')).queryByRole('button')).toBeNull();
 });
 
-test('the second click on Add writes nothing more', async () => {
+test('a second choice while adding writes nothing more', async () => {
   await open();
   type('ana');
   const add = within(await results()).getByRole('button', { name: 'Add Ana' });
-  fireEvent.click(add);
-  fireEvent.click(add);
+  // Both choices in the same tick, before the first add's write resolves.
+  for (const role of ['editor', 'viewer']) {
+    fireEvent.click(add);
+    fireEvent.click(screen.getByRole('menuitem', { name: `Add as ${role}` }));
+  }
   await screen.findByText('Added Ana as editor');
   expect(await grantSets()).toHaveLength(1);
 
@@ -149,7 +182,6 @@ test('offline mid-search hides results and disables adding', async () => {
   });
   expect(await screen.findByText('Connect to the internet to add people.')).toBeTruthy();
   expect((field() as HTMLInputElement).disabled).toBe(true);
-  expect((role() as HTMLSelectElement).disabled).toBe(true);
   expect(screen.queryByRole('list', { name: 'Search results' })).toBeNull();
   expect(screen.getByRole('heading', { name: 'People with access' })).toBeTruthy();
 });
@@ -178,7 +210,7 @@ test('a failed add says so', async () => {
   vi.spyOn(db.accessGrants, 'put').mockRejectedValue(new Error('quota'));
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   type('ana');
-  fireEvent.click(within(await results()).getByRole('button', { name: 'Add Ana' }));
+  await addAs('Ana', 'editor');
   expect((await screen.findByRole('alert')).textContent).toBe("Couldn't add Ana. Try again.");
   expect(await grantSets()).toHaveLength(0);
 });
@@ -238,13 +270,17 @@ test('adding the same name twice is announced twice', async () => {
   observer.observe(status, { childList: true, characterData: true, subtree: true });
 
   type('ana');
-  fireEvent.click(within(await results()).getAllByRole('button', { name: 'Add Ana' })[0]!);
+  await addAs(
+    'Ana',
+    'editor',
+    within(await results()).getAllByRole('button', { name: 'Add Ana' })[0],
+  );
   await waitFor(() => {
     expect(seen).toContain('Added Ana as editor');
   });
   type('ana');
   const second = within(await results()).getAllByRole('button', { name: 'Add Ana' });
-  fireEvent.click(second[0]!);
+  await addAs('Ana', 'editor', second[0]);
   await waitFor(() => {
     expect(seen.filter((text) => text === 'Added Ana as editor')).toHaveLength(2);
   });

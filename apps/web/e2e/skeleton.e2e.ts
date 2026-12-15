@@ -45,6 +45,7 @@ test('A shares a document with B and both edit it live', async ({ browser }) => 
       .getByRole('list', { name: 'Search results' })
       .getByRole('button', { name: `Add ${ben.displayName}` })
       .click();
+    await pageA.getByRole('menuitem', { name: 'Add as editor' }).click();
     const withAccess = dialog.getByRole('list', { name: 'People with access' });
     await expect(
       withAccess.getByRole('listitem').filter({ hasText: ben.displayName }),

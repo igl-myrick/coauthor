@@ -31,6 +31,7 @@ test("Ben's access changes while he has the document open", async ({ browser }) 
       .getByRole('list', { name: 'Search results' })
       .getByRole('button', { name: `Add ${ben.displayName}` })
       .click();
+    await pageA.getByRole('menuitem', { name: 'Add as editor' }).click();
     const withAccess = dialog.getByRole('list', { name: 'People with access' });
     await expect(withAccess.getByText('Waiting to sync')).toHaveCount(0, { timeout: ONE_SYNC });
     await dialog.getByRole('button', { name: 'Close' }).click();

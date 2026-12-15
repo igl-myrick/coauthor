@@ -1,10 +1,10 @@
 import type { Uuid } from '@coauthor/shared';
 import { revokeAccess, shareDocument, type LocalDatabase } from '@coauthor/sync';
-import { Ellipsis } from 'lucide-react';
+import { ChevronDown, Ellipsis } from 'lucide-react';
 import { Menu } from '../shell/Menu';
 import type { SharedRole } from './AddPeople';
 import type { CollaboratorEntry } from './collaborators';
-import { roleWithArticle, SHARED_ROLE_OPTIONS } from './role-words';
+import { ROLE_LABELS, roleWithArticle, SHARED_ROLE_OPTIONS } from './role-words';
 
 /** What the owner's rows need to change roles, revoke and start a transfer. */
 export type ManageRows = {
@@ -18,9 +18,10 @@ export type ManageRows = {
 };
 
 /**
- * One collaborator's controls for the owner (managing collaborators design): a role select
- * that writes at once, and a menu with Make owner and Revoke access, each asked first. The
- * select shows the stored role, so a write that fails shows it again.
+ * One collaborator's controls for the owner (managing collaborators design): a role menu
+ * that writes at once (role picker menus design), and a "⋯" menu with Make owner and Revoke
+ * access, each asked first. The role button shows the stored role, so a write that fails
+ * shows it again.
  */
 export function CollaboratorControls({
   entry,
@@ -59,19 +60,24 @@ export function CollaboratorControls({
 
   return (
     <span className="share-dialog-person-controls">
-      <select
-        aria-label={`Role for ${name}`}
-        value={entry.role}
-        onChange={(event) => {
-          void changeRole(event.target.value as SharedRole);
-        }}
-      >
-        {SHARED_ROLE_OPTIONS.map(({ value, label }) => (
-          <option key={value} value={value}>
-            {label}
-          </option>
-        ))}
-      </select>
+      <Menu
+        label={`Role for ${name}`}
+        button={
+          <>
+            {ROLE_LABELS[entry.role]}
+            <ChevronDown size={16} strokeWidth={1.75} aria-hidden />
+          </>
+        }
+        buttonClassName="btn btn-ghost btn-sm share-dialog-role"
+        entries={SHARED_ROLE_OPTIONS.map(({ value, label }) => ({
+          kind: 'radio' as const,
+          label,
+          checked: value === entry.role,
+          onSelect: () => {
+            if (value !== entry.role) void changeRole(value);
+          },
+        }))}
+      />
       <Menu
         label={`More actions for ${name}`}
         button={<Ellipsis size={18} strokeWidth={1.75} aria-hidden />}

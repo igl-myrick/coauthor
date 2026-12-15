@@ -89,8 +89,12 @@ async function open(rowCount: number) {
 const people = () => screen.getByRole('list', { name: 'People with access' });
 const rowOf = (name: string) =>
   within(people()).getByText(name, { selector: '.share-dialog-person-name' }).closest('li')!;
-const roleSelect = (name: string) =>
-  screen.getByRole<HTMLSelectElement>('combobox', { name: `Role for ${name}` });
+const roleButton = (name: string) => screen.getByRole('button', { name: `Role for ${name}` });
+/** Opens a row's role menu and chooses `label` (Editor, Commenter, Viewer). */
+async function chooseRole(name: string, label: string) {
+  fireEvent.click(roleButton(name));
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: label }));
+}
 const status = () =>
   screen
     .getAllByRole('status')
@@ -124,9 +128,9 @@ test("the owner's dialog is named Share and has no owner-only note", async () =>
 test("the owner's row and a Not saved row have no controls", async () => {
   await seedPeople();
   await open(4);
-  expect(within(rowOf('You')).queryByRole('combobox')).toBeNull();
+  expect(within(rowOf('You')).queryByRole('button', { name: /^Role for / })).toBeNull();
   expect(within(rowOf('You')).getByText('Owner')).toBeTruthy();
-  expect(within(rowOf('Cy Moss')).queryByRole('combobox')).toBeNull();
+  expect(within(rowOf('Cy Moss')).queryByRole('button', { name: /^Role for / })).toBeNull();
   expect(within(rowOf('Cy Moss')).queryByRole('button', { name: /More actions/ })).toBeNull();
   expect(within(rowOf('Cy Moss')).getByText('Commenter')).toBeTruthy();
 });
@@ -134,8 +138,8 @@ test("the owner's row and a Not saved row have no controls", async () => {
 test('changing a role writes grant.set and announces it', async () => {
   await seedPeople();
   await open(4);
-  expect(roleSelect('Ana Diaz').value).toBe('editor');
-  fireEvent.change(roleSelect('Ana Diaz'), { target: { value: 'commenter' } });
+  expect(roleButton('Ana Diaz').textContent).toBe('Editor');
+  await chooseRole('Ana Diaz', 'Commenter');
 
   await waitFor(async () => {
     expect((await db.accessGrants.get(['document', documentId, 'user', ana]))?.role).toBe(
@@ -148,14 +152,45 @@ test('changing a role writes grant.set and announces it', async () => {
   await waitFor(() => {
     expect(status()).toContain('Ana Diaz is now a commenter');
   });
+  await waitFor(() => {
+    expect(roleButton('Ana Diaz').textContent).toBe('Commenter');
+  });
+});
+
+test('the role menu lists the three roles, the current one checked', async () => {
+  await seedPeople();
+  await open(4);
+  fireEvent.click(roleButton('Ana Diaz'));
+  const menu = await screen.findByRole('menu', { name: 'Role for Ana Diaz' });
+  const radios = within(menu).getAllByRole('menuitemradio');
+  expect(radios.map((radio) => radio.textContent)).toEqual(['Editor', 'Commenter', 'Viewer']);
+  expect(radios.map((radio) => radio.getAttribute('aria-checked'))).toEqual([
+    'true',
+    'false',
+    'false',
+  ]);
+  expect(document.activeElement).toBe(radios[0]);
+  fireEvent.keyDown(radios[0]!, { key: 'Escape' });
+  expect(screen.queryByRole('menu')).toBeNull();
+  expect(document.activeElement).toBe(roleButton('Ana Diaz'));
+});
+
+test('choosing the current role writes nothing', async () => {
+  await seedPeople();
+  await open(4);
+  const before = await db.outbox.count();
+  await chooseRole('Ana Diaz', 'Editor');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(await db.outbox.count()).toBe(before);
+  expect(status()).not.toContain('Ana Diaz is now');
 });
 
 test('a pending grant can still be changed', async () => {
   await profile(ana, 'Ana Diaz');
   await grant(ana, 'editor', { syncState: 'pending' });
   await open(2);
-  expect(roleSelect('Ana Diaz').disabled).toBe(false);
-  fireEvent.change(roleSelect('Ana Diaz'), { target: { value: 'viewer' } });
+  expect(roleButton('Ana Diaz')).toHaveProperty('disabled', false);
+  await chooseRole('Ana Diaz', 'Viewer');
   await waitFor(async () => {
     expect((await db.accessGrants.get(['document', documentId, 'user', ana]))?.role).toBe('viewer');
   });
@@ -217,12 +252,12 @@ test('revoking writes grant.revoke, drops the row and announces it', async () =>
   });
 });
 
-test("focus after revoking moves to the next row's select", async () => {
+test("focus after revoking moves to the next row's role button", async () => {
   await seedPeople();
   await open(4);
   await revoke('Ana Diaz');
   await waitFor(() => {
-    expect(document.activeElement).toBe(roleSelect('Ben Ito'));
+    expect(document.activeElement).toBe(roleButton('Ben Ito'));
   });
 });
 
@@ -235,7 +270,7 @@ test('focus after revoking the last row', async () => {
 
   await revoke('Ben Ito');
   await waitFor(() => {
-    expect(document.activeElement).toBe(roleSelect('Ana Diaz'));
+    expect(document.activeElement).toBe(roleButton('Ana Diaz'));
   });
 
   await revoke('Ana Diaz');
@@ -251,11 +286,11 @@ test('a failed role change keeps the stored role and says so', async () => {
   // Without a signed-in user on the device, every repository write throws.
   await db.syncMeta.delete('userId');
 
-  fireEvent.change(roleSelect('Ana Diaz'), { target: { value: 'viewer' } });
+  await chooseRole('Ana Diaz', 'Viewer');
   await waitFor(() => {
     expect(status()).toContain("Couldn't change Ana Diaz's role. Try again.");
   });
-  expect(roleSelect('Ana Diaz').value).toBe('editor');
+  expect(roleButton('Ana Diaz').textContent).toBe('Editor');
 
   await revoke('Ana Diaz');
   await waitFor(() => {
@@ -273,7 +308,7 @@ test('a non-owner sees the list with roles as text and no Add people', async () 
   const dialog = await screen.findByRole('dialog', { name: 'People with access to "Notes"' });
   expect(dialog.textContent).toContain('Only the owner can share this document.');
   expect(screen.queryByRole('region', { name: 'Add people' })).toBeNull();
-  expect(screen.queryByRole('combobox')).toBeNull();
+  expect(screen.queryByRole('button', { name: /^Role for / })).toBeNull();
   expect(within(rowOf('Olu Park')).getByText('Owner')).toBeTruthy();
   expect(within(rowOf('You')).getByText('Viewer')).toBeTruthy();
 });
@@ -315,7 +350,7 @@ test('switches to the read-only view after a transfer, focus on the dialog', asy
   const entry = await lastEntry();
   expect(entry?.op).toBe('grant.transferOwnership');
   expect(entry?.op === 'grant.transferOwnership' && entry.payload.toPrincipalId).toBe(ana);
-  expect(screen.queryByRole('combobox')).toBeNull();
+  expect(screen.queryByRole('button', { name: /^Role for / })).toBeNull();
   await waitFor(() => {
     const first = within(people()).getAllByRole('listitem')[0];
     expect(first?.textContent).toContain('Ana Diaz');
@@ -336,7 +371,7 @@ test('phone rows put the controls on a second line', async () => {
   await open(4);
   expect(screen.getByRole('dialog', { name: 'Share "Notes"' }).dataset.layout).toBe('phone');
   // jsdom can't lay out; the wrapper is what the phone CSS wraps onto its own line.
-  expect(roleSelect('Ana Diaz').closest('.share-dialog-person-controls')).not.toBeNull();
+  expect(roleButton('Ana Diaz').closest('.share-dialog-person-controls')).not.toBeNull();
   expect(
     screen
       .getByRole('button', { name: 'More actions for Ana Diaz' })
