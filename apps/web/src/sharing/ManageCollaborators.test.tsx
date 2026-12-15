@@ -78,7 +78,8 @@ async function open(rowCount: number) {
   act(() => {
     app.uiStore.getState().openShare(documentId);
   });
-  await screen.findByRole('dialog', { name: 'Share "Notes"' });
+  // Named by role: Share "Notes" for the owner, People with access to "Notes" for others.
+  await screen.findByRole('dialog');
   await waitFor(() => {
     expect(within(people()).getAllByRole('listitem')).toHaveLength(rowCount);
   });
@@ -100,10 +101,25 @@ async function lastEntry(): Promise<OutboxEntry | undefined> {
   return (await db.outbox.orderBy('createdAt').toArray()).at(-1);
 }
 
-async function revoke(name: string) {
-  fireEvent.click(screen.getByRole('button', { name: `More actions for ${name}` }));
+async function askToRevoke(name: string) {
+  const more = screen.getByRole('button', { name: `More actions for ${name}` });
+  more.focus();
+  fireEvent.click(more);
   fireEvent.click(await screen.findByRole('menuitem', { name: 'Revoke access' }));
+  return screen.findByRole('alertdialog', { name: `Revoke access for ${name}?` });
 }
+
+async function revoke(name: string) {
+  const confirmation = await askToRevoke(name);
+  fireEvent.click(within(confirmation).getByRole('button', { name: 'Revoke access' }));
+}
+
+test("the owner's dialog is named Share and has no owner-only note", async () => {
+  await seedPeople();
+  await open(4);
+  const dialog = screen.getByRole('dialog', { name: 'Share "Notes"' });
+  expect(dialog.textContent).not.toContain('Only the owner can share this document.');
+});
 
 test("the owner's row and a Not saved row have no controls", async () => {
   await seedPeople();
@@ -152,6 +168,37 @@ test('the row menu offers Make owner then Revoke access, the latter in the dange
   const items = await screen.findAllByRole('menuitem');
   expect(items.map((item) => item.textContent)).toEqual(['Make owner', 'Revoke access']);
   expect(items[1]?.dataset.tone).toBe('danger');
+});
+
+test('Revoke access asks first; Cancel writes nothing', async () => {
+  await seedPeople();
+  await open(4);
+  const confirmation = await askToRevoke('Ana Diaz');
+  expect(confirmation.textContent).toContain(
+    "They'll lose access right away. Changes they haven't synced yet won't be saved.",
+  );
+  const confirm = within(confirmation).getByRole('button', { name: 'Revoke access' });
+  expect(confirm.dataset.tone).toBe('danger');
+  fireEvent.click(within(confirmation).getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => {
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+  expect((await db.outbox.toArray()).some((entry) => entry.op === 'grant.revoke')).toBe(false);
+  expect(within(people()).getAllByRole('listitem')).toHaveLength(4);
+  expect(document.activeElement).toBe(
+    screen.getByRole('button', { name: 'More actions for Ana Diaz' }),
+  );
+});
+
+test('the revoke confirmation goes when the user stops being the owner', async () => {
+  await seedPeople();
+  await open(4);
+  await askToRevoke('Ana Diaz');
+  await db.accessGrants.update(['document', documentId, 'user', userId], { role: 'editor' });
+  await waitFor(() => {
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+  expect((await db.outbox.toArray()).some((entry) => entry.op === 'grant.revoke')).toBe(false);
 });
 
 test('revoking writes grant.revoke, drops the row and announces it', async () => {
@@ -223,6 +270,8 @@ test('a non-owner sees the list with roles as text and no Add people', async () 
   await grant(owner, 'owner');
   await db.accessGrants.update(['document', documentId, 'user', userId], { role: 'viewer' });
   await open(2);
+  const dialog = await screen.findByRole('dialog', { name: 'People with access to "Notes"' });
+  expect(dialog.textContent).toContain('Only the owner can share this document.');
   expect(screen.queryByRole('region', { name: 'Add people' })).toBeNull();
   expect(screen.queryByRole('combobox')).toBeNull();
   expect(within(rowOf('Olu Park')).getByText('Owner')).toBeTruthy();
@@ -276,7 +325,9 @@ test('switches to the read-only view after a transfer, focus on the dialog', asy
   await waitFor(() => {
     expect(status()).toContain('Ana Diaz is now the owner');
   });
-  expect(document.activeElement).toBe(screen.getByRole('dialog', { name: 'Share "Notes"' }));
+  expect(document.activeElement).toBe(
+    screen.getByRole('dialog', { name: 'People with access to "Notes"' }),
+  );
 });
 
 test('phone rows put the controls on a second line', async () => {

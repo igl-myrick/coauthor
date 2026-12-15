@@ -49,8 +49,8 @@ async function openFromDocument(state: ConnectionState) {
   act(() => {
     app.content.setState(documentId, state);
   });
-  fireEvent.click(await screen.findByRole('button', { name: 'Share' }));
-  await screen.findByRole('dialog', { name: 'Share "Notes"' });
+  fireEvent.click(await screen.findByRole('button', { name: 'People' }));
+  await screen.findByRole('dialog', { name: 'People with access to "Notes"' });
   return app;
 }
 
@@ -106,7 +106,7 @@ test("warns an editor when the connection can't be seen", async () => {
   act(() => {
     app.uiStore.getState().openShare(documentId);
   });
-  await screen.findByRole('dialog', { name: 'Share "Notes"' });
+  await screen.findByRole('dialog', { name: 'People with access to "Notes"' });
   expect((await askToLeave()).textContent).toContain(WARNING);
 });
 

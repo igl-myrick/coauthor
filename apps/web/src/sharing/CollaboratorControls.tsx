@@ -12,13 +12,15 @@ export type ManageRows = {
   documentId: Uuid;
   announce: (text: string) => void;
   onTransfer: (principalId: Uuid, name: string) => void;
+  /** Asks before revoking; `revoke` runs only if the owner confirms. */
+  onRevoke: (name: string, revoke: () => void) => void;
   searchField: () => HTMLElement | null;
 };
 
 /**
  * One collaborator's controls for the owner (managing collaborators design): a role select
- * that writes at once, and a menu with Make owner and Revoke access. The select shows the
- * stored role, so a write that fails shows it again.
+ * that writes at once, and a menu with Make owner and Revoke access, each asked first. The
+ * select shows the stored role, so a write that fails shows it again.
  */
 export function CollaboratorControls({
   entry,
@@ -87,7 +89,9 @@ export function CollaboratorControls({
             label: 'Revoke access',
             tone: 'danger',
             onSelect: () => {
-              void revoke();
+              manage.onRevoke(name, () => {
+                void revoke();
+              });
             },
           },
         ]}

@@ -20,7 +20,10 @@ import { useAnnouncement } from './use-announcement';
 import './ShareDialog.css';
 
 /** A confirmation the dialog is showing. */
-type Confirming = { kind: 'transfer'; principalId: Uuid; name: string } | { kind: 'leave' };
+type Confirming =
+  | { kind: 'transfer'; principalId: Uuid; name: string }
+  | { kind: 'revoke'; name: string; revoke: () => void }
+  | { kind: 'leave' };
 
 /**
  * The share dialog for one document, while `ShareDialog` has it open. The owner adds people
@@ -61,7 +64,7 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
     (document !== undefined && (document.purgedAt !== null || document.deletedAt !== null)) ||
     role === null;
   const owner = role === 'owner';
-  // A confirmation belongs to the role it was asked for: a transfer to the owner, Leave to
+  // A confirmation belongs to the role it was asked for: a transfer or revoke to the owner, Leave to
   // anyone else. If the role changes under it (a pull), it goes without acting.
   const [askedAsOwner, setAskedAsOwner] = useState(owner);
   if (askedAsOwner !== owner) {
@@ -143,7 +146,9 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
     >
       <div className="share-dialog-body">
         <header className="share-dialog-header">
-          <h2 id={headingId}>Share &quot;{displayTitle(document.title)}&quot;</h2>
+          <h2 id={headingId}>
+            {`${owner ? 'Share' : 'People with access to'} "${displayTitle(document.title)}"`}
+          </h2>
           <button
             type="button"
             className="btn btn-ghost btn-icon"
@@ -153,6 +158,7 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
             <X size={18} strokeWidth={1.75} aria-hidden />
           </button>
         </header>
+        {!owner && <p className="share-dialog-note">Only the owner can share this document.</p>}
         {owner && (
           <AddPeople
             db={db}
@@ -177,6 +183,9 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
                   announce,
                   onTransfer: (principalId, name) => {
                     setConfirming({ kind: 'transfer', principalId, name });
+                  },
+                  onRevoke: (name, revoke) => {
+                    setConfirming({ kind: 'revoke', name, revoke });
                   },
                   searchField: () =>
                     dialogRef.current?.querySelector<HTMLElement>('input[type="search"]') ?? null,
@@ -247,6 +256,28 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
             const { principalId, name } = confirming;
             setConfirming(null);
             void transferTo(principalId, name);
+          }}
+          fallbackFocus={() => dialogRef.current}
+        />
+      )}
+      {confirming?.kind === 'revoke' && owner && (
+        <ConfirmDialog
+          title={`Revoke access for ${confirming.name}?`}
+          body={
+            <p>
+              They&apos;ll lose access right away. Changes they haven&apos;t synced yet won&apos;t
+              be saved.
+            </p>
+          }
+          confirmLabel="Revoke access"
+          tone="danger"
+          onCancel={() => {
+            setConfirming(null);
+          }}
+          onConfirm={() => {
+            const { revoke } = confirming;
+            setConfirming(null);
+            revoke();
           }}
           fallbackFocus={() => dialogRef.current}
         />

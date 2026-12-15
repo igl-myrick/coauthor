@@ -55,6 +55,15 @@ test('focus returns to what opened a confirmation, and to Share when the dialog 
   await expect(dialog).toBeVisible();
   await expect(more).toBeFocused();
 
+  // Revoke access asks too; Escape leaves Ben's access and focus where they were.
+  const revoke = page.getByRole('alertdialog', { name: `Revoke access for ${ben.displayName}?` });
+  await more.click();
+  await page.getByRole('menuitem', { name: 'Revoke access' }).click();
+  await expect(revoke.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(revoke).toHaveCount(0);
+  await expect(more).toBeFocused();
+
   // Closing the share dialog puts focus back on the header's Share button.
   await dialog.getByRole('button', { name: 'Close' }).click();
   await expect(dialog).toHaveCount(0);
@@ -80,8 +89,8 @@ test('B leaves a document A shared, after a confirmation that keeps focus', asyn
       .getByRole('link', { name: title })
       .click({ timeout: ONE_SYNC });
     await expect(editorOf(pageB, title)).toBeVisible();
-    await pageB.getByRole('button', { name: 'Share', exact: true }).click();
-    const dialog = pageB.getByRole('dialog', { name: `Share "${title}"` });
+    await pageB.getByRole('button', { name: 'People', exact: true }).click();
+    const dialog = pageB.getByRole('dialog', { name: `People with access to "${title}"` });
     const leave = dialog.getByRole('button', { name: 'Leave document' });
     const confirmation = pageB.getByRole('alertdialog', { name: `Leave "${title}"?` });
 
