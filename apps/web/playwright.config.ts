@@ -41,6 +41,7 @@ export default defineConfig({
         'formatting.e2e.ts',
         'access-changes.e2e.ts',
         'manage-collaborators.e2e.ts',
+        'invites.e2e.ts',
       ],
     },
     {
