@@ -270,6 +270,25 @@ test('inviting someone with an account returns added, closes their old invite an
   });
 });
 
+test('added does not wait for the old invite to close', async () => {
+  const t = await setup({
+    list: [inviteFor('ana@example.com')],
+    rpcs: {
+      create_invite: () => ({ kind: 'grant', grant_id: uuidv7() }),
+      revoke_invite: () => new Promise(() => undefined),
+    },
+  });
+  await waitFor(() => {
+    expect(t.emails()).toHaveLength(1);
+  });
+  await act(async () => {
+    const stuck = new Promise((resolve) => setTimeout(resolve, 200, 'stuck'));
+    expect(await Promise.race([t.invites().invite('ana@example.com', 'viewer'), stuck])).toBe(
+      'added',
+    );
+  });
+});
+
 test('a failed close still returns added', async () => {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   const t = await setup({

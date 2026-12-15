@@ -62,10 +62,12 @@ export function AddPeople({
 }) {
   const [text, setText] = useState('');
   const [adding, setAdding] = useState<Uuid | null>(null);
+  const [inviting, setInviting] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const router = useRouter();
   const sectionRef = useRef<HTMLElement>(null);
   const fieldRef = useRef<HTMLInputElement>(null);
+  const resultsRef = useRef<HTMLUListElement>(null);
   const busy = useRef(false);
   const search = useProfileSearch(userId, text);
   const searching = useDelayedFlag(search.status === 'loading' || search.stale, SEARCHING_AFTER_MS);
@@ -111,17 +113,27 @@ export function AddPeople({
   const invite = async (email: string, role: SharedRole) => {
     if (busy.current) return;
     busy.current = true;
+    setInviting(email);
     setFailure(null);
     try {
       const outcome = await invites.invite(email, role);
       announce(`${outcome === 'added' ? 'Added' : 'Invited'} ${email} as ${role}`);
-      setText('');
-      fieldRef.current?.focus();
+      // This waited for the server: the owner may have typed the next address or moved on.
+      setText((now) => (sameEmail(now, email) ? '' : now));
+      const active = document.activeElement;
+      if (
+        active === null ||
+        active === document.body ||
+        resultsRef.current?.contains(active) === true
+      ) {
+        fieldRef.current?.focus();
+      }
     } catch (error) {
       console.warn('Inviting failed', error);
       setFailure(inviteFailure(error, email));
     } finally {
       busy.current = false;
+      setInviting(null);
     }
   };
 
@@ -174,6 +186,7 @@ export function AddPeople({
       {note !== null && <p className="share-dialog-note">{note}</p>}
       {!disabled && (search.results.length > 0 || unknownEmail !== null) && (
         <ul
+          ref={resultsRef}
           className="share-dialog-results"
           aria-label="Search results"
           aria-busy={search.stale}
@@ -201,7 +214,9 @@ export function AddPeople({
                     buttonClassName="btn btn-sm share-dialog-add"
                     // The person being added keeps an enabled button, where the menu returns
                     // focus; a second choice is ignored while the add runs.
-                    buttonDisabled={search.stale || (adding !== null && adding !== person.id)}
+                    buttonDisabled={
+                      search.stale || inviting !== null || (adding !== null && adding !== person.id)
+                    }
                     entries={SHARED_ROLE_OPTIONS.map(({ value }) => ({
                       kind: 'item' as const,
                       label: `Add as ${value}`,
@@ -226,6 +241,9 @@ export function AddPeople({
               invited={invites.pending.some(
                 (other) => sameEmail(other.email, unknownEmail) && !isExpired(other, new Date()),
               )}
+              disabled={
+                adding !== null || (inviting !== null && !sameEmail(inviting, unknownEmail))
+              }
               onInvite={(role) => {
                 void invite(unknownEmail, role);
               }}

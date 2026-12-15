@@ -13,10 +13,12 @@ import type { SharedRole } from './AddPeople';
 
 /**
  * Whether `text` looks like a whole email address. Stricter than the server, which takes any
- * domain: a dot inside it keeps half-typed addresses from being offered an invite.
+ * domain: a dot inside it keeps half-typed addresses from being offered an invite. Nor is one
+ * pasted with punctuation around it (`ana@example.com,`, `<ana@example.com>`, `mailto:`): the
+ * invite would be stored for an address nobody can sign in with.
  */
 export function isCompleteEmail(text: string): boolean {
-  return /^[^@\s]+@[^@\s.]+(\.[^@\s.]+)+$/.test(text);
+  return /^(?!')[^@\s<>()[\],;:"\\]+@[^@\s.<>()[\],;:"'\\]+(\.[^@\s.<>()[\],;:"'\\]+)+$/.test(text);
 }
 
 /** Whether two addresses are the same to the server (`citext`, trimmed). */

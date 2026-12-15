@@ -138,6 +138,10 @@
   gap: var(--ply-space-xs);
 }
 
+.share-dialog-invite-retry {
+  margin-block-start: var(--ply-space-sm);
+}
+
 /* The invite message, shown to copy by hand when the browser refuses to. */
 .share-dialog-invite-message textarea {
   width: 100%;
@@ -187,7 +191,8 @@
     .share-dialog-role,
     .share-dialog-add,
     .share-dialog-invite-action,
-    .share-dialog-invite-more
+    .share-dialog-invite-more,
+    .share-dialog-invite-retry
   ) {
   min-height: 44px;
 }

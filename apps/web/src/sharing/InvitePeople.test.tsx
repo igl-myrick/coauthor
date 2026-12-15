@@ -191,6 +191,53 @@ test('a second choice while inviting sends nothing more', async () => {
   expect(calls('create_invite')).toHaveLength(1);
 });
 
+test('an invite that finishes late leaves what the owner has typed since', async () => {
+  let finish: (result: unknown) => void = () => undefined;
+  const { calls } = await open({
+    create_invite: () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  });
+  type('ana@example.com');
+  await inviteAs('ana@example.com', 'editor');
+  type('ben@example.com');
+  field().focus();
+
+  // One at a time, and visibly so: a choice for Ben is never dropped without a word.
+  const inviteBen = (await inviteButton('ben@example.com')) as HTMLButtonElement;
+  expect(inviteBen.disabled).toBe(true);
+
+  act(() => {
+    finish({ kind: 'invite', invite_id: uuidv7() });
+  });
+  expect(await screen.findByText('Invited ana@example.com as editor')).toBeTruthy();
+  expect(field().value).toBe('ben@example.com');
+  expect(inviteBen.disabled).toBe(false);
+  expect(calls('create_invite')).toHaveLength(1);
+});
+
+test('an invite that finishes late leaves focus where the owner moved it', async () => {
+  let finish: (result: unknown) => void = () => undefined;
+  await open({
+    create_invite: () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  });
+  type('ana@example.com');
+  await inviteAs('ana@example.com', 'editor');
+  const close = screen.getByRole('button', { name: 'Close' });
+  close.focus();
+  act(() => {
+    finish({ kind: 'invite', invite_id: uuidv7() });
+  });
+  await waitFor(() => {
+    expect(field().value).toBe('');
+  });
+  expect(document.activeElement).toBe(close);
+});
+
 test("inviting finishes when the list can't reload", async () => {
   let loads = 0;
   await open({ list_invites: () => (++loads === 1 ? [] : new Promise(() => undefined)) });

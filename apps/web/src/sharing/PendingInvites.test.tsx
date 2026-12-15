@@ -302,6 +302,34 @@ test('a failed load offers Try again', async () => {
   expect(await rowFor('ana@example.com')).toBeTruthy();
 });
 
+test('Try again keeps focus while loading, then moves it to the list', async () => {
+  let finish: (rows: InviteRow[]) => void = () => undefined;
+  let loads = 0;
+  await open([], {
+    list_invites: () => {
+      if (++loads === 1) throw new Error('boom');
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    },
+  });
+  const retry = await screen.findByRole('button', { name: 'Try again' });
+  retry.focus();
+  fireEvent.click(retry);
+  await waitFor(() => {
+    expect(loads).toBe(2);
+  });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(document.activeElement).toBe(retry);
+  expect(retry.isConnected).toBe(true);
+  act(() => {
+    finish([inviteFor('ana@example.com')]);
+  });
+  await waitFor(async () => {
+    expect(document.activeElement).toBe(await button('ana@example.com', 'Copy message'));
+  });
+});
+
 test('phone rows put the buttons on a second line', async () => {
   installMatchMedia(false, 375);
   await open([inviteFor('ana@example.com')]);

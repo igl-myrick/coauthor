@@ -36,9 +36,12 @@ function answering(answer: { data?: unknown; message?: string }) {
   return supabase;
 }
 
-test.each(['ana@example.com', 'a.b+c@x.co.uk'])('%s is a complete email', (text) => {
-  expect(isCompleteEmail(text)).toBe(true);
-});
+test.each(['ana@example.com', 'a.b+c@x.co.uk', "o'brien@example.com", 'ana@bücher.example'])(
+  '%s is a complete email',
+  (text) => {
+    expect(isCompleteEmail(text)).toBe(true);
+  },
+);
 
 test.each([
   'ana',
@@ -48,6 +51,13 @@ test.each([
   'ana@.com',
   'a b@example.com',
   'a@b@example.com',
+  'ana@example.com,',
+  'ana@example.com;',
+  '<ana@example.com>',
+  '"ana@example.com"',
+  "'ana@example.com'",
+  '(ana@example.com)',
+  'mailto:ana@example.com',
 ])('%s is not a complete email', (text) => {
   expect(isCompleteEmail(text)).toBe(false);
 });

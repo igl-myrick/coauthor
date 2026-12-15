@@ -11,11 +11,14 @@ import { SHARED_ROLE_OPTIONS } from './role-words';
 export function InviteResult({
   email,
   invited,
+  disabled,
   onInvite,
 }: {
   email: string;
   /** Whether the address has a pending invite that hasn't expired. */
   invited: boolean;
+  /** While someone else is being added or invited. */
+  disabled: boolean;
   onInvite: (role: SharedRole) => void;
 }) {
   return (
@@ -40,6 +43,7 @@ export function InviteResult({
             </>
           }
           buttonClassName="btn btn-sm share-dialog-add"
+          buttonDisabled={disabled}
           entries={SHARED_ROLE_OPTIONS.map(({ value }) => ({
             kind: 'item' as const,
             label: `Invite as ${value}`,

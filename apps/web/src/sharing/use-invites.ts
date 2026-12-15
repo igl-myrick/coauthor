@@ -124,7 +124,7 @@ export function useInvites({
     // The grant was made on the server, not here: a sync brings it to this device.
     syncNow();
     void queryClient.invalidateQueries({ queryKey: ['search_profiles', userId] });
-    await closeFor(email);
+    void closeFor(email);
     return 'added';
   };
 
@@ -133,7 +133,8 @@ export function useInvites({
       ? 'none'
       : result.data !== undefined
         ? 'ready'
-        : result.isError
+        : // A retry clears the error while it runs; the section stays until it succeeds.
+          result.isError || result.errorUpdateCount > 0
           ? 'error'
           : 'none';
 

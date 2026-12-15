@@ -25,24 +25,35 @@ export function PendingInvites({
   // An invite on its way out, and its place in the list, until it has left.
   const leaving = useRef<{ id: Uuid; position: number } | null>(null);
 
+  // Whether Try again was pressed, until the list it asked for shows.
+  const retried = useRef(false);
+
   // Focus goes to the row that took its place, else the one before it, else the search field;
   // only if it went with the row, so it is never taken from where the user has moved it.
   const focusAfterLeaving = () => {
     const gone = leaving.current;
     if (gone === null || latest.current.some((invite) => invite.id === gone.id)) return;
     leaving.current = null;
+    focusRow(gone.position);
+  };
+
+  const focusRow = (position: number) => {
     const active = document.activeElement;
     if (active !== null && active !== document.body) return;
     const actions = [
       ...(listRef.current?.querySelectorAll<HTMLElement>('.share-dialog-invite-action') ?? []),
     ];
-    const next = actions[gone.position] ?? actions[gone.position - 1] ?? searchField();
+    const next = actions[position] ?? actions[position - 1] ?? searchField();
     next?.focus();
   };
 
   useEffect(() => {
     latest.current = pending;
     focusAfterLeaving();
+    if (retried.current && status === 'ready') {
+      retried.current = false;
+      focusRow(0);
+    }
   });
 
   if (status === 'none' || (status === 'ready' && pending.length === 0)) return null;
@@ -52,7 +63,14 @@ export function PendingInvites({
       {status === 'error' ? (
         <>
           <p className="share-dialog-note">Couldn&apos;t load pending invites.</p>
-          <button type="button" className="btn btn-sm" onClick={invites.retry}>
+          <button
+            type="button"
+            className="btn btn-sm share-dialog-invite-retry"
+            onClick={() => {
+              retried.current = true;
+              invites.retry();
+            }}
+          >
             Try again
           </button>
         </>
