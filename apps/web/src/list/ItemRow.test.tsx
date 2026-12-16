@@ -1,9 +1,10 @@
 import { cleanup, render, screen } from '@testing-library/react';
+import type { ComponentProps } from 'react';
 import { expect, test } from 'vitest';
 import { installMatchMedia } from '../test/match-media';
 import { ItemRow } from './ItemRow';
 
-function renderRow(badge?: string) {
+function renderRow(props: Partial<ComponentProps<typeof ItemRow>> = {}) {
   render(
     <ul>
       <ItemRow
@@ -14,8 +15,8 @@ function renderRow(badge?: string) {
           </a>
         }
         owner="You"
-        lastEdited="Dec 4"
-        badge={badge === undefined ? undefined : <span>{badge}</span>}
+        time={{ label: 'Last edited', text: 'Dec 4' }}
+        {...props}
       />
     </ul>,
   );
@@ -29,8 +30,19 @@ test('shows the title link, owner and last edited', () => {
   expect(row.textContent).toContain('Last edited: Dec 4');
 });
 
+test('names the time it shows', () => {
+  const row = renderRow({ time: { label: 'Last opened', text: 'Dec 4' } });
+  expect(row.textContent).toContain('Last opened: Dec 4');
+});
+
+test.each([1280, 900, 375])('shows the marker after the title at %i px', (width) => {
+  installMatchMedia(false, width);
+  const row = renderRow({ marker: <span>mark</span> });
+  expect(row.querySelector('.item-row-title')?.textContent).toBe('Planmark');
+});
+
 test('shows the badge slot', () => {
-  const row = renderRow('2 changes waiting');
+  const row = renderRow({ badge: <span>2 changes waiting</span> });
   expect(row.textContent).toContain('2 changes waiting');
 });
 
@@ -60,7 +72,7 @@ function renderWithSlots() {
           </a>
         }
         owner="You"
-        lastEdited="Dec 4"
+        time={{ label: 'Last edited', text: 'Dec 4' }}
         collaborators={<span>stack</span>}
         menu={<button type="button">More</button>}
       />

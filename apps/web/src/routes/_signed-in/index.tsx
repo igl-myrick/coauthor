@@ -13,7 +13,7 @@ export const Route = createFileRoute('/_signed-in/')({
 /** The All documents list (design system §4.3), read live from the local database. */
 function AllDocuments() {
   const { db, userId } = useRouteContext({ from: '/_signed-in' });
-  const items = useDocumentList(db, userId, 'all')?.items;
+  const result = useDocumentList(db, userId, 'all');
   const [query, setQuery] = useState('');
   // On phones New document is the list header's "+"; elsewhere it is in the rail.
   const phone = useLayout() === 'phone';
@@ -27,7 +27,7 @@ function AllDocuments() {
         onQueryChange={setQuery}
         action={phone ? <NewDocumentButton iconOnly appearance="ghost" /> : undefined}
       />
-      <DocumentList items={items} query={query} emptyAction={<NewDocumentButton />} />
+      <DocumentList list="all" result={result} query={query} emptyAction={<NewDocumentButton />} />
     </>
   );
 }

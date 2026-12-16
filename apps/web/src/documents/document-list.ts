@@ -5,6 +5,7 @@ import type { AccessGrantRecord, DocumentRecord, LocalDatabase } from '@coauthor
 import { useKeyedLiveQuery } from '../data/use-keyed-live-query';
 import type { AvatarPerson } from '../people/Avatar';
 import { compareByName, isCollaboratorGrant, personFor } from '../sharing/collaborators';
+import { displayTitle } from './display-title';
 import { DOCUMENT_LISTS, type ListCandidate, type ListName } from './document-lists';
 
 /** One collaborator in the list's avatar stack; `person` is `null` for Unknown user. */
@@ -140,4 +141,10 @@ export function useDocumentList(
   list: ListName,
 ): DocumentListResult | undefined {
   return useKeyedLiveQuery(list, () => readDocumentList(db, userId, list), [db, userId]);
+}
+
+/** The items a search shows: those whose title, as the list shows it, holds the query. */
+export function matchDocuments(items: DocumentListItem[], query: string): DocumentListItem[] {
+  const needle = query.trim().toLocaleLowerCase();
+  return items.filter((item) => displayTitle(item.title).toLocaleLowerCase().includes(needle));
 }

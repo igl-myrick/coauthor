@@ -24,14 +24,24 @@
   color: var(--ply-color-body);
 }
 
+/* The link is cut short before the marker. Neither is positioned, so the link's ::after still
+   covers the whole row. */
 .item-row-title {
+  display: flex;
+  align-items: center;
+  gap: var(--ply-space-xs);
+  min-width: 0;
+}
+
+.item-row-title > :not(.item-row-link) {
+  flex: none;
+}
+
+.item-row-link {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.item-row-link {
   color: var(--ply-color-headings);
   font-weight: 500;
   text-decoration: none;
@@ -54,13 +64,13 @@
   outline-offset: -2px;
 }
 
-/* Wide: owner and last edited are columns of their own. */
+/* Wide: owner and time are columns of their own. */
 .item-row[data-layout='wide'] .item-row-meta {
   display: contents;
 }
 
 .item-row-owner,
-.item-row-edited {
+.item-row-time {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -93,12 +103,12 @@
   font-size: 13px;
 }
 
-/* Desktop adds the collaborators column between owner and last edited. */
+/* Desktop adds the collaborators column between owner and time. */
 .item-row[data-collaborators] {
   --item-row-columns: 18px minmax(0, 1fr) minmax(0, 12rem) 6.5rem 9rem 32px;
 }
 
-.item-row[data-collaborators] .item-row-edited {
+.item-row[data-collaborators] .item-row-time {
   order: 2;
 }
 
