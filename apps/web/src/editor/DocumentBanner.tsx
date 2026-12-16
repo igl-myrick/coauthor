@@ -28,10 +28,19 @@ const BANNERS = {
 
 /**
  * A banner for something that changes what the user can do here (design system §5). The
- * outdated banner carries the Update action when `onUpdate` is given. A failed save on this
+ * outdated banner carries the Update action when `onUpdate` is given, and the Trash banner
+ * Restore when `onRestore` is. A failed save on this
  * device is an alert: it is unexpected, and changes can be lost if the document is closed.
  */
-export function DocumentBanner({ kind, onUpdate }: { kind: BannerKind; onUpdate?: () => void }) {
+export function DocumentBanner({
+  kind,
+  onUpdate,
+  onRestore,
+}: {
+  kind: BannerKind;
+  onUpdate?: (() => void) | undefined;
+  onRestore?: (() => void) | undefined;
+}) {
   const { text, Icon } = BANNERS[kind];
   return (
     <div
@@ -44,6 +53,11 @@ export function DocumentBanner({ kind, onUpdate }: { kind: BannerKind; onUpdate?
       {kind === 'outdated' && onUpdate !== undefined && (
         <button type="button" className="btn btn-sm" onClick={onUpdate}>
           Update
+        </button>
+      )}
+      {kind === 'trashed' && onRestore !== undefined && (
+        <button type="button" className="btn btn-sm" onClick={onRestore}>
+          Restore
         </button>
       )}
     </div>

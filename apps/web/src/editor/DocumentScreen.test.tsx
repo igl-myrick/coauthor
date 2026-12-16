@@ -210,7 +210,8 @@ test("the server's read-only answer is final for an owner", async () => {
   await waitFor(() => {
     expect(area.getAttribute('contenteditable')).toBe('false');
   });
-  expect(bannerTexts()).toEqual([VIEWER]);
+  // Never "You can view this document": it is the owner's own.
+  expect(bannerTexts()).toEqual([]);
   expect(screen.getByRole('heading', { level: 1, name: 'Notes' })).toBeDefined();
 });
 
@@ -259,15 +260,24 @@ test('while outdated, a read-only answer shows only the outdated banner', async 
   expect(screen.getByRole('textbox', { name: 'Title' })).toBeDefined();
 });
 
-test('the owner of a trashed document gets no banner from a read-only answer', async () => {
-  const document = await putDocument(db, {
-    deletedAt: '2026-12-02T09:00:00.000Z',
-    deletedBy: userId,
-  });
+const trashedRow = () =>
+  putDocument(db, { deletedAt: '2026-12-02T09:00:00.000Z', deletedBy: userId });
+
+test('the owner of a trashed document gets the Trash banner and Restore', async () => {
+  const document = await trashedRow();
   const area = await openEditable(document);
+  expect(bannerTexts()).toEqual([`${TRASHED}Restore`]);
   setState(document.id, READ_ONLY);
   expect(area.getAttribute('contenteditable')).toBe('false');
-  expect(bannerTexts()).toEqual([]);
+  expect(bannerTexts()).toEqual([`${TRASHED}Restore`]);
+});
+
+test('the Trash banner comes after the outdated one, and keeps Restore', async () => {
+  await openEditable(await trashedRow());
+  act(() => {
+    outdated.report(CONTENT_SCHEMA_VERSION + 1);
+  });
+  expect(bannerTexts()).toEqual([`${OUTDATED}Update`, `${TRASHED}Restore`]);
 });
 
 test('outdated locks the editor, keeps the title editable, and offers Update', async () => {
