@@ -1,5 +1,6 @@
 import type { Role, Uuid } from '@coauthor/shared';
 import type { DocumentRecord, LocalDatabase } from '@coauthor/sync';
+import { useNavigate } from '@tanstack/react-router';
 import type { Editor } from '@tiptap/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ConnectionState } from '../content/connection-state';
@@ -7,7 +8,11 @@ import type { ContentManager } from '../content/content-manager';
 import { useIsOutdated, type OutdatedStore } from '../content/outdated-store';
 import { useOnline } from '../net/use-online';
 import { displayTitle } from '../documents/display-title';
+import { discardAndGo } from '../rejected/discard';
+import { NotSavedDialog } from '../rejected/NotSavedDialog';
+import { useNotSaved, type NotSaved } from '../rejected/use-rejected-changes';
 import { useAnnouncement } from '../sharing/use-announcement';
+import { useUiStore } from '../ui-store';
 import { ContentEditor } from './ContentEditor';
 import { DocumentBanner, type BannerKind } from './DocumentBanner';
 import { DocumentHeader } from './DocumentHeader';
@@ -73,6 +78,12 @@ export function DocumentScreen({
     focusAfter: bodyRef,
   });
 
+  const navigate = useNavigate();
+  const announceInApp = useUiStore((state) => state.announceInApp);
+  const notSaved = useNotSaved(db, document);
+  const createRejected = notSaved === 'create';
+  const [detailsOpen, setDetailsOpen] = useState(false);
+
   // The server has the document once its create has synced; connecting may start.
   const onServer = document.changeSeq !== null;
   useEffect(() => {
@@ -97,6 +108,7 @@ export function DocumentScreen({
     trashed,
     appOutdated,
     contentError,
+    notSaved,
     connection,
     saveFailed: lease.saveFailed,
     offline: !online || connection.kind === 'offline',
@@ -120,16 +132,22 @@ export function DocumentScreen({
           connection={connection}
           loaded={lease.content.status === 'loaded'}
           savedOnDevice={!lease.saveFailed}
+          createRejected={createRejected}
         />
         {lease.presence !== null && (
           <PresenceAvatars presence={lease.presence} ownUserId={userId} people={people} />
         )}
-        <ShareButton documentId={document.id} role={role} trashed={trashed} />
+        <ShareButton
+          documentId={document.id}
+          role={role}
+          trashed={trashed}
+          createRejected={createRejected}
+        />
       </DocumentHeader>
       <p className="sr-only" role="status">
         {spoken}
       </p>
-      {/* Focusable, so focus has somewhere to go when Restore takes its button away. */}
+      {/* Focusable, so focus has somewhere to go when a banner goes with its button. */}
       <div ref={bodyRef} className="document-body" tabIndex={-1}>
         {rules.banners.map((kind) => (
           <DocumentBanner
@@ -138,6 +156,9 @@ export function DocumentScreen({
             onUpdate={kind === 'outdated' ? update : undefined}
             onRestore={trashed && role === 'owner' ? restore : undefined}
             restoreRef={buttonRef}
+            onDetails={() => {
+              setDetailsOpen(true);
+            }}
           />
         ))}
         {failure !== null && (
@@ -173,6 +194,27 @@ export function DocumentScreen({
           )}
         </article>
       </div>
+      {detailsOpen && (
+        <NotSavedDialog
+          db={db}
+          documentId={document.id}
+          announce={announce}
+          onClose={() => {
+            setDetailsOpen(false);
+          }}
+          onDiscard={() => {
+            void discardAndGo({
+              db,
+              content,
+              documentId: document.id,
+              title,
+              goHome: () => navigate({ to: '/' }),
+              announce: announceInApp,
+            });
+          }}
+          fallbackFocus={() => bodyRef.current}
+        />
+      )}
     </div>
   );
 }
@@ -183,6 +225,7 @@ function screenRules({
   trashed,
   appOutdated,
   contentError,
+  notSaved,
   connection,
   saveFailed,
   offline,
@@ -191,6 +234,8 @@ function screenRules({
   trashed: boolean;
   appOutdated: boolean;
   contentError: boolean;
+  /** Changes the server rejected. They never block editing. */
+  notSaved: NotSaved;
   connection: ConnectionState;
   /** Saving an edit on this device failed. It never blocks editing. */
   saveFailed: boolean;
@@ -213,6 +258,8 @@ function screenRules({
   // First: changes are at risk until they sync.
   if (saveFailed) banners.push(offline ? 'not-saved-offline' : 'not-saved-online');
   if (outdated) banners.push('outdated');
+  if (notSaved !== null)
+    banners.push(notSaved === 'create' ? 'create-rejected' : 'changes-rejected');
   if (refusal === 'forbidden' || refusal === 'not_found') banners.push('no-access');
   // The local row or the server says so; only the owner sees a trashed row here (the route).
   else if (trashed || refusal === 'trashed') banners.push('trashed');

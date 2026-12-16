@@ -17,6 +17,12 @@ export type UiState = {
   /** Claims the create; `false` when one is already in progress. */
   startCreatingDocument: () => boolean;
   finishCreatingDocument: () => void;
+  /**
+   * Words for a screen reader that must outlast the screen they came from. A new object each
+   * time, so the same words are said again.
+   */
+  appAnnouncement: { text: string } | null;
+  announceInApp: (text: string) => void;
 };
 
 export type UiStore = StoreApi<UiState>;
@@ -39,6 +45,10 @@ export function createUiStore(): UiStore {
     },
     finishCreatingDocument: () => {
       set({ creatingDocument: false });
+    },
+    appAnnouncement: null,
+    announceInApp: (text) => {
+      set({ appAnnouncement: { text } });
     },
   }));
 }

@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import * as Y from 'yjs';
 import { installMatchMedia } from '../test/match-media';
 import { renderApp, testDatabase } from '../test/render-app';
-import { putDocument, putGrant } from '../test/seed';
+import { putDocument, putGrant, putRejectedRename } from '../test/seed';
 
 let db: LocalDatabase;
 let userId: Uuid;
@@ -664,5 +664,63 @@ describe('a failed save on this device', () => {
 
     expect((await screen.findByRole('alert')).textContent).toBe(NOT_SAVED_ONLINE);
     expect(area.getAttribute('contenteditable')).toBe('true');
+  });
+});
+
+describe('changes the server rejected', () => {
+  const CHANGES_REJECTED = "Some of your changes weren't savedDetails";
+  const openDetails = async () => {
+    const details = await screen.findByRole('button', { name: 'Details' });
+    details.focus();
+    fireEvent.click(details);
+    return screen.findByRole('dialog');
+  };
+
+  test('a change rejected while the document is open shows its banner', async () => {
+    const id = await createDocument(db, { title: 'Mine' });
+    renderApp(db, path(id));
+    await editorArea('Mine');
+    expect(bannerTexts()).toEqual([]);
+
+    await act(() => putRejectedRename(db, id, 'Plan'));
+    await waitFor(() => {
+      expect(bannerTexts()).toEqual([CHANGES_REJECTED]);
+    });
+  });
+
+  test('Details opens the dialog, and Dismiss takes the banner away', async () => {
+    const id = await createDocument(db, { title: 'Mine' });
+    await putRejectedRename(db, id, 'Plan');
+    renderApp(db, path(id));
+    await openDetails();
+    expect(screen.getByRole('dialog', { name: 'Changes not saved to "Mine"' })).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+
+    await waitFor(() => {
+      expect(bannerTexts()).toEqual([]);
+    });
+    expect(await screen.findByText('Dismissed')).toBeDefined();
+    expect(document.activeElement?.className).toBe('document-body');
+  });
+
+  test('discarding an open document goes to All documents', async () => {
+    const id = await createDocument(db, { title: 'Mine' });
+    await db.outbox.clear();
+    await db.documents.update(id, { syncState: 'conflict', conflictReason: 'invalid' });
+    const { router } = renderApp(db, path(id));
+    await editorArea('Mine');
+    await openDetails();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    const asked = await screen.findByRole('alertdialog', { name: 'Discard "Mine"?' });
+    fireEvent.click(within(asked).getByRole('button', { name: 'Discard' }));
+
+    await waitFor(async () => {
+      expect(await db.documents.get(id)).toBeUndefined();
+    });
+    expect(router.state.location.pathname).toBe('/');
+    // Said by the app: the screen it happened on has gone.
+    const said = await screen.findByText('Discarded "Mine"');
+    expect(said.getAttribute('aria-live')).toBe('polite');
+    expect(said.getAttribute('role')).toBeNull();
   });
 });

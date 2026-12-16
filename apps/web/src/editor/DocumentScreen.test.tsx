@@ -9,7 +9,7 @@ import type { ConnectionState } from '../content/connection-state';
 import { createOutdatedStore, type OutdatedStore } from '../content/outdated-store';
 import { fakeContentManager } from '../test/fake-content';
 import { memoryStorage, testDatabase } from '../test/render-app';
-import { putDocument } from '../test/seed';
+import { putDocument, putRejectedRename } from '../test/seed';
 import { openContentSession } from './content-session';
 import { DocumentScreen } from './DocumentScreen';
 import { UiStoreProvider } from '../UiStoreProvider';
@@ -406,4 +406,58 @@ test('content this app cannot read gets no formatting toolbar', async () => {
     expect(bannerTexts()).toEqual([`${OUTDATED}Update`]);
   });
   expect(toolbar()).toBeNull();
+});
+
+const CHANGES_REJECTED = "Some of your changes weren't savedDetails";
+const CREATE_REJECTED = 'This document is only on this deviceDetails';
+const REJECTED_CREATE = {
+  syncState: 'conflict',
+  conflictReason: 'invalid',
+  version: 0,
+  changeSeq: null,
+} as const;
+
+test.each([
+  ['an owner', 'owner', [CHANGES_REJECTED]],
+  ['a viewer, before what they may do', 'viewer', [CHANGES_REJECTED, VIEWER]],
+] as const)('rejected changes have a banner: %s', async (_, role, banners) => {
+  const document = await putDocument(db);
+  await putRejectedRename(db, document.id, 'Mine');
+  renderScreen(document, role);
+  await waitFor(() => {
+    expect(bannerTexts()).toEqual(banners);
+  });
+});
+
+test('the rejected changes banner comes after the outdated one, and before Trash', async () => {
+  const document = await putDocument(db, { deletedAt: '2026-12-01T09:00:00.000Z' });
+  await putRejectedRename(db, document.id, 'Mine');
+  outdated.report(CONTENT_SCHEMA_VERSION + 1);
+  renderScreen(document);
+  await waitFor(() => {
+    expect(bannerTexts()).toEqual([`${OUTDATED}Update`, CHANGES_REJECTED, `${TRASHED}Restore`]);
+  });
+});
+
+test.each([false, true])(
+  'a rejected create has one banner, stays editable and is not shared (rejected changes: %s)',
+  async (withChanges) => {
+    const document = await putDocument(db, REJECTED_CREATE);
+    if (withChanges) await putRejectedRename(db, document.id, 'Mine');
+    const area = await openEditable(document);
+    // Let the read of its rejected changes land too.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+
+    expect(bannerTexts()).toEqual([CREATE_REJECTED]);
+    expect(area.getAttribute('contenteditable')).toBe('true');
+    expect(screen.getByRole('textbox', { name: 'Title' })).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
+    expect(screen.getByText('Not syncing · changes saved on this device')).toBeDefined();
+  },
+);
+
+test('a conflict an old version of the app left has no banner', async () => {
+  await openEditable(await putDocument(db, { ...REJECTED_CREATE, version: 3 }));
+  expect(bannerTexts()).toEqual([]);
+  expect(screen.getByRole('button', { name: 'Share' })).toBeDefined();
 });
