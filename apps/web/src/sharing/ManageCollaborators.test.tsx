@@ -107,7 +107,8 @@ async function lastEntry(): Promise<OutboxEntry | undefined> {
 }
 
 async function askToRevoke(name: string) {
-  const more = screen.getByRole('button', { name: `More actions for ${name}` });
+  // The people load apart from whatever the test waited for.
+  const more = await screen.findByRole('button', { name: `More actions for ${name}` });
   more.focus();
   fireEvent.click(more);
   fireEvent.click(await screen.findByRole('menuitem', { name: 'Revoke access' }));
