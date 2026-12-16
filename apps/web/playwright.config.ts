@@ -44,6 +44,7 @@ export default defineConfig({
         'invites.e2e.ts',
         'share-links.e2e.ts',
         'lists.e2e.ts',
+        'trash.e2e.ts',
       ],
     },
     {
