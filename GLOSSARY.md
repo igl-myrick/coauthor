@@ -89,6 +89,12 @@ A live document on which someone other than the owner has a live access grant. P
 A document that is not shared: only its owner has a live access grant, or it is in Trash.
 _Avoid_: personal document, private document (personal means one user's starred, archived and last-opened state)
 
+### Sync
+
+**Rejected change**:
+A change made on a device that the server refused. "Not saved" is its UI label; it is shown until the user dismisses it.
+_Avoid_: conflict, failed change, sync error
+
 ### Accounts
 
 **Account deletion**:
