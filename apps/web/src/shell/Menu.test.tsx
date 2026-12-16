@@ -248,7 +248,7 @@ describe('the popover', () => {
     return element;
   };
 
-  const backdrop = () => document.querySelector('.menu-backdrop');
+  const backdrop = () => document.querySelector<HTMLElement>('.menu-backdrop');
 
   /** Puts the menu button at `left`, its top edge at `top`, in a window `height` tall. */
   const placeButton = (left: number, top: number, height = 400) => {
@@ -263,8 +263,9 @@ describe('the popover', () => {
     fireEvent.click(menuButton());
 
     expect(popover().getAttribute('popover')).toBe('manual');
-    expect(showPopover).toHaveBeenCalledTimes(1);
-    expect(showPopover.mock.contexts[0]).toBe(popover());
+    expect(showPopover.mock.contexts).toContain(popover());
+    // Only the sheet has a backdrop.
+    expect(backdrop()?.hidden ?? true).toBe(true);
   });
 
   test('sits above its button, at its start edge', () => {
@@ -358,7 +359,21 @@ describe('the popover', () => {
     expect(popover().dataset.variant).toBe('popover');
     expect(popover().style.getPropertyValue('--menu-left')).not.toBe('');
     expect(showing.has(popover())).toBe(true);
-    expect(backdrop()).toBeNull();
+    expect(backdrop()?.hidden ?? true).toBe(true);
+  });
+
+  test('turning the phone upright while the menu is open keeps it over its backdrop', () => {
+    const media = installMatchMedia(false, 844);
+    renderMenu();
+    fireEvent.click(menuButton());
+    act(() => {
+      media.setWidth(390);
+    });
+
+    expect(popover().dataset.variant).toBe('sheet');
+    expect(backdrop()?.hidden).toBe(false);
+    // The top layer's order: the last shown is on top.
+    expect([...showing]).toEqual([backdrop(), popover()]);
   });
 
   // A 44 px button in a 400 px window.
