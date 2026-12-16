@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { CONTENT_FIELD, CONTENT_SCHEMA_VERSION } from '@coauthor/editor';
 import { uuidv7, type Role, type Uuid } from '@coauthor/shared';
 import { bindUser, type DocumentRecord, type LocalDatabase } from '@coauthor/sync';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as Y from 'yjs';
 import type { ConnectionState } from '../content/connection-state';
@@ -18,12 +18,14 @@ let db: LocalDatabase;
 let userId: Uuid;
 let fake: ReturnType<typeof fakeContentManager>;
 let outdated: OutdatedStore;
+let syncNow: ReturnType<typeof vi.fn<() => void>>;
 
 beforeEach(async () => {
   db = testDatabase();
   userId = uuidv7();
   await bindUser(db, userId);
   fake = fakeContentManager(db);
+  syncNow = vi.fn<() => void>();
   outdated = createOutdatedStore({ storage: memoryStorage(), window: undefined });
 });
 
@@ -54,6 +56,7 @@ function renderScreen(document: DocumentRecord, role: Role | null = 'owner') {
         userId={userId}
         document={document}
         role={role}
+        syncNow={syncNow}
       />
     </UiStoreProvider>,
   );
@@ -278,6 +281,47 @@ test('the Trash banner comes after the outdated one, and keeps Restore', async (
     outdated.report(CONTENT_SCHEMA_VERSION + 1);
   });
   expect(bannerTexts()).toEqual([`${OUTDATED}Update`, `${TRASHED}Restore`]);
+});
+
+test('a trashed refusal syncs once and keeps the banner', async () => {
+  const document = await putDocument(db);
+  await openEditable(document, 'viewer');
+  expect(syncNow).not.toHaveBeenCalled();
+  setState(document.id, { kind: 'refused', reason: 'trashed' });
+  setState(document.id, { kind: 'refused', reason: 'trashed' });
+  expect(syncNow).toHaveBeenCalledTimes(1);
+  // No Restore: the row isn't in Trash here yet, and only its owner can restore it.
+  expect(bannerTexts()).toEqual([TRASHED]);
+});
+
+test("another refusal doesn't sync", async () => {
+  const document = await putDocument(db);
+  await openEditable(document, 'viewer');
+  setState(document.id, { kind: 'refused', reason: 'forbidden' });
+  expect(syncNow).not.toHaveBeenCalled();
+});
+
+test('an owner made read-only by the server syncs once', async () => {
+  const document = await putDocument(db);
+  await openEditable(document);
+  setState(document.id, READ_ONLY);
+  setState(document.id, { ...READ_ONLY, synced: false });
+  expect(syncNow).toHaveBeenCalledTimes(1);
+});
+
+test('no sync for an owner who is outdated or already in Trash', async () => {
+  const trashed = await trashedRow();
+  await openEditable(trashed);
+  setState(trashed.id, READ_ONLY);
+  cleanup();
+
+  const live = await putDocument(db);
+  await openEditable(live);
+  act(() => {
+    outdated.report(CONTENT_SCHEMA_VERSION + 1);
+  });
+  setState(live.id, READ_ONLY);
+  expect(syncNow).not.toHaveBeenCalled();
 });
 
 test('outdated locks the editor, keeps the title editable, and offers Update', async () => {

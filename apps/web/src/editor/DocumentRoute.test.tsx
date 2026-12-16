@@ -205,7 +205,7 @@ test('a trashed document is read-only for its owner and closed to others', async
   await act(() =>
     router.navigate({ to: '/documents/$documentId', params: { documentId: shared.id } }),
   );
-  expect(await screen.findByText('This document is in Trash.')).toBeDefined();
+  expect(await screen.findByText('This document is in Trash')).toBeDefined();
   expect(screen.queryByRole('textbox', { name: 'Theirs' })).toBeNull();
 });
 
@@ -341,11 +341,11 @@ test('on a phone the document header is the one top bar', async () => {
 
 test.each([
   ['a missing document', "This document isn't on this device."],
-  ['a trashed document of someone else', 'This document is in Trash.'],
+  ['a trashed document of someone else', 'This document is in Trash'],
 ])('on a phone %s still has the menu button', async (_label, message) => {
   installMatchMedia(false, 375);
   let id: Uuid = uuidv7();
-  if (message === 'This document is in Trash.') {
+  if (message === 'This document is in Trash') {
     const document = await putDocument(db, { deletedAt: '2026-12-02T09:00:00.000Z' });
     await putGrant(db, document.id, uuidv7(), 'owner');
     await putGrant(db, document.id, userId, 'editor');
@@ -528,7 +528,7 @@ describe('recording opens for Recent', () => {
     await editorArea('Mine');
 
     for (const [documentId, message] of [
-      [theirs.id, 'This document is in Trash.'],
+      [theirs.id, 'This document is in Trash'],
       [uuidv7(), "This document isn't on this device."],
     ] as const) {
       await act(() => router.navigate({ to: '/documents/$documentId', params: { documentId } }));

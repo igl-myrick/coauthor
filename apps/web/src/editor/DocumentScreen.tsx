@@ -42,6 +42,7 @@ export function DocumentScreen({
   userId,
   document,
   role,
+  syncNow,
 }: {
   db: LocalDatabase;
   content: ContentManager;
@@ -50,6 +51,8 @@ export function DocumentScreen({
   userId: Uuid;
   document: DocumentRecord;
   role: Role | null;
+  /** Asks for a metadata sync now. */
+  syncNow: () => void;
 }) {
   const lease = useContentLease(content, document.id, userId);
   const { connection, setOnServer } = lease;
@@ -70,6 +73,19 @@ export function DocumentScreen({
   useEffect(() => {
     if (onServer) setOnServer();
   }, [onServer, setOnServer]);
+
+  // The server knows something about Trash that this device doesn't yet: sync now rather than at
+  // the next interval, and the row then decides what shows (Trash design, "Timing").
+  const behindOnTrash =
+    (connection.kind === 'refused' && connection.reason === 'trashed') ||
+    (role === 'owner' &&
+      !trashed &&
+      !appOutdated &&
+      connection.kind === 'connected' &&
+      connection.readOnly);
+  useEffect(() => {
+    if (behindOnTrash) syncNow();
+  }, [behindOnTrash, syncNow]);
 
   const rules = screenRules({
     role,
