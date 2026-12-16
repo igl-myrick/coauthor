@@ -22,17 +22,20 @@
   overflow-y: auto;
 }
 
-/* Above the on-screen keyboard, as the bar is: the link field raises it. --toolbar-inset comes
-   from the bar (Toolbar.tsx), which holds the panel. */
+/* In the top layer too, over .menu-backdrop (Menu.css): width and margin undo the browser's
+   centering of [popover]. Above the on-screen keyboard, as the bar is: the link field raises
+   it. --toolbar-inset comes from the bar (Toolbar.tsx), which holds the panel. */
 .toolbar-popover[data-variant='sheet'] {
   position: fixed;
   inset: auto 0 0;
   bottom: var(--toolbar-inset, 0px);
+  width: auto;
+  margin: 0;
   max-height: 80vh;
   overflow-y: auto;
   border-width: 1px 0 0;
   border-radius: var(--ply-radius-lg) var(--ply-radius-lg) 0 0;
-  box-shadow: 0 0 0 100vmax var(--ply-backdrop);
+  box-shadow: none;
   padding-bottom: max(var(--ply-space-sm), env(safe-area-inset-bottom));
 }
 

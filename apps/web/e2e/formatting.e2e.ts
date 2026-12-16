@@ -65,6 +65,67 @@ test('on a phone the toolbar sits at the bottom while editing', async ({ page })
   );
 });
 
+test("a tap outside a phone panel's sheet only closes it", async ({ page }) => {
+  await signIn(page, readUsers().ana);
+  await createDocument(page, 'Phone panels');
+  await page.setViewportSize({ width: 375, height: 740 });
+  const editor = editorOf(page, 'Phone panels');
+  await editor.click();
+  await page.keyboard.type('Hello world');
+  await page.keyboard.press('Shift+Control+ArrowLeft');
+  const toolbar = page.getByRole('toolbar', { name: 'Formatting' });
+
+  // Over a button in the top bar, then over the text, which would lose its selection.
+  const targets = [
+    page.getByRole('button', { name: 'Open navigation' }),
+    editor.getByText('Hello'),
+  ];
+  for (const name of ['Text color', 'Highlight', 'Link']) {
+    for (const target of targets) {
+      const box = await target.boundingBox();
+      if (box === null) throw new Error('not on screen');
+      await toolbar.getByRole('button', { name }).click();
+      const panel = page.getByRole('dialog', { name });
+      await expect(panel).toBeVisible();
+      // Focus moves into the panel, and the sheet spans the window's bottom edge.
+      await expect(panel.locator(':focus')).toHaveCount(1);
+      const sheet = await panel.boundingBox();
+      expect([sheet?.x, sheet?.width]).toEqual([0, 375]);
+      expect((sheet?.y ?? 0) + (sheet?.height ?? 0)).toBeCloseTo(740, 0);
+
+      await page.mouse.click(box.x + 10, box.y + box.height / 2);
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Close navigation' })).toHaveCount(0);
+      await expect(toolbar).toBeVisible();
+      await expect(name === 'Link' ? editor : toolbar.getByRole('button', { name })).toBeFocused();
+      expect(await page.evaluate(() => getSelection()?.toString())).toBe('world');
+    }
+  }
+
+  // Formatting still applies to the selected word.
+  await toolbar.getByRole('button', { name: 'Bold' }).click();
+  await expect(editor.locator('strong')).toHaveText('world');
+});
+
+test('turning a phone upright keeps an open panel over its backdrop', async ({ page }) => {
+  await signIn(page, readUsers().ana);
+  await createDocument(page, 'Turned panel');
+  await page.setViewportSize({ width: 844, height: 390 });
+  await editorOf(page, 'Turned panel').click();
+  const toolbar = page.getByRole('toolbar', { name: 'Formatting' });
+  await toolbar.getByRole('button', { name: 'Link' }).click();
+  const panel = page.getByRole('dialog', { name: 'Link' });
+  const field = panel.getByRole('textbox', { name: 'Link address' });
+  await expect(field).toBeFocused();
+  await field.fill('example');
+
+  await page.setViewportSize({ width: 390, height: 740 });
+  await field.click();
+  await expect(field).toHaveValue('example');
+  await page.mouse.click(200, 200);
+  await expect(panel).toHaveCount(0);
+});
+
 test('on a tablet the More menu and the link panel fit inside the window', async ({ page }) => {
   await signIn(page, readUsers().ana);
   await createDocument(page, 'Tablet formatting');
