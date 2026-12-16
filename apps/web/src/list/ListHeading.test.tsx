@@ -99,3 +99,20 @@ test('widening the window keeps the search field', () => {
   });
   expect(screen.getByRole('searchbox', { name: 'Search documents' })).toBeTruthy();
 });
+
+test('the heading stays for screen readers while phone search is open', () => {
+  installMatchMedia(false, 375);
+  render(<Harness onQuery={vi.fn()} />);
+  const heading = () => screen.getByRole('heading', { level: 1, name: 'All documents' });
+  expect(heading().classList.contains('sr-only')).toBe(false);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Search documents' }));
+  expect(heading().classList.contains('sr-only')).toBe(true);
+});
+
+test('the heading can take focus from code', () => {
+  render(<Harness onQuery={vi.fn()} />);
+  const heading = screen.getByRole('heading', { level: 1 });
+  heading.focus();
+  expect(document.activeElement).toBe(heading);
+});

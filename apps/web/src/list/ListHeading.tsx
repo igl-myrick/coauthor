@@ -1,5 +1,5 @@
 import { Search, X } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react';
 import { useLayout } from '../shell/layout';
 import './ListHeading.css';
 
@@ -8,7 +8,7 @@ const ICON = { size: 18, strokeWidth: 1.75, 'aria-hidden': true } as const;
 /**
  * A list's heading (design system §4.3, §6): its name, a search field, and an action slot
  * (the phone's "+"). On phones the field hides behind a search button and opens across the
- * header; closing it clears the search.
+ * header, with the name kept for screen readers; closing it clears the search.
  */
 export function ListHeading({
   title,
@@ -16,12 +16,15 @@ export function ListHeading({
   query,
   onQueryChange,
   action,
+  headingRef,
 }: {
   title: string;
   searchLabel: string;
   query: string;
   onQueryChange: (query: string) => void;
   action?: ReactNode;
+  /** The heading, which code can focus when what had focus is gone. */
+  headingRef?: Ref<HTMLHeadingElement>;
 }) {
   const phone = useLayout() === 'phone';
   const [searchOpen, setSearchOpen] = useState(false);
@@ -49,7 +52,9 @@ export function ListHeading({
 
   return (
     <div className="list-heading" data-search-open={phone && searchOpen}>
-      {!(phone && searchOpen) && <h1>{title}</h1>}
+      <h1 ref={headingRef} tabIndex={-1} className={phone && searchOpen ? 'sr-only' : undefined}>
+        {title}
+      </h1>
       {showField ? (
         <form
           role="search"
