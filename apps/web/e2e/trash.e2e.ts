@@ -182,4 +182,27 @@ test('a long title wraps in the dialogs on a phone', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await openList(page, 'Trash');
   await expectFits('Delete forever');
+
+  // Drawn in the danger color, and not in the plain button's while pointed at; ply's own button color used to win.
+  const button = page.getByRole('alertdialog').getByRole('button', { name: 'Delete forever' });
+  const danger = await button.evaluate((el) => {
+    const probe = document.createElement('i');
+    probe.style.color = 'var(--co-danger)';
+    el.append(probe);
+    const { color } = getComputedStyle(probe);
+    probe.remove();
+    return color;
+  });
+  await expect(button).toHaveCSS('background-color', danger);
+  const plainHover = await page.evaluate(() => {
+    const probe = document.createElement('i');
+    probe.style.color = 'var(--ply-btn-secondary-bg-hover)';
+    document.body.append(probe);
+    const { color } = getComputedStyle(probe);
+    probe.remove();
+    return color;
+  });
+  await button.hover();
+  await expect(button).not.toHaveCSS('background-color', danger);
+  await expect(button).not.toHaveCSS('background-color', plainHover);
 });
