@@ -28,7 +28,13 @@ afterEach(async () => {
 /** Creates documents so that the lists show them in this order, newest first. */
 async function documents(...titles: string[]): Promise<Uuid[]> {
   const ids: Uuid[] = [];
-  for (const title of titles.toReversed()) ids.unshift(await createDocument(db, { title }));
+  for (const [age, title] of titles.entries()) {
+    const id = await createDocument(db, { title });
+    // A second apart: documents created in the same millisecond have no set order.
+    const createdAt = new Date(Date.UTC(2026, 11, 1) - age * 1000).toISOString();
+    await db.documents.update(id, { createdAt });
+    ids.push(id);
+  }
   return ids;
 }
 
@@ -106,14 +112,15 @@ describe('a row that leaves', () => {
   });
 
   test('focus follows the rows a search shows', async () => {
-    await documents('Plan 1', 'Other', 'Plan 2');
+    // Plan 1's place in the whole list is another than among the rows shown.
+    await documents('Other', 'Plan 1', 'Plan 2', 'Plan 3');
     renderApp(db, '/');
     await more('Plan 1');
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'plan' } });
     await choose('Plan 1', 'Archive');
 
     await waitFor(() => {
-      expect(shown()).toEqual(['Plan 2']);
+      expect(shown()).toEqual(['Plan 2', 'Plan 3']);
     });
     expect(focused()).toBe(await more('Plan 2'));
   });

@@ -203,10 +203,34 @@ test("a disabled button doesn't open, and disabling it closes the menu", () => {
 });
 
 describe('the popover', () => {
-  // jsdom has no Popover API; these stand in for the browser's.
+  // jsdom has no Popover API; these stand in for the browser's. As there, showing a popover
+  // twice throws, and moving its element in the page hides it.
   let showPopover: ReturnType<typeof vi.fn>;
+  let showing: Set<Element>;
   beforeEach(() => {
-    showPopover = vi.fn();
+    showing = new Set();
+    showPopover = vi.fn(function (this: HTMLElement) {
+      if (showing.has(this)) throw new Error('already showing');
+      showing.add(this);
+    });
+    const matches = Reflect.get(Element.prototype, 'matches') as (selector: string) => boolean;
+    vi.spyOn(Element.prototype, 'matches').mockImplementation(function (
+      this: Element,
+      selector: string,
+    ) {
+      return selector === ':popover-open' ? showing.has(this) : matches.call(this, selector);
+    });
+    for (const method of ['insertBefore', 'appendChild'] as const) {
+      const original = Reflect.get(Node.prototype, method) as (...args: unknown[]) => unknown;
+      vi.spyOn(Node.prototype, method).mockImplementation(function (
+        this: Node,
+        ...args: unknown[]
+      ) {
+        for (const element of showing)
+          if ((args[0] as Node).contains(element)) showing.delete(element);
+        return original.apply(this, args) as never;
+      });
+    }
     Object.defineProperty(HTMLElement.prototype, 'showPopover', {
       configurable: true,
       value: showPopover,
@@ -223,6 +247,8 @@ describe('the popover', () => {
     if (!(element instanceof HTMLElement)) throw new Error('no popover');
     return element;
   };
+
+  const backdrop = () => document.querySelector('.menu-backdrop');
 
   /** Puts the menu button at `left`, its top edge at `top`, in a window `height` tall. */
   const placeButton = (left: number, top: number, height = 400) => {
@@ -273,10 +299,55 @@ describe('the popover', () => {
 
     expect(popover().dataset.variant).toBe('sheet');
     expect(popover().getAttribute('popover')).toBe('manual');
-    expect(showPopover).toHaveBeenCalledTimes(1);
+    // Over its backdrop.
+    expect(showPopover.mock.contexts).toEqual([backdrop(), popover()]);
   });
 
-  test('turning the phone while the menu is open shows it only once', () => {
+  test('a tap outside the sheet lands on its backdrop, which closes it', () => {
+    installMatchMedia(false, 375);
+    renderMenu();
+    fireEvent.click(menuButton());
+    const dimmed = backdrop();
+    if (dimmed === null) throw new Error('no backdrop');
+
+    // Not at the press: the rest of the tap would then go to what is underneath.
+    fireEvent.pointerDown(dimmed);
+    expect(popover()).toBeDefined();
+    fireEvent.click(dimmed);
+
+    expect(document.querySelector('.menu-popover')).toBeNull();
+    expect(document.activeElement).toBe(menuButton());
+  });
+
+  test('stays open, beside its button, when its row moves in the list', () => {
+    const row = (name: string) => (
+      <li key={name}>
+        <Menu
+          label={name}
+          button="Open"
+          entries={[{ kind: 'item', label: 'One', onSelect: vi.fn() }]}
+        />
+      </li>
+    );
+    const { rerender } = render(<ul>{[row('A'), row('B')]}</ul>);
+    const button = screen.getByRole('button', { name: 'A' });
+    const at = (top: number) =>
+      vi
+        .spyOn(button, 'getBoundingClientRect')
+        .mockReturnValue(DOMRect.fromRect({ x: 12, y: top, width: 44, height: 44 }));
+    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(400);
+    at(300);
+    fireEvent.click(button);
+
+    at(350);
+    rerender(<ul>{[row('B'), row('A')]}</ul>);
+
+    expect(showing.has(popover())).toBe(true);
+    // Focus too, which jsdom can't give to a [popover]'s contents: e2e/lists.e2e.ts.
+    expect(popover().style.getPropertyValue('--menu-bottom')).toBe('50px');
+  });
+
+  test('turning the phone while the menu is open keeps it open', () => {
     const media = installMatchMedia(false, 375);
     renderMenu();
     fireEvent.click(menuButton());
@@ -286,8 +357,8 @@ describe('the popover', () => {
 
     expect(popover().dataset.variant).toBe('popover');
     expect(popover().style.getPropertyValue('--menu-left')).not.toBe('');
-    // Showing a popover that already shows is an error in some browsers.
-    expect(showPopover).toHaveBeenCalledTimes(1);
+    expect(showing.has(popover())).toBe(true);
+    expect(backdrop()).toBeNull();
   });
 
   // A 44 px button in a 400 px window.

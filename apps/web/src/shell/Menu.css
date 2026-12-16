@@ -47,9 +47,23 @@
   overflow-y: auto;
   border-width: 1px 0 0;
   border-radius: var(--ply-radius-lg) var(--ply-radius-lg) 0 0;
-  /* The backdrop behind the sheet. */
-  box-shadow: 0 0 0 100vmax var(--ply-backdrop);
+  box-shadow: none;
   padding-bottom: max(var(--ply-space-sm), env(safe-area-inset-bottom));
+}
+
+/* Behind the sheet, over everything else: it takes the tap that closes the menu. The rest
+   undoes the browser's [popover] box. */
+.menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: var(--ply-backdrop);
+  animation: menu-fade 120ms ease-out;
 }
 
 .menu-group-label {
@@ -111,7 +125,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .menu-popover {
+  .menu-popover,
+  .menu-backdrop {
     animation: none;
   }
 }

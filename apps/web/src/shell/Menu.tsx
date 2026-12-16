@@ -58,9 +58,10 @@ function selectables(entries: MenuEntry[]): Selectable[] {
  * Both open in the top layer (the Popover API, `popover="manual"`, so Escape and
  * outside clicks stay this component's), placed from its button's position. No ancestor can
  * clip it there: the collapsed rail scrolls on a short window (Rail.css), and a menu inside
- * it was cut to the rail's width. Nothing paints over it either: the sheet's backdrop covers
- * the phone's top bar, even from inside a list row. Without the API, `position: fixed` still places it,
- * outside every scroll container but the window.
+ * it was cut to the rail's width. Nothing paints over it either: the sheet's backdrop
+ * covers the phone's top bar, even from inside a list row. The backdrop is an element of its own,
+ * so a tap on it closes the menu without reaching what is underneath. Without the API,
+ * `position: fixed` still places both, outside every scroll container but the window.
  */
 export function Menu({
   label,
@@ -103,6 +104,7 @@ export function Menu({
   const buttonRef = useRef<HTMLButtonElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const items = selectables(entries);
   const open = active !== null;
@@ -124,14 +126,20 @@ export function Menu({
   // state that follows a prop.
   if (buttonDisabled && active !== null) setActive(null);
 
-  // Before paint, and before the placing below, which measures it. Only on opening: a layout
-  // change keeps the same element, and showing it twice is an error in some browsers.
+  // Before paint, and before the placing below, which measures it. On every render while open:
+  // when a list moves the menu's row, the browser hides its popovers and focus is lost. Only
+  // what is hidden is shown, since showing twice is an error. The backdrop first, so it is under.
   useLayoutEffect(() => {
-    const popover = popoverRef.current;
-    if (open && popover?.hasAttribute('popover') === true) popover.showPopover();
-  }, [open]);
+    if (active === null) return;
+    const hidden = [backdropRef.current, popoverRef.current].filter(
+      (element) => element?.hasAttribute('popover') === true && !element.matches(':popover-open'),
+    );
+    for (const element of hidden) element?.showPopover();
+    if (hidden.includes(popoverRef.current)) itemRefs.current[active]?.focus();
+  });
 
-  // Before paint, so the popover never shows at the window's corner first.
+  // Before paint, so the popover never shows at the window's corner first. On every render too:
+  // the button may have moved with its row.
   useLayoutEffect(() => {
     const popover = popoverRef.current;
     if (!open || variant !== 'popover' || popover === null) return;
@@ -156,7 +164,7 @@ export function Menu({
       window.removeEventListener('resize', place);
       window.removeEventListener('scroll', place, true);
     };
-  }, [open, variant, placement]);
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -294,6 +302,21 @@ export function Menu({
       >
         {button}
       </button>
+      {open && variant === 'sheet' && (
+        <div
+          ref={backdropRef}
+          className="menu-backdrop"
+          aria-hidden="true"
+          popover={supportsPopover() ? 'manual' : undefined}
+          // Focus stays in the menu until the click closes it.
+          onMouseDown={(event) => {
+            event.preventDefault();
+          }}
+          onClick={() => {
+            close(true);
+          }}
+        />
+      )}
       {open && (
         <div
           ref={popoverRef}

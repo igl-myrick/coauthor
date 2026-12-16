@@ -2,7 +2,7 @@
 // shows afterwards. And the row menu's layout, which jsdom can't see.
 import { randomBytes } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
-import { createDocument, signIn } from './app';
+import { createDocument, editorOf, signIn } from './app';
 import { readUsers } from './users';
 
 const newTitle = () => `Lists ${randomBytes(3).toString('hex')}`;
@@ -111,4 +111,59 @@ test("row menus fit a short window and sit above the phone's top bar", async ({ 
   await page.getByRole('button', { name: /, Account$/ }).click();
   await expect(page.getByRole('menu', { name: 'Account' })).toBeVisible();
   await expectSheet();
+});
+
+test('a tap outside a phone menu only closes it', async ({ page }) => {
+  const title = newTitle();
+  await signIn(page, readUsers().ana);
+  await createDocument(page, title);
+  await openList(page, 'All documents');
+  await page.setViewportSize({ width: 375, height: 700 });
+
+  // Over a document's link, then over New document in the header.
+  const targets = [rowLink(page, title), page.getByRole('button', { name: 'New document' })];
+  for (const target of targets) {
+    const box = await target.boundingBox();
+    if (box === null) throw new Error('not on screen');
+    await rowMenu(page, title).click();
+    await expect(page.getByRole('menu')).toBeVisible();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await expect(rowMenu(page, title)).toBeFocused();
+    expect(new URL(page.url()).pathname).toBe('/');
+  }
+});
+
+test('an open row menu stays when another document moves above its row', async ({
+  page,
+  context,
+}) => {
+  const [older, newer] = [newTitle(), newTitle()];
+  await signIn(page, readUsers().ana);
+  for (const title of [older, newer]) {
+    await createDocument(page, title);
+    await openList(page, 'All documents');
+    await expect(rowLink(page, title)).toBeVisible();
+  }
+  const other = await context.newPage();
+  await other.goto('/');
+  await rowLink(other, older).click();
+
+  await rowMenu(page, newer).click();
+  await expect(page.getByRole('menuitem', { name: 'Open' })).toBeFocused();
+  await editorOf(other, older).click();
+  await other.keyboard.type('Edited');
+
+  // The edit reaches the list and moves the older document above the newer.
+  await expect
+    .poll(async () => {
+      const titles = await page.locator('.item-row-link').allTextContents();
+      return titles.indexOf(older) < titles.indexOf(newer);
+    })
+    .toBe(true);
+  await expect(page.getByRole('menuitem', { name: 'Archive' })).toBeVisible();
+  expect((await openMenu(page)).topLayer).toBe(true);
+  await expect(page.getByRole('menuitem', { name: 'Open' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(rowMenu(page, newer)).toBeFocused();
 });
