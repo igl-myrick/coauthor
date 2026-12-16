@@ -1,93 +1,125 @@
 import { Link } from '@tanstack/react-router';
-import { FileText } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { FileText, Star } from 'lucide-react';
+import type { ReactNode, Ref } from 'react';
 import { ItemRow } from '../list/ItemRow';
 import { AvatarStack } from '../people/AvatarStack';
 import { formatLastEdited } from '../list/last-edited';
 import { ListEmpty } from '../list/ListEmpty';
 import { ListSkeleton } from '../list/ListSkeleton';
 import { useLayout } from '../shell/layout';
-import type { DocumentListItem } from './all-documents';
 import { displayTitle } from './display-title';
+import { matchDocuments, type DocumentListItem, type DocumentListResult } from './document-list';
+import { DOCUMENT_LISTS, type ListName } from './document-lists';
 import { DocumentRowMenu } from './DocumentRowMenu';
+import type { RowAction } from './use-row-actions';
 import './DocumentList.css';
 
 /**
- * The All documents list: skeleton rows while loading, the empty state, a "no matches" state
- * for a search, or the rows. `items` is `undefined` while loading.
+ * One document list: skeleton rows while loading, its empty state, a "no matches" state for a
+ * search, or the rows. `result` is `undefined` while loading.
  */
 export function DocumentList({
-  items,
+  list,
+  result,
   query,
   emptyAction,
+  onAction,
+  listRef,
 }: {
-  items: DocumentListItem[] | undefined;
+  list: ListName;
+  result: DocumentListResult | undefined;
   query: string;
   emptyAction?: ReactNode;
+  /** A row's star or archive was chosen. */
+  onAction: (action: RowAction, item: DocumentListItem) => void;
+  /** The list of rows, while there are any. */
+  listRef?: Ref<HTMLUListElement>;
 }) {
   const layout = useLayout();
   const wide = layout !== 'phone';
-  const needle = query.trim().toLocaleLowerCase();
-  const shown = items?.filter((item) => item.title.toLocaleLowerCase().includes(needle));
+  const { title, timeLabel, empty } = DOCUMENT_LISTS[list];
 
   let body: ReactNode;
-  if (items === undefined || shown === undefined) {
+  if (result === undefined) {
     body = <ListSkeleton />;
-  } else if (items.length === 0) {
+  } else if (list === 'all' && result.items.length === 0 && result.hasArchived) {
+    // Not "Start your first document": there are documents, all put away.
     body = (
       <ListEmpty
-        heading="Start your first document"
-        line="Documents you create, and those shared with you, appear here."
+        heading="All your documents are archived"
+        line={
+          <>
+            Find them in <Link to="/archived">Archived</Link>.
+          </>
+        }
         action={emptyAction}
       />
     );
-  } else if (shown.length === 0) {
-    body = <ListEmpty heading={`No documents match "${query.trim()}"`} />;
+  } else if (result.items.length === 0) {
+    body = <ListEmpty heading={empty.heading} line={empty.line} action={emptyAction} />;
   } else {
+    const shown = matchDocuments(result.items, query);
     const now = new Date();
-    body = (
-      <>
-        {wide && (
-          <div
-            className="document-list-columns"
-            data-collaborators={layout === 'desktop' ? '' : undefined}
-            aria-hidden="true"
-          >
-            <span />
-            <span>Name</span>
-            <span>Owner</span>
-            {layout === 'desktop' && <span>Collaborators</span>}
-            <span>Last edited</span>
-            <span />
-          </div>
-        )}
-        <ul className="document-list-rows" aria-label="All documents">
-          {shown.map((item) => (
-            <ItemRow
-              key={item.id}
-              icon={<FileText size={18} strokeWidth={1.75} aria-hidden />}
-              link={
-                <Link
-                  to="/documents/$documentId"
-                  params={{ documentId: item.id }}
-                  className="item-row-link"
-                >
-                  {displayTitle(item.title)}
-                </Link>
-              }
-              owner={item.ownerName}
-              lastEdited={formatLastEdited(item.lastEdited, now)}
-              collaborators={<AvatarStack people={item.collaborators} />}
-              menu={<DocumentRowMenu item={item} />}
-            />
-          ))}
-        </ul>
-      </>
-    );
+    body =
+      shown.length === 0 ? (
+        <ListEmpty heading={`No documents match "${query.trim()}"`} />
+      ) : (
+        <>
+          {wide && (
+            <div
+              className="document-list-columns"
+              data-collaborators={layout === 'desktop' ? '' : undefined}
+              aria-hidden="true"
+            >
+              <span />
+              <span>Name</span>
+              <span>Owner</span>
+              {layout === 'desktop' && <span>Collaborators</span>}
+              <span>{timeLabel}</span>
+              <span />
+            </div>
+          )}
+          <ul ref={listRef} className="document-list-rows" aria-label={title}>
+            {shown.map((item) => (
+              <ItemRow
+                key={item.id}
+                icon={<FileText size={18} strokeWidth={1.75} aria-hidden />}
+                link={
+                  <Link
+                    to="/documents/$documentId"
+                    params={{ documentId: item.id }}
+                    className="item-row-link"
+                  >
+                    {displayTitle(item.title)}
+                  </Link>
+                }
+                marker={
+                  item.starred && (
+                    <span className="document-list-star">
+                      <Star size={14} fill="currentColor" aria-hidden />
+                      <span className="sr-only">Starred</span>
+                    </span>
+                  )
+                }
+                owner={item.ownerName}
+                time={{
+                  label: timeLabel,
+                  text: formatLastEdited(
+                    timeLabel === 'Last opened' ? item.lastOpened : item.lastEdited,
+                    now,
+                  ),
+                }}
+                collaborators={<AvatarStack people={item.collaborators} />}
+                menu={<DocumentRowMenu item={item} onAction={onAction} />}
+              />
+            ))}
+          </ul>
+        </>
+      );
   }
 
   return (
-    <div className="document-list" aria-busy={items === undefined}>
+    <div className="document-list" aria-busy={result === undefined}>
       {body}
     </div>
   );

@@ -1,0 +1,150 @@
+// The document lists (spec §5, lists design), read from Dexie.
+
+import type { Role, Timestamp, Uuid } from '@coauthor/shared';
+import type { AccessGrantRecord, DocumentRecord, LocalDatabase } from '@coauthor/sync';
+import { useKeyedLiveQuery } from '../data/use-keyed-live-query';
+import type { AvatarPerson } from '../people/Avatar';
+import { compareByName, isCollaboratorGrant, personFor } from '../sharing/collaborators';
+import { displayTitle } from './display-title';
+import { DOCUMENT_LISTS, type ListCandidate, type ListName } from './document-lists';
+
+/** One collaborator in the list's avatar stack; `person` is `null` for Unknown user. */
+export type ListCollaborator = { id: Uuid; person: AvatarPerson | null };
+
+/** One document as the list shows it. */
+export type DocumentListItem = {
+  id: Uuid;
+  /** As stored; the list shows '' as "Untitled document". */
+  title: string;
+  /** 'You', the owner's display name, or 'Unknown user'. */
+  ownerName: string;
+  /** When the server last received a content change (`contentEditedAt`). */
+  lastEdited: Timestamp | null;
+  /** Whether the signed-in user's own live grant is the owner's. */
+  isOwner: boolean;
+  /** Its collaborators other than the owner, by name, unknown people last. */
+  collaborators: ListCollaborator[];
+  /** The user's own marks on it. */
+  starred: boolean;
+  archived: boolean;
+  /** When the user last opened it. */
+  lastOpened: Timestamp | null;
+};
+
+export type DocumentListResult = {
+  items: DocumentListItem[];
+  /** Whether the user has any live archived document (All documents' empty state). */
+  hasArchived: boolean;
+};
+
+/** The documents a list holds, in its order, with what their rows show. */
+export async function readDocumentList(
+  db: LocalDatabase,
+  userId: Uuid,
+  list: ListName,
+): Promise<DocumentListResult> {
+  const { holds, sortKey } = DOCUMENT_LISTS[list];
+  const candidates = await readCandidates(db, userId);
+  const held = candidates
+    .filter(holds)
+    .map((candidate) => ({ candidate, key: sortKey(candidate) }))
+    .sort((a, b) => b.key - a.key || compareIds(b.candidate.document.id, a.candidate.document.id))
+    .map(({ candidate }) => candidate);
+
+  const grants = await db.accessGrants
+    .where('[resourceType+resourceId]')
+    .anyOf(held.map(({ document }) => ['document', document.id]))
+    .toArray();
+  const ownerOf = new Map<Uuid, Uuid>();
+  const othersOf = new Map<Uuid, AccessGrantRecord[]>();
+  for (const grant of grants) {
+    if (grant.principalType !== 'user' || grant.revokedAt !== null) continue;
+    if (grant.role === 'owner') {
+      // The owner keeps their name even while their grant is rejected (a rejected create).
+      ownerOf.set(grant.resourceId, grant.principalId);
+    } else if (isCollaboratorGrant(grant)) {
+      othersOf.set(grant.resourceId, [...(othersOf.get(grant.resourceId) ?? []), grant]);
+    }
+  }
+  const named = new Set<Uuid>([...ownerOf.values()]);
+  for (const list of othersOf.values()) for (const grant of list) named.add(grant.principalId);
+  named.delete(userId);
+  const profiles = await db.profiles.bulkGet([...named]);
+  const people = new Map<Uuid, AvatarPerson>();
+  for (const profile of profiles) {
+    const person = personFor(profile);
+    if (person !== null) people.set(person.id, person);
+  }
+
+  const ownerName = (document: DocumentRecord): string => {
+    const owner = ownerOf.get(document.id);
+    if (owner === undefined) return 'Unknown user';
+    if (owner === userId) return 'You';
+    return people.get(owner)?.displayName ?? 'Unknown user';
+  };
+
+  const collaborators = (document: DocumentRecord): ListCollaborator[] =>
+    (othersOf.get(document.id) ?? [])
+      .map((grant) => ({ id: grant.principalId, person: people.get(grant.principalId) ?? null }))
+      .sort(compareByName);
+
+  return {
+    items: held.map(({ document, starred, archived, lastOpened }) => ({
+      id: document.id,
+      title: document.title,
+      ownerName: ownerName(document),
+      lastEdited: document.contentEditedAt,
+      isOwner: ownerOf.get(document.id) === userId,
+      collaborators: collaborators(document),
+      starred,
+      archived,
+      lastOpened,
+    })),
+    hasArchived: candidates.some((candidate) => candidate.archived),
+  };
+}
+
+/** Every live document on the device, with the user's own marks and role. */
+async function readCandidates(db: LocalDatabase, userId: Uuid): Promise<ListCandidate[]> {
+  // `null` can't be indexed, so live documents are found in memory.
+  const documents = await db.documents
+    .filter((document) => document.deletedAt === null && document.purgedAt === null)
+    .toArray();
+  const states = await db.documentUserState.where('userId').equals(userId).toArray();
+  const stateOf = new Map(states.map((state) => [state.documentId, state]));
+  // A grant in conflict counts: a rejected leave means the user still has access.
+  const grants = await db.accessGrants.where('principalId').equals(userId).toArray();
+  const roleOf = new Map<Uuid, Role>();
+  for (const grant of grants) {
+    if (grant.principalType === 'user' && grant.revokedAt === null) {
+      roleOf.set(grant.resourceId, grant.role);
+    }
+  }
+  return documents.map((document) => {
+    const state = stateOf.get(document.id);
+    return {
+      document,
+      starred: state?.starred ?? false,
+      archived: state?.archived ?? false,
+      lastOpened: state?.lastOpenedAt ?? null,
+      ownRole: roleOf.get(document.id) ?? null,
+    };
+  });
+}
+
+const compareIds = (a: Uuid, b: Uuid): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/** `readDocumentList`, kept live. `undefined` while the list's first read runs. */
+export function useDocumentList(
+  db: LocalDatabase,
+  userId: Uuid,
+  list: ListName,
+): DocumentListResult | undefined {
+  return useKeyedLiveQuery(list, () => readDocumentList(db, userId, list), [db, userId]);
+}
+
+/** The items a search shows: those whose title, as the list shows it, holds the query. */
+export function matchDocuments(items: DocumentListItem[], query: string): DocumentListItem[] {
+  const needle = query.trim().toLocaleLowerCase();
+  return items.filter((item) => displayTitle(item.title).toLocaleLowerCase().includes(needle));
+}

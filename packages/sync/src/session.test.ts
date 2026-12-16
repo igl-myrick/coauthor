@@ -8,6 +8,7 @@ import { UnsyncedChangesError } from './errors';
 import { signedInUserId } from './context';
 import { bindUser, clearLocalData } from './session';
 import { seedDocument, seedGrant, seedUserState, signIn } from './testing';
+import { recordOpened, setStarred } from './userState';
 
 let db: LocalDatabase;
 
@@ -119,6 +120,27 @@ describe('clearLocalData', () => {
     expect(await db.contents.count()).toBe(2);
   });
 
+  it('clears when only opens wait', async () => {
+    const doc = await seedUserData(await signIn(db));
+    await recordOpened(db, doc.id);
+
+    await clearLocalData(db);
+
+    await expectEmpty();
+  });
+
+  it('leaves opens out of the count', async () => {
+    const doc = await seedUserData(await signIn(db));
+    await recordOpened(db, doc.id);
+    await setStarred(db, doc.id, true);
+
+    const error = await clearLocalData(db).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(UnsyncedChangesError);
+    expect((error as UnsyncedChangesError).count).toBe(1);
+    expect(await db.outbox.count()).toBe(2);
+  });
+
   it('clears unsynced changes when told to discard them', async () => {
     await signIn(db);
     await createDocument(db, { title: 'Draft' });
@@ -169,6 +191,15 @@ describe('bindUser', () => {
 
     expect(await signedInUserId(db)).toBe(previous);
     expect(await db.outbox.count()).toBe(1);
+  });
+
+  it('switches users when only opens wait', async () => {
+    const doc = await seedUserData(await signIn(db));
+    await recordOpened(db, doc.id);
+
+    expect(await bindUser(db, uuidv7())).toBe('switched');
+
+    await expectEmpty();
   });
 
   it('switches and discards when told to', async () => {

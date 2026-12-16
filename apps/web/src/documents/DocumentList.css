@@ -1,4 +1,4 @@
-/* The All documents list: column labels in the rows' grid, then the rows. */
+/* A document list: column labels in the rows' grid, then the rows. */
 .document-list-columns {
   display: grid;
   grid-template-columns: 18px minmax(0, 1fr) minmax(0, 12rem) 9rem 32px;
@@ -22,4 +22,9 @@
 
 .document-list-columns[data-collaborators] {
   grid-template-columns: 18px minmax(0, 1fr) minmax(0, 12rem) 6.5rem 9rem 32px;
+}
+
+.document-list-star {
+  display: inline-flex;
+  color: var(--co-warning);
 }

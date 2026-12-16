@@ -7,7 +7,8 @@
   margin-bottom: var(--ply-space-md);
 }
 
-.list-heading h1 {
+/* Not while it is for screen readers only: these would undo sr-only. */
+.list-heading h1:not(.sr-only) {
   flex: 1;
   min-width: 0;
   margin: 0;

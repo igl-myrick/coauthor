@@ -1,9 +1,19 @@
 import { Link } from '@tanstack/react-router';
-import { FileText, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { Archive, Clock, FileText, PanelLeftClose, PanelLeftOpen, Star, Users } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { SignInAgainNotice } from '../auth/SignInAgainNotice';
+import { DOCUMENT_LISTS } from '../documents/document-lists';
 import { StatusLine } from './StatusLine';
 import './Rail.css';
+
+/** The document lists, in order, with the design system's icons (§3.7). */
+const LISTS = [
+  { to: '/', title: DOCUMENT_LISTS.all.title, Icon: FileText },
+  { to: '/recent', title: DOCUMENT_LISTS.recent.title, Icon: Clock },
+  { to: '/starred', title: DOCUMENT_LISTS.starred.title, Icon: Star },
+  { to: '/shared', title: DOCUMENT_LISTS.shared.title, Icon: Users },
+  { to: '/archived', title: DOCUMENT_LISTS.archived.title, Icon: Archive },
+] as const;
 
 const ICON = { size: 18, strokeWidth: 1.75, 'aria-hidden': true } as const;
 
@@ -34,12 +44,20 @@ export function Rail({
       </p>
       {newDocument}
       <ul className="rail-links">
-        <li>
-          <Link to="/" className="rail-link" onClick={onNavigate}>
-            <FileText {...ICON} />
-            <span className="rail-label">All documents</span>
-          </Link>
-        </li>
+        {LISTS.map(({ to, title, Icon }) => (
+          <li key={to}>
+            {/* Exact: every path starts with All documents' "/". */}
+            <Link
+              to={to}
+              activeOptions={{ exact: true }}
+              className="rail-link"
+              onClick={onNavigate}
+            >
+              <Icon {...ICON} />
+              <span className="rail-label">{title}</span>
+            </Link>
+          </li>
+        ))}
       </ul>
       <div className="rail-bottom">
         <StatusLine>

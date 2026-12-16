@@ -8,7 +8,7 @@ export function ListEmpty({
   action,
 }: {
   heading: string;
-  line?: string;
+  line?: ReactNode;
   action?: ReactNode;
 }) {
   return (

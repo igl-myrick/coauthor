@@ -43,6 +43,7 @@ export default defineConfig({
         'manage-collaborators.e2e.ts',
         'invites.e2e.ts',
         'share-links.e2e.ts',
+        'lists.e2e.ts',
       ],
     },
     {

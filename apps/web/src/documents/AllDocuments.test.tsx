@@ -56,7 +56,9 @@ test('the list follows the database live', async () => {
   });
 
   await setArchived(db, b, true);
-  expect(await screen.findByRole('heading', { name: 'Start your first document' })).toBeTruthy();
+  expect(
+    await screen.findByRole('heading', { name: 'All your documents are archived' }),
+  ).toBeTruthy();
 });
 
 test('the heading stays All documents', async () => {
