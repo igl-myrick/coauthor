@@ -1,6 +1,6 @@
 # Rejected changes (task 4.9): design
 
-Status: draft for maintainer approval · 2026-12-16 · builder check answered 2026-12-16
+Status: approved by the maintainer · 2026-12-16 · builder check answered 2026-12-16
 
 This is task 4.9 of the V1 slice plan (`docs/superpowers/specs/2026-12-04-v1-slice-plan-design.md`). It changes how the sync worker records a change the server rejects (`docs/superpowers/specs/2026-12-07-sync-worker-design.md`) and adds the interface that shows it, within the design system (`docs/superpowers/specs/2026-12-07-design-system-design.md`). "The spec" means `docs/superpowers/specs/2026-12-01-domain-model-and-database-design.md`. Terms follow `GLOSSARY.md`.
 
