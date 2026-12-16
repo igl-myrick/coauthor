@@ -37,7 +37,7 @@ export function DocumentList({
   result: DocumentListResult | undefined;
   query: string;
   emptyAction?: ReactNode;
-  /** A row's star or archive was chosen. */
+  /** Something a row's menu offers was chosen. */
   onAction: (action: RowAction, item: DocumentListItem) => void;
   /** The list of rows, while there are any. */
   listRef?: Ref<HTMLUListElement>;
@@ -114,7 +114,7 @@ export function DocumentList({
                   text: formatLastEdited(TIMES[timeLabel](item), now),
                 }}
                 collaborators={<AvatarStack people={item.collaborators} />}
-                menu={<DocumentRowMenu item={item} onAction={onAction} />}
+                menu={<DocumentRowMenu list={list} item={item} onAction={onAction} />}
               />
             ))}
           </ul>

@@ -5,11 +5,13 @@ import {
   createDocument,
   setArchived,
   setStarred,
+  trashDocument,
   type LocalDatabase,
 } from '@coauthor/sync';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { renderApp, testDatabase } from '../test/render-app';
+import { putGrant } from '../test/seed';
 
 let db: LocalDatabase;
 let userId: Uuid;
@@ -209,4 +211,199 @@ describe('a failed write', () => {
     await choose('B', 'Star');
     expect((await screen.findByRole('alert')).textContent).toBe('Couldn\'t star "B". Try again.');
   });
+});
+
+/** How many entries with this op wait in the outbox. */
+const queued = async (op: string) =>
+  (await db.outbox.toArray()).filter((entry) => entry.op === op).length;
+
+/** Documents in Trash, shown there in this order: each trashed a second before the last. */
+async function trashed(...titles: string[]): Promise<Uuid[]> {
+  const ids = await documents(...titles);
+  for (const [age, id] of ids.entries()) {
+    await trashDocument(db, id);
+    const deletedAt = new Date(Date.UTC(2026, 11, 2) - age * 1000).toISOString();
+    await db.documents.update(id, { deletedAt });
+  }
+  await db.outbox.clear();
+  return ids;
+}
+
+const dialog = () => screen.queryByRole('alertdialog');
+const answer = (name: string) => {
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name }));
+};
+
+const RESTORABLE = "You can restore it within 30 days. After that, it's deleted forever.";
+const OTHERS = "People you've shared it with won't be able to open it unless you restore it.";
+
+describe('Move to trash', () => {
+  test('asks first, even for a document nobody else has', async () => {
+    const [, b] = await documents('C', 'B', 'A');
+    renderApp(db, '/');
+    await choose('B', 'Move to trash');
+
+    const asked = screen.getByRole('alertdialog', { name: 'Move "B" to Trash?' });
+    expect(within(asked).getByText(RESTORABLE)).toBeTruthy();
+    expect(within(asked).queryByText(OTHERS)).toBeNull();
+    expect(await db.documents.get(b ?? '')).toMatchObject({ deletedAt: null });
+    expect(await queued('document.trash')).toBe(0);
+  });
+
+  test("a shared document's dialog says others lose it", async () => {
+    const [, b] = await documents('C', 'B', 'A');
+    await putGrant(db, b ?? '', uuidv7(), 'viewer');
+    renderApp(db, '/');
+    await choose('B', 'Move to trash');
+
+    const asked = screen.getByRole('alertdialog');
+    expect(within(asked).getByText(OTHERS)).toBeTruthy();
+    expect(within(asked).getByText(RESTORABLE)).toBeTruthy();
+  });
+
+  test('confirming moves it to Trash', async () => {
+    const [, b] = await documents('C', 'B', 'A');
+    renderApp(db, '/');
+    await choose('B', 'Move to trash');
+    answer('Move to trash');
+
+    expect(dialog()).toBeNull();
+    expect(await screen.findByText('Moved "B" to Trash')).toBeTruthy();
+    await waitFor(() => {
+      expect(shown()).toEqual(['C', 'A']);
+    });
+    expect((await db.documents.get(b ?? ''))?.deletedAt).not.toBeNull();
+    expect(await queued('document.trash')).toBe(1);
+    await focusReaches('More actions for "A"');
+  });
+
+  test('canceling changes nothing', async () => {
+    await documents('C', 'B', 'A');
+    renderApp(db, '/');
+    await choose('B', 'Move to trash');
+    answer('Cancel');
+
+    expect(dialog()).toBeNull();
+    expect(shown()).toEqual(['C', 'B', 'A']);
+    expect(focused()).toBe(await more('B'));
+    expect(await queued('document.trash')).toBe(0);
+  });
+
+  test('in a search it keeps the search', async () => {
+    await documents('Other', 'Plan 1', 'Plan 2');
+    renderApp(db, '/');
+    await more('Plan 1');
+    const search = screen.getByRole<HTMLInputElement>('searchbox');
+    fireEvent.change(search, { target: { value: 'plan' } });
+    await choose('Plan 1', 'Move to trash');
+    answer('Move to trash');
+
+    await waitFor(() => {
+      expect(shown()).toEqual(['Plan 2']);
+    });
+    expect(search.value).toBe('plan');
+    await focusReaches('More actions for "Plan 2"');
+  });
+
+  test('its dialog closes without acting when the document goes', async () => {
+    const [, b] = await documents('C', 'B', 'A');
+    renderApp(db, '/');
+    await choose('B', 'Move to trash');
+    await act(() => trashDocument(db, b ?? ''));
+
+    await waitFor(() => {
+      expect(dialog()).toBeNull();
+    });
+    expect(await queued('document.trash')).toBe(1);
+    await waitFor(() => {
+      expect(focused()).not.toBe(document.body);
+    });
+  });
+
+  test('its dialog closes when the user stops being the owner', async () => {
+    const [, b] = await documents('C', 'B', 'A');
+    renderApp(db, '/');
+    await choose('B', 'Move to trash');
+    await act(() =>
+      db.accessGrants.update(['document', b ?? '', 'user', userId], { role: 'editor' }),
+    );
+
+    await waitFor(() => {
+      expect(dialog()).toBeNull();
+    });
+    expect(shown()).toEqual(['C', 'B', 'A']);
+    expect(await queued('document.trash')).toBe(0);
+  });
+
+  test('names an untitled document as the list does', async () => {
+    await documents('');
+    renderApp(db, '/');
+    await choose('Untitled document', 'Move to trash');
+    expect(
+      screen.getByRole('alertdialog', { name: 'Move "Untitled document" to Trash?' }),
+    ).toBeTruthy();
+  });
+});
+
+test('Restore acts at once', async () => {
+  const [, b] = await trashed('C', 'B', 'A');
+  renderApp(db, '/trash');
+  await choose('B', 'Restore');
+
+  expect(dialog()).toBeNull();
+  expect(await screen.findByText('Restored "B"')).toBeTruthy();
+  await waitFor(() => {
+    expect(shown()).toEqual(['C', 'A']);
+  });
+  expect(await db.documents.get(b ?? '')).toMatchObject({ deletedAt: null, deletedBy: null });
+  await focusReaches('More actions for "A"');
+});
+
+test('Delete forever asks, then closes the content before purging', async () => {
+  const [, b] = await trashed('C', 'B', 'A');
+  const { content } = renderApp(db, '/trash');
+  let rowAtDiscard: Promise<unknown> | undefined;
+  const discard = content.manager.discard.bind(content.manager);
+  vi.spyOn(content.manager, 'discard').mockImplementation((id) => {
+    rowAtDiscard = db.documents.get(id);
+    discard(id);
+  });
+  await choose('B', 'Delete forever');
+
+  const asked = screen.getByRole('alertdialog', { name: 'Delete "B" forever?' });
+  expect(
+    within(asked).getByText(
+      "It will be deleted for everyone, on every device. This can't be undone.",
+    ),
+  ).toBeTruthy();
+  expect(await db.documents.get(b ?? '')).toBeDefined();
+  expect(content.calls).not.toContain(`discard:${b}`);
+  answer('Delete forever');
+
+  expect(await screen.findByText('Deleted "B" forever')).toBeTruthy();
+  await waitFor(() => {
+    expect(shown()).toEqual(['C', 'A']);
+  });
+  expect(await db.documents.get(b ?? '')).toBeUndefined();
+  expect(await queued('document.purge')).toBe(1);
+  expect(content.calls).toContain(`discard:${b}`);
+  expect(await rowAtDiscard).toBeDefined();
+  await focusReaches('More actions for "A"');
+});
+
+test.each([
+  ['/', 'Move to trash', true, 'put', 'Couldn\'t move "B" to Trash. Try again.'],
+  ['/trash', 'Restore', false, 'put', 'Couldn\'t restore "B". Try again.'],
+  ['/trash', 'Delete forever', true, 'delete', 'Couldn\'t delete "B". Try again.'],
+] as const)('in %s, a failed %s says so', async (path, entry, asks, write, message) => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  await (path === '/' ? documents : trashed)('C', 'B', 'A');
+  renderApp(db, path);
+  await more('B');
+  vi.spyOn(db.documents, write).mockRejectedValueOnce(new Error('disk full'));
+  await choose('B', entry);
+  if (asks) answer(entry);
+
+  expect((await screen.findByRole('alert')).textContent).toBe(message);
+  expect(shown()).toEqual(['C', 'B', 'A']);
 });
