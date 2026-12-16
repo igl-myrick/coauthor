@@ -12,17 +12,20 @@ import {
 } from './documents';
 import { leaveDocument, revokeAccess, shareDocument, transferOwnership } from './grants';
 import { pushAll } from './push';
+import { discardRejectedCreate, dismissRejectedChanges, retryCreate } from './rejected';
 import {
   appliedResult,
+  outboxEntries,
   rejectedResult,
   respond,
   seedDocument,
   seedGrant,
+  seedRejectedChange,
   serverDocument,
   serverGrant,
   signIn,
 } from './testing';
-import { recordOpened, setStarred } from './userState';
+import { recordOpened, setArchived, setStarred } from './userState';
 
 let db: LocalDatabase;
 let userId: Uuid;
@@ -370,11 +373,11 @@ describe('recording a rejection', () => {
   });
 });
 
-describe('a rejected create', () => {
-  /** Rejects the create as `invalid` and everything else as `not_found`, as the server does. */
-  const rejectAll = (entry: PushEntry) =>
-    rejectedResult(entry, entry.op === 'document.create' ? 'invalid' : 'not_found', null);
+/** Rejects the create as `invalid` and everything else as `not_found`, as the server does. */
+const rejectAll = (entry: PushEntry) =>
+  rejectedResult(entry, entry.op === 'document.create' ? 'invalid' : 'not_found', null);
 
+describe('a rejected create', () => {
   it('keeps what the user did to it', async () => {
     const id = await createDocument(db, { title: 'Plan' });
     await db.contents.bulkAdd([{ key: id }, { key: `${id}:comments` }]);
@@ -456,5 +459,233 @@ describe('a rejected create', () => {
     await push((e) => appliedResult(e, null));
 
     expect(await db.documentUserState.get([userId, id])).toMatchObject({ starred: true });
+  });
+});
+
+/** A document 'Plan' with content, whose create (and `change`, made before it) was rejected. */
+async function rejectedCreate(change?: (id: Uuid) => Promise<void>): Promise<Uuid> {
+  const id = await createDocument(db, { title: 'Plan' });
+  await db.contents.bulkAdd([{ key: id }, { key: `${id}:comments` }]);
+  await change?.(id);
+  await push(rejectAll);
+  return id;
+}
+
+describe('dismissRejectedChanges', () => {
+  it('forgets only the given changes', async () => {
+    const { id } = await sharedDocument();
+    const gone = await seedRejectedChange(db, id);
+    const kept = await seedRejectedChange(db, id);
+
+    await dismissRejectedChanges(db, [gone]);
+    await dismissRejectedChanges(db, [gone]);
+
+    expect((await changes()).map((c) => c.mutationId)).toEqual([kept]);
+  });
+
+  it('leaves a later successful change alone', async () => {
+    const { id } = await sharedDocument();
+    await renameDocument(db, id, 'Mine');
+    await push((e) => rejectedResult(e, 'forbidden', serverDocument({ id, title: 'Server' })));
+    await renameDocument(db, id, 'Again');
+    await push((e) => appliedResult(e, serverDocument({ id, title: 'Again', version: 4 })));
+
+    await dismissRejectedChanges(
+      db,
+      (await changes()).map((c) => c.mutationId),
+    );
+
+    expect(await changes()).toEqual([]);
+    expect(await db.documents.get(id)).toMatchObject({ title: 'Again', syncState: 'synced' });
+  });
+});
+
+describe('retryCreate', () => {
+  it('sends the document as it is now', async () => {
+    let firstId: Uuid | undefined;
+    const id = await rejectedCreate(async (created) => {
+      firstId = (await outboxEntries(db))[0]!.mutationId;
+      await setStarred(db, created, true);
+      await setArchived(db, created, true);
+      await recordOpened(db, created);
+    });
+    const state = (await db.documentUserState.get([userId, id]))!;
+    const own = (await grantOf(id, userId))!;
+    await renameDocument(db, id, 'Final');
+
+    expect(await retryCreate(db, id)).toBe(true);
+
+    const entries = await outboxEntries(db);
+    expect(entries.map((e) => [e.op, e.entityId, e.payload, e.baseVersion, e.attempts])).toEqual([
+      [
+        'document.create',
+        id,
+        { id, title: 'Final', allowCopies: true, ownerGrantId: own.id },
+        null,
+        0,
+      ],
+      [
+        'userState.set',
+        id,
+        {
+          documentId: id,
+          starred: true,
+          starredChangedAt: state.starredChangedAt,
+          archived: true,
+          archivedChangedAt: state.archivedChangedAt,
+        },
+        null,
+        0,
+      ],
+      ['userState.touch', id, { documentId: id, openedAt: state.lastOpenedAt }, null, 0],
+    ]);
+    expect(entries[0]!.mutationId).not.toBe(firstId);
+    const row = await db.documents.get(id);
+    expect(row).toMatchObject({ title: 'Final', syncState: 'pending' });
+    expect(row).not.toHaveProperty('conflictReason');
+    expect(await grantOf(id, userId)).toMatchObject({ role: 'owner', syncState: 'pending' });
+    expect(await db.documentUserState.get([userId, id])).toMatchObject({ syncState: 'pending' });
+  });
+
+  it('sends only what the user set', async () => {
+    const plain = await rejectedCreate();
+    await retryCreate(db, plain);
+    expect((await outboxEntries(db)).map((e) => e.op)).toEqual(['document.create']);
+    await db.outbox.clear();
+
+    const starred = await rejectedCreate((created) => setStarred(db, created, true));
+    const state = (await db.documentUserState.get([userId, starred]))!;
+    await retryCreate(db, starred);
+    const entries = await outboxEntries(db);
+    expect(entries.map((e) => e.op)).toEqual(['document.create', 'userState.set']);
+    expect(entries[1]!.payload).toEqual({
+      documentId: starred,
+      starred: true,
+      starredChangedAt: state.starredChangedAt,
+    });
+  });
+
+  it('twice queues one create', async () => {
+    const id = await rejectedCreate();
+
+    const done = await Promise.all([retryCreate(db, id), retryCreate(db, id)]);
+
+    expect(done.sort()).toEqual([false, true]);
+    expect((await outboxEntries(db)).map((e) => e.op)).toEqual(['document.create']);
+  });
+
+  it('a document in Trash comes out of it, since its trash is not sent', async () => {
+    const id = await rejectedCreate();
+    await trashDocument(db, id);
+
+    await retryCreate(db, id);
+
+    expect((await outboxEntries(db)).map((e) => e.op)).toEqual(['document.create']);
+    expect(await db.documents.get(id)).toMatchObject({ deletedAt: null, deletedBy: null });
+  });
+
+  it('once the server accepts it, the document is synced', async () => {
+    const id = await rejectedCreate();
+    await retryCreate(db, id);
+
+    await push((e) => appliedResult(e, serverDocument({ id, title: 'Plan', version: 1 })));
+
+    expect(await db.documents.get(id)).toMatchObject({ syncState: 'synced', version: 1 });
+    expect(await grantOf(id, userId)).toMatchObject({ syncState: 'synced' });
+    expect(await changes()).toEqual([]);
+  });
+
+  it('rejected again, it can be retried again', async () => {
+    const id = await rejectedCreate((created) => setStarred(db, created, true));
+    await retryCreate(db, id);
+    await push(rejectAll);
+
+    expect(await db.documents.get(id)).toMatchObject({ syncState: 'conflict' });
+    expect(await changes()).toEqual([]);
+    expect(await retryCreate(db, id)).toBe(true);
+  });
+
+  it('while a rename is being sent, records nothing and keeps the title', async () => {
+    const id = await rejectedCreate();
+    await renameDocument(db, id, 'Final');
+    const transport = respond(async (batch) => {
+      await retryCreate(db, id);
+      return batch.map((e) => rejectedResult(e, 'not_found', null));
+    });
+
+    await expect(pushAll(db, transport, userId)).rejects.toThrow('offline');
+
+    expect(await db.documents.get(id)).toMatchObject({ title: 'Final', syncState: 'pending' });
+    expect(await changes()).toEqual([]);
+    const entries = await outboxEntries(db);
+    expect(entries.map((e) => e.op)).toEqual(['document.create']);
+    expect(entries[0]!.payload).toMatchObject({ title: 'Final' });
+  });
+
+  it('keeps rejected shares', async () => {
+    const id = await rejectedCreate((created) => shareDocument(db, created, uuidv7(), 'viewer'));
+
+    await retryCreate(db, id);
+
+    expect(await changes()).toMatchObject([{ op: 'grant.set' }]);
+  });
+});
+
+describe('discardRejectedCreate', () => {
+  it('leaves nothing', async () => {
+    const other = await sharedDocument();
+    await renameDocument(db, other.id, 'Other');
+    const [unrelated] = await outboxEntries(db);
+    await db.outbox.clear();
+    const id = await rejectedCreate(async (created) => {
+      await setStarred(db, created, true);
+      await shareDocument(db, created, uuidv7(), 'viewer');
+    });
+    await db.outbox.put(unrelated!);
+    await renameDocument(db, id, 'Final');
+    await setStarred(db, id, false);
+    await shareDocument(db, id, uuidv7(), 'viewer');
+
+    expect(await discardRejectedCreate(db, id)).toBe(true);
+
+    await expectRemoved(id);
+    expect(await changes()).toEqual([]);
+    expect(await outboxEntries(db)).toEqual([unrelated]);
+    expect(await db.documents.get(other.id)).toBeDefined();
+  });
+
+  it('while a change is being sent, leaves nothing behind', async () => {
+    const id = await rejectedCreate();
+    await shareDocument(db, id, uuidv7(), 'viewer');
+    const transport = respond(async (batch) => {
+      await discardRejectedCreate(db, id);
+      return batch.map((e) => rejectedResult(e, 'not_found', null));
+    });
+
+    await pushAll(db, transport, userId);
+
+    await expectRemoved(id);
+    expect(await changes()).toEqual([]);
+  });
+});
+
+describe('a document the server has', () => {
+  it.each([
+    ['in conflict, left by an old version', { syncState: 'conflict', changeSeq: null } as const],
+    ['synced', { syncState: 'synced' } as const],
+    ['created and waiting', { syncState: 'pending', version: 0, changeSeq: null } as const],
+  ])('is neither retried nor discarded: %s', async (_, fields) => {
+    const doc = await seedDocument(db, fields);
+
+    expect(await retryCreate(db, doc.id)).toBe(false);
+    expect(await discardRejectedCreate(db, doc.id)).toBe(false);
+
+    expect(await db.documents.get(doc.id)).toEqual(doc);
+    expect(await db.outbox.count()).toBe(0);
+  });
+
+  it('nor is one that is not here', async () => {
+    expect(await retryCreate(db, uuidv7())).toBe(false);
+    expect(await discardRejectedCreate(db, uuidv7())).toBe(false);
   });
 });

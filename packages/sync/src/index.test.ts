@@ -24,6 +24,9 @@ const FUNCTIONS = [
   'createSyncWorker',
   'SyncAuthError',
   'isRejectedCreate',
+  'dismissRejectedChanges',
+  'retryCreate',
+  'discardRejectedCreate',
 ];
 
 const INTERNAL = [
