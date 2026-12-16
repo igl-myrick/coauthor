@@ -8,6 +8,10 @@ import { readUsers } from './users';
 test('formatting from the toolbar survives a reload', async ({ page }) => {
   await signIn(page, readUsers().ana);
   await createDocument(page, 'Formatting check');
+  // Connected, so each edit also goes to the server at once. Before that, a new document's edits
+  // are only on the device, where one made while a pull is being stored waits its turn to be
+  // saved: a reload in that moment loses it, as a browser can't hold a reload for a save.
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible();
   const editor = editorOf(page, 'Formatting check');
   await editor.click();
   await page.keyboard.type('Hello world');

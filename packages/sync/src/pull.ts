@@ -22,6 +22,10 @@ export type AppliedPage = {
  * the profile cleanup, then the cursor. The cursor is written only when `advanceCursor` is
  * true and no protected row was skipped.
  *
+ * Rows are read and written in bulk, so the transaction is short however many there are. Some
+ * browsers (Firefox, for one) run one write transaction at a time, whatever its tables: while
+ * this one is open, an edit to an open document waits to be saved, and is lost on a reload.
+ *
  * `endsFullPull`: this is the last page of a pull from cursor 0. Unless it skipped a row,
  * every document the user can see has now been returned, so a `restoreConflicts` entry
  * still unsettled is dropped: its document is gone for the user.
@@ -40,41 +44,41 @@ export function applyPage(
     const resolved = new Set<Uuid>();
     let skipped = false;
 
-    for (const row of page.documents.map((r) => toCamelKeys(r))) {
-      if (p.documents.has(row.id)) {
-        skipped = true;
-        continue;
-      }
+    const documents = page.documents
+      .map((r) => toCamelKeys(r))
+      .filter((row) => !p.documents.has(row.id));
+    if (documents.length < page.documents.length) skipped = true;
+    const localDocuments = await db.documents.bulkGet(documents.map((row) => row.id));
+    const settledDocuments = documents.map((row, i) => {
       // A document a rejected purge or leave brings back arrives as `conflict` with its reason.
       const restore = restores.find((r) => r.documentId === row.id);
       if (restore !== undefined) resolved.add(row.id);
-      const local = await db.documents.get(row.id);
-      await db.documents.put({ ...row, ...settled(local, restore?.reason) });
-    }
+      return { ...row, ...settled(localDocuments[i], restore?.reason) };
+    });
+    await db.documents.bulkPut(settledDocuments);
 
-    for (const row of page.grants.map((r) => toCamelKeys(r))) {
-      if (isGrantProtected(p, row.resourceId, row.principalId)) {
-        skipped = true;
-        continue;
-      }
-      // Keyed by (resource, principal), so the put adopts the server's `id` (spec §5).
-      const local = await db.accessGrants.get([
-        row.resourceType,
-        row.resourceId,
-        row.principalType,
-        row.principalId,
-      ]);
-      await db.accessGrants.put({ ...row, ...settled(local, undefined) });
-    }
+    const grants = page.grants
+      .map((r) => toCamelKeys(r))
+      .filter((row) => !isGrantProtected(p, row.resourceId, row.principalId));
+    if (grants.length < page.grants.length) skipped = true;
+    // Keyed by (resource, principal), so the put adopts the server's `id` (spec §5).
+    const localGrants = await db.accessGrants.bulkGet(
+      grants.map((row) => [row.resourceType, row.resourceId, row.principalType, row.principalId]),
+    );
+    await db.accessGrants.bulkPut(
+      grants.map((row, i) => ({ ...row, ...settled(localGrants[i], undefined) })),
+    );
 
-    for (const row of page.user_state.map((r) => toCamelKeys(r))) {
-      if (p.userStates.has(row.documentId)) {
-        skipped = true;
-        continue;
-      }
-      const local = await db.documentUserState.get([row.userId, row.documentId]);
-      await db.documentUserState.put({ ...row, ...settled(local, undefined) });
-    }
+    const states = page.user_state
+      .map((r) => toCamelKeys(r))
+      .filter((row) => !p.userStates.has(row.documentId));
+    if (states.length < page.user_state.length) skipped = true;
+    const localStates = await db.documentUserState.bulkGet(
+      states.map((row) => [row.userId, row.documentId]),
+    );
+    await db.documentUserState.bulkPut(
+      states.map((row, i) => ({ ...row, ...settled(localStates[i], undefined) })),
+    );
 
     for (const id of page.removed) {
       if (p.documents.has(id)) {
@@ -89,7 +93,7 @@ export function applyPage(
     }
 
     // Tombstones replace live profiles.
-    for (const row of page.profiles) await db.profiles.put(toCamelKeys(row));
+    await db.profiles.bulkPut(page.profiles.map((row) => toCamelKeys(row)));
     await cleanUpProfiles(db, userId);
 
     if (opts.endsFullPull === true && !skipped && restores.length > 0) {
@@ -149,10 +153,11 @@ async function restoreConflicts(db: LocalDatabase): Promise<RestoreConflict[]> {
  */
 async function cleanUpProfiles(db: LocalDatabase, userId: Uuid): Promise<void> {
   const named = new Set<Uuid>([userId]);
-  await db.accessGrants.each((grant) => {
+  // Not `each`: its cursor is a round trip per grant, in a transaction that must stay short.
+  for (const grant of await db.accessGrants.toArray()) {
     named.add(grant.principalId);
     if (grant.grantedBy !== null) named.add(grant.grantedBy);
-  });
+  }
   const unnamed = (await db.profiles.toCollection().primaryKeys()).filter((id) => !named.has(id));
   await db.profiles.bulkDelete(unnamed);
 }

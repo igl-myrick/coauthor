@@ -433,3 +433,73 @@ describe('cursor', () => {
     expect(await storedCursor()).toBe(50);
   });
 });
+
+// Some browsers run one write transaction at a time, whatever its tables: while a page is
+// applied, edits to an open document wait to be saved, and a reload then loses them.
+describe('how long applying a page holds the database', () => {
+  /** The database calls made by applying a page of `count` documents, each shared by someone. */
+  async function callsFor(count: number): Promise<string[]> {
+    const calls: string[] = [];
+    const rows = Array.from({ length: count }, () => {
+      const sharer = uuidv7();
+      const doc = serverDocument();
+      return {
+        doc,
+        grant: serverGrant({ resource_id: doc.id, principal_id: userId, granted_by: sharer }),
+        state: serverUserState({ user_id: userId, document_id: doc.id }),
+        profile: serverProfile({ id: sharer }),
+      };
+    });
+    db.close();
+    db.use({
+      stack: 'dbcore',
+      name: 'calls',
+      create: (core) => ({
+        ...core,
+        table(name) {
+          const table = core.table(name);
+          const note = <A, R>(method: string, call: (arg: A) => R) => {
+            return (arg: A): R => {
+              calls.push(`${name}.${method}`);
+              return call(arg);
+            };
+          };
+          return {
+            ...table,
+            get: note('get', (req: Parameters<typeof table.get>[0]) => table.get(req)),
+            getMany: note('getMany', (req: Parameters<typeof table.getMany>[0]) =>
+              table.getMany(req),
+            ),
+            query: note('query', (req: Parameters<typeof table.query>[0]) => table.query(req)),
+            openCursor: note('openCursor', (req: Parameters<typeof table.openCursor>[0]) =>
+              table.openCursor(req),
+            ),
+            count: note('count', (req: Parameters<typeof table.count>[0]) => table.count(req)),
+            mutate: note('mutate', (req: Parameters<typeof table.mutate>[0]) => table.mutate(req)),
+          };
+        },
+      }),
+    });
+    await db.open();
+    calls.length = 0;
+    await apply(
+      page({
+        documents: rows.map((row) => row.doc),
+        grants: rows.map((row) => row.grant),
+        user_state: rows.map((row) => row.state),
+        profiles: rows.map((row) => row.profile),
+      }),
+    );
+    return [...calls];
+  }
+
+  it("doesn't grow with the page's rows", async () => {
+    const one = await callsFor(1);
+    const many = await callsFor(50);
+    expect(await db.documents.count()).toBe(51);
+    expect(await db.profiles.count()).toBeGreaterThanOrEqual(51);
+    expect(many).toEqual(one);
+    // A cursor is a round trip per row.
+    expect(many).not.toContain('accessGrants.openCursor');
+  });
+});
