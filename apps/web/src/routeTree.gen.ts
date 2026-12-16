@@ -13,6 +13,10 @@ import { Route as SignedInRouteImport } from './routes/_signed-in'
 import { Route as ShareRouteImport } from './routes/share'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SignedInIndexRouteImport } from './routes/_signed-in/index'
+import { Route as SignedInArchivedRouteImport } from './routes/_signed-in/archived'
+import { Route as SignedInRecentRouteImport } from './routes/_signed-in/recent'
+import { Route as SignedInSharedRouteImport } from './routes/_signed-in/shared'
+import { Route as SignedInStarredRouteImport } from './routes/_signed-in/starred'
 import { Route as SignedInDocumentsDocumentIdRouteImport } from './routes/_signed-in/documents.$documentId'
 
 const SignedInRoute = SignedInRouteImport.update({
@@ -34,6 +38,26 @@ const SignedInIndexRoute = SignedInIndexRouteImport.update({
   path: '/',
   getParentRoute: () => SignedInRoute,
 } as any)
+const SignedInArchivedRoute = SignedInArchivedRouteImport.update({
+  id: '/archived',
+  path: '/archived',
+  getParentRoute: () => SignedInRoute,
+} as any)
+const SignedInRecentRoute = SignedInRecentRouteImport.update({
+  id: '/recent',
+  path: '/recent',
+  getParentRoute: () => SignedInRoute,
+} as any)
+const SignedInSharedRoute = SignedInSharedRouteImport.update({
+  id: '/shared',
+  path: '/shared',
+  getParentRoute: () => SignedInRoute,
+} as any)
+const SignedInStarredRoute = SignedInStarredRouteImport.update({
+  id: '/starred',
+  path: '/starred',
+  getParentRoute: () => SignedInRoute,
+} as any)
 const SignedInDocumentsDocumentIdRoute =
   SignedInDocumentsDocumentIdRouteImport.update({
     id: '/documents/$documentId',
@@ -45,11 +69,19 @@ export interface FileRoutesByFullPath {
   '/': typeof SignedInIndexRoute
   '/share': typeof ShareRoute
   '/sign-in': typeof SignInRoute
+  '/archived': typeof SignedInArchivedRoute
+  '/recent': typeof SignedInRecentRoute
+  '/shared': typeof SignedInSharedRoute
+  '/starred': typeof SignedInStarredRoute
   '/documents/$documentId': typeof SignedInDocumentsDocumentIdRoute
 }
 export interface FileRoutesByTo {
   '/share': typeof ShareRoute
   '/sign-in': typeof SignInRoute
+  '/archived': typeof SignedInArchivedRoute
+  '/recent': typeof SignedInRecentRoute
+  '/shared': typeof SignedInSharedRoute
+  '/starred': typeof SignedInStarredRoute
   '/': typeof SignedInIndexRoute
   '/documents/$documentId': typeof SignedInDocumentsDocumentIdRoute
 }
@@ -58,19 +90,43 @@ export interface FileRoutesById {
   '/_signed-in': typeof SignedInRouteWithChildren
   '/share': typeof ShareRoute
   '/sign-in': typeof SignInRoute
+  '/_signed-in/archived': typeof SignedInArchivedRoute
+  '/_signed-in/recent': typeof SignedInRecentRoute
+  '/_signed-in/shared': typeof SignedInSharedRoute
+  '/_signed-in/starred': typeof SignedInStarredRoute
   '/_signed-in/': typeof SignedInIndexRoute
   '/_signed-in/documents/$documentId': typeof SignedInDocumentsDocumentIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/share' | '/sign-in' | '/documents/$documentId'
+  fullPaths:
+    | '/'
+    | '/share'
+    | '/sign-in'
+    | '/archived'
+    | '/recent'
+    | '/shared'
+    | '/starred'
+    | '/documents/$documentId'
   fileRoutesByTo: FileRoutesByTo
-  to: '/share' | '/sign-in' | '/' | '/documents/$documentId'
+  to:
+    | '/share'
+    | '/sign-in'
+    | '/archived'
+    | '/recent'
+    | '/shared'
+    | '/starred'
+    | '/'
+    | '/documents/$documentId'
   id:
     | '__root__'
     | '/_signed-in'
     | '/share'
     | '/sign-in'
+    | '/_signed-in/archived'
+    | '/_signed-in/recent'
+    | '/_signed-in/shared'
+    | '/_signed-in/starred'
     | '/_signed-in/'
     | '/_signed-in/documents/$documentId'
   fileRoutesById: FileRoutesById
@@ -111,6 +167,34 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SignedInIndexRouteImport
       parentRoute: typeof SignedInRoute
     }
+    '/_signed-in/archived': {
+      id: '/_signed-in/archived'
+      path: '/archived'
+      fullPath: '/archived'
+      preLoaderRoute: typeof SignedInArchivedRouteImport
+      parentRoute: typeof SignedInRoute
+    }
+    '/_signed-in/recent': {
+      id: '/_signed-in/recent'
+      path: '/recent'
+      fullPath: '/recent'
+      preLoaderRoute: typeof SignedInRecentRouteImport
+      parentRoute: typeof SignedInRoute
+    }
+    '/_signed-in/shared': {
+      id: '/_signed-in/shared'
+      path: '/shared'
+      fullPath: '/shared'
+      preLoaderRoute: typeof SignedInSharedRouteImport
+      parentRoute: typeof SignedInRoute
+    }
+    '/_signed-in/starred': {
+      id: '/_signed-in/starred'
+      path: '/starred'
+      fullPath: '/starred'
+      preLoaderRoute: typeof SignedInStarredRouteImport
+      parentRoute: typeof SignedInRoute
+    }
     '/_signed-in/documents/$documentId': {
       id: '/_signed-in/documents/$documentId'
       path: '/documents/$documentId'
@@ -122,11 +206,19 @@ declare module '@tanstack/react-router' {
 }
 
 interface SignedInRouteChildren {
+  SignedInArchivedRoute: typeof SignedInArchivedRoute
+  SignedInRecentRoute: typeof SignedInRecentRoute
+  SignedInSharedRoute: typeof SignedInSharedRoute
+  SignedInStarredRoute: typeof SignedInStarredRoute
   SignedInIndexRoute: typeof SignedInIndexRoute
   SignedInDocumentsDocumentIdRoute: typeof SignedInDocumentsDocumentIdRoute
 }
 
 const SignedInRouteChildren: SignedInRouteChildren = {
+  SignedInArchivedRoute: SignedInArchivedRoute,
+  SignedInRecentRoute: SignedInRecentRoute,
+  SignedInSharedRoute: SignedInSharedRoute,
+  SignedInStarredRoute: SignedInStarredRoute,
   SignedInIndexRoute: SignedInIndexRoute,
   SignedInDocumentsDocumentIdRoute: SignedInDocumentsDocumentIdRoute,
 }

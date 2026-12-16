@@ -35,6 +35,19 @@ export function DocumentList({
   let body: ReactNode;
   if (result === undefined) {
     body = <ListSkeleton />;
+  } else if (list === 'all' && result.items.length === 0 && result.hasArchived) {
+    // Not "Start your first document": there are documents, all put away.
+    body = (
+      <ListEmpty
+        heading="All your documents are archived"
+        line={
+          <>
+            Find them in <Link to="/archived">Archived</Link>.
+          </>
+        }
+        action={emptyAction}
+      />
+    );
   } else if (result.items.length === 0) {
     body = <ListEmpty heading={empty.heading} line={empty.line} action={emptyAction} />;
   } else {

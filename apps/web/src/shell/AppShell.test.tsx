@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { bindUser, type LocalDatabase } from '@coauthor/sync';
+import { bindUser, createDocument, type LocalDatabase } from '@coauthor/sync';
 import { uuidv7 } from '@coauthor/shared';
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test } from 'vitest';
@@ -30,6 +30,23 @@ test('desktop shows the expanded rail with All documents current', async () => {
     within(screen.getByRole('main')).getByRole('heading', { level: 1, name: 'All documents' }),
   ).toBeDefined();
   expect(screen.queryByRole('button', { name: 'Open navigation' })).toBeNull();
+});
+
+test('the rail lists every list in order', async () => {
+  renderApp(db, '/');
+  await screen.findByRole('link', { name: 'All documents' });
+  expect(
+    within(rail())
+      .getAllByRole('link')
+      .map((link) => link.textContent),
+  ).toEqual(['All documents', 'Recent', 'Starred', 'Shared with you', 'Archived']);
+});
+
+test('no list is current on a document page', async () => {
+  const id = await createDocument(db, { title: 'Plan' });
+  renderApp(db, `/documents/${id}`);
+  await screen.findByRole('textbox', { name: 'Title' });
+  expect(rail().querySelector('[aria-current]')).toBeNull();
 });
 
 test('collapsing is remembered on this device', async () => {
