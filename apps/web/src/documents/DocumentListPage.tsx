@@ -60,7 +60,7 @@ export function DocumentListPage({ list }: { list: ListName }) {
         {spoken}
       </p>
       {failure !== null && (
-        <p role="alert" className="error">
+        <p role="alert" className="error document-list-failure">
           {failure}
         </p>
       )}

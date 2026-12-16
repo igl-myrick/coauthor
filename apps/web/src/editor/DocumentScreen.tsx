@@ -135,7 +135,7 @@ export function DocumentScreen({
           />
         ))}
         {failure !== null && (
-          <p role="alert" className="error">
+          <p role="alert" className="error document-failure">
             {failure}
           </p>
         )}

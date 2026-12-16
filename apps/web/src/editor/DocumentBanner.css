@@ -27,7 +27,13 @@
   color: var(--co-warning);
 }
 
-/* The Update action sits at the banner's end. */
+/* Its action, Update or Restore, sits at the banner's end. */
 .document-banner .btn {
   margin-inline-start: auto;
+}
+
+@media (max-width: 767px) {
+  .document-banner .btn {
+    min-height: 44px;
+  }
 }

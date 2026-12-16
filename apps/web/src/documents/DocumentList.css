@@ -34,3 +34,8 @@
   display: inline-flex;
   color: var(--co-warning);
 }
+
+/* It names the document, whose title may be long and without spaces. */
+.document-list-failure {
+  overflow-wrap: anywhere;
+}

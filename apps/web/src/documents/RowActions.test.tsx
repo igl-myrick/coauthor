@@ -6,6 +6,7 @@ import {
   setArchived,
   setStarred,
   trashDocument,
+  restoreDocument,
   type LocalDatabase,
 } from '@coauthor/sync';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -315,9 +316,22 @@ describe('Move to trash', () => {
       expect(dialog()).toBeNull();
     });
     expect(await queued('document.trash')).toBe(1);
+    await focusReaches('More actions for "A"');
+  });
+
+  test('the Delete forever dialog closes without acting when the document is restored', async () => {
+    const [, b] = await documents('C', 'B', 'A');
+    await act(() => trashDocument(db, b ?? ''));
+    renderApp(db, '/trash');
+    await choose('B', 'Delete forever');
+    await act(() => restoreDocument(db, b ?? ''));
+
     await waitFor(() => {
-      expect(focused()).not.toBe(document.body);
+      expect(dialog()).toBeNull();
     });
+    expect(await queued('document.purge')).toBe(0);
+    expect((await db.documents.get(b ?? ''))?.deletedAt).toBeNull();
+    await focusReaches('Trash', 'heading');
   });
 
   test('its dialog closes when the user stops being the owner', async () => {

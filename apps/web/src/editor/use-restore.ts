@@ -48,5 +48,6 @@ export function useRestore({
     );
   };
 
-  return { restore, failure };
+  // Restored some other way since (another tab or device): nothing is left to try again.
+  return { restore, failure: trashed ? failure : null };
 }

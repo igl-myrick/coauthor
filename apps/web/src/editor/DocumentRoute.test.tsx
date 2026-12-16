@@ -279,6 +279,29 @@ describe('Restore', () => {
   });
 });
 
+test("a failed restore's message goes when the document is restored elsewhere", async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const { id } = await putDocument(db, {
+    title: 'Mine',
+    deletedAt: '2026-12-02T09:00:00.000Z',
+    deletedBy: userId,
+  });
+  await putGrant(db, id, userId, 'owner');
+  renderApp(db, path(id));
+  await editorArea('Mine');
+  const failing = vi.spyOn(db.documents, 'put').mockRejectedValueOnce(new Error('disk full'));
+  fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+  await screen.findByRole('alert');
+  failing.mockRestore();
+
+  await act(() => db.documents.update(id, { deletedAt: null, deletedBy: null }));
+
+  await waitFor(() => {
+    expect(bannerTexts()).toEqual([]);
+  });
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
 test('a document trashed in another tab locks while open', async () => {
   const id = await createDocument(db, { title: 'Mine' });
   renderApp(db, path(id));
