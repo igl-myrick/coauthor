@@ -565,6 +565,50 @@ describe('retryCreate', () => {
     });
   });
 
+  it('sends an archive on its own', async () => {
+    const id = await rejectedCreate((created) => setArchived(db, created, true));
+    const state = (await db.documentUserState.get([userId, id]))!;
+
+    await retryCreate(db, id);
+
+    expect((await outboxEntries(db))[1]).toMatchObject({
+      op: 'userState.set',
+      payload: {
+        documentId: id,
+        archived: true,
+        archivedChangedAt: state.archivedChangedAt,
+      },
+    });
+  });
+
+  it('keeps the changes that wait for other documents, and shares', async () => {
+    const { id: other } = await sharedDocument();
+    const id = await rejectedCreate();
+    await renameDocument(db, other, 'Other');
+    await setStarred(db, other, true);
+    await shareDocument(db, id, uuidv7(), 'viewer');
+
+    await retryCreate(db, id);
+
+    expect((await outboxEntries(db)).map((e) => e.op)).toEqual([
+      'document.update',
+      'userState.set',
+      'grant.set',
+      'document.create',
+    ]);
+  });
+
+  it('makes the user its owner again after an unsent transfer', async () => {
+    const id = await rejectedCreate();
+    const other = uuidv7();
+    await shareDocument(db, id, other, 'editor');
+    await transferOwnership(db, id, other);
+
+    await retryCreate(db, id);
+
+    expect(await grantOf(id, userId)).toMatchObject({ role: 'owner', syncState: 'pending' });
+  });
+
   it('twice queues one create', async () => {
     const id = await rejectedCreate();
 
@@ -652,6 +696,28 @@ describe('discardRejectedCreate', () => {
     expect(await changes()).toEqual([]);
     expect(await outboxEntries(db)).toEqual([unrelated]);
     expect(await db.documents.get(other.id)).toBeDefined();
+  });
+
+  it('removes changes that failed to send too', async () => {
+    const id = await rejectedCreate();
+    await renameDocument(db, id, 'Final');
+    await expect(pushAll(db, respond(), userId)).rejects.toThrow('offline');
+
+    await discardRejectedCreate(db, id);
+
+    expect(await db.outbox.count()).toBe(0);
+  });
+
+  it('refuses while its create waits to be sent', async () => {
+    const id = await rejectedCreate();
+    await retryCreate(db, id);
+    // As a tab running an old version of the app can leave it.
+    await db.documents.update(id, { syncState: 'conflict', conflictReason: 'not_found' });
+
+    expect(await discardRejectedCreate(db, id)).toBe(false);
+
+    expect(await db.documents.get(id)).toBeDefined();
+    expect(await db.outbox.count()).toBe(1);
   });
 
   it('while a change is being sent, leaves nothing behind', async () => {

@@ -134,7 +134,8 @@ export function retryCreate(db: LocalDatabase, id: Uuid): Promise<boolean> {
     await db.documents.put(
       withSync({ ...document, deletedAt: null, deletedBy: null }, { syncState: 'pending' }),
     );
-    await db.accessGrants.put(withSync(ownerGrant, { syncState: 'pending' }));
+    // Owner even after an unsent transfer, which is rejected: the create comes after it.
+    await db.accessGrants.put(withSync({ ...ownerGrant, role: 'owner' }, { syncState: 'pending' }));
     const { title, allowCopies } = document;
     await enqueue(
       db,
@@ -190,8 +191,10 @@ export function discardRejectedCreate(db: LocalDatabase, id: Uuid): Promise<bool
   return db.transaction('rw', removalTables(db), async () => {
     const userId = await currentUserId(db);
     if (!isRejectedCreate(await db.documents.get(id))) return false;
+    const waiting = await db.outbox.filter((entry) => documentIdOf(entry) === id).toArray();
+    if (waiting.some((entry) => entry.op === 'document.create')) return false;
     await removeDocumentLocally(db, id, userId);
-    await db.outbox.filter((entry) => documentIdOf(entry) === id).delete();
+    await db.outbox.bulkDelete(waiting.map((entry) => entry.mutationId));
     return true;
   });
 }

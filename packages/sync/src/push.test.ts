@@ -510,8 +510,9 @@ describe('follow-on rows', () => {
 
   it('a state row lost right after its document was created is removed', async () => {
     const id = await appliedCreate(async (created) => {
-      await renameDocument(db, created, 'Renamed');
+      // First, so its answer is applied while the document is still at version 0.
       await setStarred(db, created, true);
+      await renameDocument(db, created, 'Renamed');
     });
 
     await pushAll(
