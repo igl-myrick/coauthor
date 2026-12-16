@@ -1,5 +1,5 @@
 import type { Editor } from '@tiptap/react';
-import { useId, useState, type RefObject } from 'react';
+import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { applyLink, linkAddress, removeLink } from './link-address';
 import { ToolbarPopover } from './ToolbarPopover';
 import './LinkPopover.css';
@@ -23,6 +23,13 @@ export function LinkPopover({
   const [value, setValue] = useState(current ?? '');
   const [invalid, setInvalid] = useState(false);
   const errorId = useId();
+  const fieldRef = useRef<HTMLInputElement>(null);
+
+  // The panel opened for typing an address, so focus moves into it. Not autoFocus, which runs
+  // before the panel shows, when the field can't take focus.
+  useEffect(() => {
+    fieldRef.current?.focus();
+  }, []);
 
   return (
     <ToolbarPopover
@@ -46,11 +53,10 @@ export function LinkPopover({
         <label className="link-popover-field">
           <span>Link address</span>
           <input
+            ref={fieldRef}
             type="text"
             inputMode="url"
             autoComplete="off"
-            // The panel opened for typing an address, so focus moves into it.
-            autoFocus
             value={value}
             aria-invalid={invalid}
             aria-describedby={invalid ? errorId : undefined}
