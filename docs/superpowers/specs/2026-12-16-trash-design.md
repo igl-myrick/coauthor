@@ -1,6 +1,6 @@
 # Trash (task 4.8): design
 
-Status: draft, waiting for the maintainer's approval · 2026-12-16 · builder check done 2026-12-16
+Status: approved by the maintainer · 2026-12-16 · builder check done 2026-12-16
 
 This is task 4.8 of the V1 slice plan (`docs/superpowers/specs/2026-12-04-v1-slice-plan-design.md`). It adds to the document lists (4.7, `docs/superpowers/specs/2026-12-15-lists-design.md`) and the document screen (2.3, 4.3), within the design system (`docs/superpowers/specs/2026-12-07-design-system-design.md`). "The spec" means `docs/superpowers/specs/2026-12-01-domain-model-and-database-design.md`. Terms follow `GLOSSARY.md`.
 
@@ -148,7 +148,7 @@ So an owner never sees the viewer banner. While the connection is read-only the 
 - The name is the profile in `deletedBy`. If this device doesn't have that profile, or it is a deleted account, the heading is `This document is in Trash`. Nothing shows until the profile has been looked up, so the heading doesn't change under the reader.
 - "Back to documents" links to All documents.
 - The page is its own component that takes an icon, a heading, a line and an action, so 5.3 can reuse it. On phones the document header keeps its menu button.
-- When the page replaces an open document, focus moves to its heading if it was in the document, so a screen reader hears what happened. **(call)**
+- When the page appears, focus moves to its heading, unless it is already somewhere else, such as the rail. So a screen reader hears what happened. **(call)**
 - The collaborator's local content stays on the device (spec §2). Edits that hadn't reached the server upload when they next open the restored document.
 
 **Timing.** When the content connection is refused, or closed, with `trashed`, the document screen calls `syncNow` once. The pull brings the trashed row and the route shows the page. If that sync fails, the read-only banner stays until a later one succeeds.
