@@ -29,6 +29,8 @@ export type DocumentListItem = {
   archived: boolean;
   /** When the user last opened it. */
   lastOpened: Timestamp | null;
+  /** When it was moved to Trash; null for a live document. */
+  trashedAt: Timestamp | null;
 };
 
 export type DocumentListResult = {
@@ -45,7 +47,9 @@ export async function readDocumentList(
 ): Promise<DocumentListResult> {
   const { holds, sortKey } = DOCUMENT_LISTS[list];
   const candidates = await readCandidates(db, userId);
+  const inTrash = list === 'trash';
   const held = candidates
+    .filter(({ document }) => (document.deletedAt !== null) === inTrash)
     .filter(holds)
     .map((candidate) => ({ candidate, key: sortKey(candidate) }))
     .sort((a, b) => b.key - a.key || compareIds(b.candidate.document.id, a.candidate.document.id))
@@ -99,17 +103,18 @@ export async function readDocumentList(
       starred,
       archived,
       lastOpened,
+      trashedAt: document.deletedAt,
     })),
-    hasArchived: candidates.some((candidate) => candidate.archived),
+    hasArchived: candidates.some(
+      ({ document, archived }) => archived && document.deletedAt === null,
+    ),
   };
 }
 
-/** Every live document on the device, with the user's own marks and role. */
+/** Every document on the device that isn't purged, with the user's own marks and role. */
 async function readCandidates(db: LocalDatabase, userId: Uuid): Promise<ListCandidate[]> {
-  // `null` can't be indexed, so live documents are found in memory.
-  const documents = await db.documents
-    .filter((document) => document.deletedAt === null && document.purgedAt === null)
-    .toArray();
+  // `null` can't be indexed, so these are found in memory.
+  const documents = await db.documents.filter((document) => document.purgedAt === null).toArray();
   const states = await db.documentUserState.where('userId').equals(userId).toArray();
   const stateOf = new Map(states.map((state) => [state.documentId, state]));
   // A grant in conflict counts: a rejected leave means the user still has access.

@@ -23,6 +23,7 @@ const PAGES = [
   ['/starred', 'Starred'],
   ['/shared', 'Shared with you'],
   ['/archived', 'Archived'],
+  ['/trash', 'Trash'],
 ] as const;
 
 const rail = () => within(screen.getByRole('navigation', { name: 'Main' }));

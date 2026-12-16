@@ -11,6 +11,12 @@
   color: var(--ply-color-body);
 }
 
+.document-list-note {
+  margin: 0 0 var(--ply-space-md);
+  padding: 0 var(--ply-space-md);
+  font-size: 14px;
+}
+
 .document-list-rows {
   display: flex;
   flex-direction: column;

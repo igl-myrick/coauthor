@@ -39,7 +39,7 @@ test('the rail lists every list in order', async () => {
     within(rail())
       .getAllByRole('link')
       .map((link) => link.textContent),
-  ).toEqual(['All documents', 'Recent', 'Starred', 'Shared with you', 'Archived']);
+  ).toEqual(['All documents', 'Recent', 'Starred', 'Shared with you', 'Archived', 'Trash']);
 });
 
 test('no list is current on a document page', async () => {
