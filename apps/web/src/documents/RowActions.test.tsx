@@ -54,6 +54,12 @@ const shown = () =>
 
 const focused = () => document.activeElement;
 
+/** Waits for focus: it moves in an effect, which can run a moment after the list changes. */
+const focusReaches = (name: string, role = 'button') =>
+  waitFor(() => {
+    expect(focused()).toBe(screen.getByRole(role, { name }));
+  });
+
 test('starring keeps the row and focus, and says so', async () => {
   const [, b] = await documents('C', 'B', 'A');
   renderApp(db, '/');
@@ -86,7 +92,7 @@ describe('a row that leaves', () => {
     await waitFor(() => {
       expect(shown()).toEqual(['C', 'A']);
     });
-    expect(focused()).toBe(await more('A'));
+    await focusReaches('More actions for "A"');
   });
 
   test('archiving the last row moves focus to the one before', async () => {
@@ -97,7 +103,7 @@ describe('a row that leaves', () => {
     await waitFor(() => {
       expect(shown()).toEqual(['C', 'B']);
     });
-    expect(focused()).toBe(await more('B'));
+    await focusReaches('More actions for "B"');
   });
 
   test('archiving the only row moves focus to the heading', async () => {
@@ -106,7 +112,7 @@ describe('a row that leaves', () => {
     await choose('A', 'Archive');
 
     await screen.findByRole('heading', { name: 'All your documents are archived' });
-    expect(focused()).toBe(screen.getByRole('heading', { level: 1 }));
+    await focusReaches('All documents', 'heading');
     // Said even though the list is gone.
     expect(await screen.findByText('Archived "A"')).toBeTruthy();
   });
@@ -122,7 +128,7 @@ describe('a row that leaves', () => {
     await waitFor(() => {
       expect(shown()).toEqual(['Plan 2', 'Plan 3']);
     });
-    expect(focused()).toBe(await more('Plan 2'));
+    await focusReaches('More actions for "Plan 2"');
   });
 
   test('focus the user moved is left alone', async () => {
@@ -147,7 +153,7 @@ describe('a row that leaves', () => {
     await waitFor(() => {
       expect(shown()).toEqual(['C', 'A']);
     });
-    expect(focused()).toBe(await more('A'));
+    await focusReaches('More actions for "A"');
   });
 
   test('unarchiving in Archived takes the row away', async () => {
@@ -159,7 +165,7 @@ describe('a row that leaves', () => {
     await waitFor(() => {
       expect(shown()).toEqual(['C', 'A']);
     });
-    expect(focused()).toBe(await more('A'));
+    await focusReaches('More actions for "A"');
   });
 });
 
