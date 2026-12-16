@@ -223,7 +223,7 @@ async function applyResult(
     }
   }
 
-  if (reason !== undefined) await recordRejection(db, entry, reason);
+  if (reason !== undefined) await recordRejection(db, entry, reason, result.row);
 }
 
 /** Writes a document's server row, unless a newer change protects the local one. */

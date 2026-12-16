@@ -484,6 +484,67 @@ describe('follow-on rows', () => {
     });
   });
 
+  /** Creates a document whose create is applied while newer changes wait: still version 0. */
+  async function appliedCreate(change: (id: Uuid) => Promise<void>): Promise<Uuid> {
+    const id = await createDocument(db, { title: 'Plan' });
+    const transport = respond(async (batch) => {
+      await change(id);
+      return batch.map((e) => applied(e, serverDocument({ id, title: 'Plan', version: 1 })));
+    });
+    await expect(pushAll(db, transport, userId)).rejects.toThrow('offline');
+    return id;
+  }
+
+  it('a document lost right after its create is removed', async () => {
+    const id = await appliedCreate((created) => renameDocument(db, created, 'Renamed'));
+    expect(await db.documents.get(id)).toMatchObject({ version: 0 });
+
+    await pushAll(
+      db,
+      respond((batch) => batch.map((e) => rejected(e, 'not_found', null))),
+      userId,
+    );
+
+    await expectRemoved(id);
+  });
+
+  it('a state row lost right after its document was created is removed', async () => {
+    const id = await appliedCreate(async (created) => {
+      await renameDocument(db, created, 'Renamed');
+      await setStarred(db, created, true);
+    });
+
+    await pushAll(
+      db,
+      respond((batch) =>
+        batch.map((e) =>
+          applied(e, e.op === 'document.update' ? serverDocument({ id, version: 2 }) : null),
+        ),
+      ),
+      userId,
+    );
+
+    expect(await db.documentUserState.get([userId, id])).toBeUndefined();
+  });
+
+  it('a create rejected with a server row is a document the server has', async () => {
+    const id = await createDocument(db, { title: 'Plan' });
+
+    await pushAll(
+      db,
+      respond((batch) =>
+        batch.map((e) => rejected(e, 'invalid', serverDocument({ id, title: 'Plan' }))),
+      ),
+      userId,
+    );
+
+    expect(await db.documents.get(id)).toMatchObject({ syncState: 'synced', version: 3 });
+    expect(await db.accessGrants.get(['document', id, 'user', userId])).toMatchObject({
+      syncState: 'synced',
+    });
+    expect(await db.rejectedChanges.count()).toBe(0);
+  });
+
   it('transfer rejected: cursor set to 0', async () => {
     const { id, other } = await sharedDocument();
     await db.syncMeta.put({ key: 'cursor', value: 50 });

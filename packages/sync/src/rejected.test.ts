@@ -163,6 +163,67 @@ describe('recording a rejection', () => {
     expect(await grantOf(id, other)).toBeUndefined();
   });
 
+  it('a revoke already made on another device is not recorded', async () => {
+    const { id, other } = await sharedDocument();
+    await revokeAccess(db, id, other);
+    const revoked = serverGrant({
+      resource_id: id,
+      principal_id: other,
+      revoked_at: '2026-12-02T09:00:00Z',
+    });
+
+    // The server looks at the document first, and that is in Trash by now.
+    await push((e) => rejectedResult(e, 'trashed', revoked));
+
+    expect(await changes()).toEqual([]);
+  });
+
+  it('a revoke of someone the server has no grant for is not recorded', async () => {
+    const { id } = await sharedDocument();
+    const added = uuidv7();
+    await shareDocument(db, id, added, 'viewer');
+    await revokeAccess(db, id, added);
+
+    await push((e) => rejectedResult(e, 'trashed', null));
+
+    expect((await changes()).map((c) => c.op)).toEqual(['grant.set']);
+  });
+
+  it('a role or transfer already made on another device is not recorded', async () => {
+    const { id, other } = await sharedDocument();
+    await shareDocument(db, id, other, 'viewer');
+    await transferOwnership(db, id, other);
+
+    await push((e) =>
+      rejectedResult(
+        e,
+        'forbidden',
+        serverGrant({
+          resource_id: id,
+          principal_id: other,
+          role: e.op === 'grant.set' ? 'viewer' : 'owner',
+        }),
+      ),
+    );
+
+    expect(await changes()).toEqual([]);
+  });
+
+  it('a role given again to someone revoked meanwhile is recorded', async () => {
+    const { id, other } = await sharedDocument();
+    await shareDocument(db, id, other, 'editor');
+    const revoked = serverGrant({
+      resource_id: id,
+      principal_id: other,
+      role: 'editor',
+      revoked_at: '2026-12-02T09:00:00Z',
+    });
+
+    await push((e) => rejectedResult(e, 'trashed', revoked));
+
+    expect(await changes()).toMatchObject([{ op: 'grant.set' }]);
+  });
+
   it('a forbidden revoke is recorded, and the grant is live', async () => {
     const { id, other } = await sharedDocument();
     await revokeAccess(db, id, other);
@@ -200,6 +261,15 @@ describe('recording a rejection', () => {
       { op: 'userState.set', documentId: id, payload: { starred: true } },
     ]);
     expect(await db.documentUserState.get([userId, id])).toBeUndefined();
+  });
+
+  it('a star the server has no document for is recorded, if it once had it', async () => {
+    const { id } = await sharedDocument();
+    await setStarred(db, id, true);
+
+    await push((e) => rejectedResult(e, 'not_found', null));
+
+    expect(await changes()).toMatchObject([{ op: 'userState.set', reason: 'not_found' }]);
   });
 
   it('an open is not recorded', async () => {

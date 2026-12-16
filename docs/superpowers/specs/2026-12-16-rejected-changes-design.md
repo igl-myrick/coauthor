@@ -89,14 +89,15 @@ So a pulled or pushed row no longer has a `conflict` to preserve, and a rejected
 
 **Not recorded (call):**
 
-| Rejected change                                                         | Why                                                                                            |
-| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `userState.touch`, any reason                                           | The user only opened a document.                                                               |
-| `document.trash`, `trashed`                                             | It is in Trash, as they wanted.                                                                |
-| `grant.revoke`, `not_found`                                             | That person has no access, as they wanted.                                                     |
-| Any change whose document is removed from the device by the same result | The user lost access or it was purged (spec §2), so there is nothing left to attach it to.     |
-| `document.*` or `userState.*`, `not_found`, while `version` is 0        | The server never had the document. The rejected create covers it, and its values stay (below). |
-| Any change but a purge or leave, when the document isn't on this device | Discarded or removed while the change was being sent.                                          |
+| Rejected change                                                          | Why                                                                                            |
+| ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| `userState.touch`, any reason                                            | The user only opened a document.                                                               |
+| `document.trash`, `trashed`                                              | It is in Trash, as they wanted.                                                                |
+| `grant.revoke`, when the returned grant is missing or revoked            | That person has no access, as they wanted.                                                     |
+| `grant.set` or a transfer, when the returned grant already has that role | Another device had already done it.                                                            |
+| Any change whose document is removed from the device by the same result  | The user lost access or it was purged (spec §2), so there is nothing left to attach it to.     |
+| `document.*` or `userState.*`, `not_found`, while `version` is 0         | The server never had the document. The rejected create covers it, and its values stay (below). |
+| Any change but a purge or leave, when the document isn't on this device  | Discarded or removed while the change was being sent.                                          |
 
 **Removing a document from the device** (`removeDocumentLocally`) deletes its rejected changes too.
 

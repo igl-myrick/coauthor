@@ -333,9 +333,10 @@ describe('upgrades', () => {
       { ...toCamelKeys(grantRow(uuidv7(), renamed, userId)), ...conflict('forbidden') },
       { ...toCamelKeys(grantRow(uuidv7(), created, userId)), ...conflict('invalid') },
     ]);
-    await old
-      .table('documentUserState')
-      .add({ userId, documentId: renamed, starred: true, ...conflict('trashed') });
+    await old.table('documentUserState').bulkAdd([
+      { userId, documentId: renamed, starred: true, ...conflict('trashed') },
+      { userId, documentId: created, starred: true, ...conflict('not_found') },
+    ]);
     await old.table('syncMeta').bulkAdd([
       { key: 'userId', value: userId },
       { key: 'restoreConflicts', value: [{ documentId: uuidv7(), reason: 'owner_rule' }] },
@@ -358,6 +359,10 @@ describe('upgrades', () => {
       const state = await upgraded.documentUserState.get([userId, renamed]);
       expect(state).toMatchObject({ starred: true, syncState: 'synced' });
       expect(state).not.toHaveProperty('conflictReason');
+      expect(await upgraded.documentUserState.get([userId, created])).toMatchObject({
+        starred: true,
+        syncState: 'pending',
+      });
       expect(await upgraded.syncMeta.toCollection().primaryKeys()).toEqual(['userId']);
       expect(await upgraded.contents.count()).toBe(2);
       expect(await upgraded.rejectedChanges.count()).toBe(0);
