@@ -366,6 +366,104 @@ test.each([
   },
 );
 
+describe('recording opens for Recent', () => {
+  const openedAt = async (id: Uuid) =>
+    (await db.documentUserState.get([userId, id]))?.lastOpenedAt ?? null;
+  const touches = async () =>
+    (await db.outbox.toArray()).filter((entry) => entry.op === 'userState.touch');
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  test('opening a document records it', async () => {
+    const document = await sharedDocument('viewer');
+    renderApp(db, path(document.id));
+
+    await waitFor(async () => {
+      expect(await openedAt(document.id)).not.toBeNull();
+    });
+    expect((await touches()).map((entry) => entry.entityId)).toEqual([document.id]);
+  });
+
+  test('each document opened is recorded', async () => {
+    const first = await sharedDocument('editor', 'First');
+    const second = await sharedDocument('editor', 'Second');
+    const { router } = renderApp(db, path(first.id));
+    await editorArea('First');
+    await waitFor(async () => {
+      expect(await openedAt(first.id)).not.toBeNull();
+    });
+    expect(await openedAt(second.id)).toBeNull();
+
+    await act(() =>
+      router.navigate({ to: '/documents/$documentId', params: { documentId: second.id } }),
+    );
+    await waitFor(async () => {
+      expect(await openedAt(second.id)).not.toBeNull();
+    });
+  });
+
+  test("a layout change or a new role doesn't record again", async () => {
+    const media = installMatchMedia(false, 1280);
+    const document = await sharedDocument('editor');
+    renderApp(db, path(document.id));
+    const area = await editorArea('Notes');
+    await waitFor(async () => {
+      expect(await openedAt(document.id)).not.toBeNull();
+    });
+    await db.outbox.clear();
+
+    act(() => {
+      media.setWidth(375);
+    });
+    await act(() =>
+      db.accessGrants.update(['document', document.id, 'user', userId], { role: 'viewer' }),
+    );
+    await waitFor(() => {
+      expect(area.getAttribute('contenteditable')).toBe('false');
+    });
+    expect(await touches()).toEqual([]);
+  });
+
+  test('a trashed or missing document records nothing', async () => {
+    const deleted = { deletedAt: '2026-12-02T09:00:00.000Z', deletedBy: userId };
+    const owned = await putDocument(db, { ...deleted, title: 'Mine' });
+    await putGrant(db, owned.id, userId, 'owner');
+    const theirs = await putDocument(db, deleted);
+    await putGrant(db, theirs.id, uuidv7(), 'owner');
+    await putGrant(db, theirs.id, userId, 'editor');
+    const { router } = renderApp(db, path(owned.id));
+    await editorArea('Mine');
+
+    for (const [documentId, message] of [
+      [theirs.id, 'This document is in Trash.'],
+      [uuidv7(), "This document isn't on this device."],
+    ] as const) {
+      await act(() => router.navigate({ to: '/documents/$documentId', params: { documentId } }));
+      expect(await screen.findByText(message)).toBeDefined();
+    }
+    expect(await db.documentUserState.count()).toBe(0);
+    expect(await touches()).toEqual([]);
+  });
+
+  test("a failed record doesn't get in the way", async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(db.documentUserState, 'put').mockRejectedValue(new Error('disk full'));
+    const document = await sharedDocument('editor');
+    renderApp(db, path(document.id));
+
+    const area = await editorArea('Notes');
+    await waitFor(() => {
+      expect(area.getAttribute('contenteditable')).toBe('true');
+    });
+    await waitFor(() => {
+      expect(warn).toHaveBeenCalledWith('Recording an opened document failed', expect.anything());
+    });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
 describe('a failed save on this device', () => {
   // Leaving the document while it can't upload drops the unsaved changes, so both say stay.
   const NOT_SAVED_OFFLINE =

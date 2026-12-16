@@ -39,7 +39,8 @@ test("the rail's New document creates and opens the document", async () => {
     expect(router.state.location.pathname).toBe(`/documents/${document?.id}`);
   });
   expect(document?.title).toBe('');
-  const outbox = await db.outbox.toArray();
+  // Besides the open it records (task 4.7), which may not be written yet.
+  const outbox = (await db.outbox.toArray()).filter((entry) => entry.op !== 'userState.touch');
   expect(outbox.map((entry) => entry.op)).toEqual(['document.create']);
   const grants = await db.accessGrants.toArray();
   expect(grants.map((grant) => [grant.principalId, grant.role])).toEqual([[userId, 'owner']]);

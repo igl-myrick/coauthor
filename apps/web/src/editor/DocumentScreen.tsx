@@ -17,6 +17,7 @@ import { TitleField } from './TitleField';
 import { Toolbar } from './Toolbar';
 import { useContentLease } from './use-content-lease';
 import { usePresencePeople } from './use-presence-people';
+import { useRecordOpened } from './use-record-opened';
 import './DocumentScreen.css';
 
 const SKELETON_WIDTHS = ['92%', '100%', '85%', '96%', '60%'];
@@ -50,6 +51,7 @@ export function DocumentScreen({
 }) {
   const lease = useContentLease(content, document.id, userId);
   const { connection, setOnServer } = lease;
+  useRecordOpened(db, document.id);
   const appOutdated = useIsOutdated(outdatedStore);
   const online = useOnline();
   const [contentError, setContentError] = useState(false);
