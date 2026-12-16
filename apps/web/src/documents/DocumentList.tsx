@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router';
 import { FileText, Star } from 'lucide-react';
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { ItemRow } from '../list/ItemRow';
 import { AvatarStack } from '../people/AvatarStack';
 import { formatLastEdited } from '../list/last-edited';
@@ -8,9 +8,10 @@ import { ListEmpty } from '../list/ListEmpty';
 import { ListSkeleton } from '../list/ListSkeleton';
 import { useLayout } from '../shell/layout';
 import { displayTitle } from './display-title';
-import { matchDocuments, type DocumentListResult } from './document-list';
+import { matchDocuments, type DocumentListItem, type DocumentListResult } from './document-list';
 import { DOCUMENT_LISTS, type ListName } from './document-lists';
 import { DocumentRowMenu } from './DocumentRowMenu';
+import type { RowAction } from './use-row-actions';
 import './DocumentList.css';
 
 /**
@@ -22,11 +23,17 @@ export function DocumentList({
   result,
   query,
   emptyAction,
+  onAction,
+  listRef,
 }: {
   list: ListName;
   result: DocumentListResult | undefined;
   query: string;
   emptyAction?: ReactNode;
+  /** A row's star or archive was chosen. */
+  onAction: (action: RowAction, item: DocumentListItem) => void;
+  /** The list of rows, while there are any. */
+  listRef?: Ref<HTMLUListElement>;
 }) {
   const layout = useLayout();
   const wide = layout !== 'phone';
@@ -72,7 +79,7 @@ export function DocumentList({
               <span />
             </div>
           )}
-          <ul className="document-list-rows" aria-label={title}>
+          <ul ref={listRef} className="document-list-rows" aria-label={title}>
             {shown.map((item) => (
               <ItemRow
                 key={item.id}
@@ -103,7 +110,7 @@ export function DocumentList({
                   ),
                 }}
                 collaborators={<AvatarStack people={item.collaborators} />}
-                menu={<DocumentRowMenu item={item} />}
+                menu={<DocumentRowMenu item={item} onAction={onAction} />}
               />
             ))}
           </ul>

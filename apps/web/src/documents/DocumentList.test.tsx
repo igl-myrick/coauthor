@@ -6,7 +6,7 @@ import {
   RouterProvider,
 } from '@tanstack/react-router';
 import { render, screen } from '@testing-library/react';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import type { DocumentListItem } from './document-list';
 import type { ListName } from './document-lists';
 import { DocumentList } from './DocumentList';
@@ -16,7 +16,7 @@ import { UiStoreProvider } from '../UiStoreProvider';
 async function renderList(list: ListName, items: DocumentListItem[] | undefined, query = '') {
   const result = items === undefined ? undefined : { items, hasArchived: false };
   const rootRoute = createRootRoute({
-    component: () => <DocumentList list={list} result={result} query={query} />,
+    component: () => <DocumentList list={list} result={result} query={query} onAction={vi.fn()} />,
   });
   const router = createRouter({
     routeTree: rootRoute,
