@@ -94,7 +94,6 @@ export function useInvites({
   }, [people, documentSynced, reload]);
 
   const withAccess = collaborators
-    .filter((entry) => entry.syncState !== 'conflict')
     .map((entry) => entry.email ?? standIns.get(entry.principalId)?.email)
     .filter((email) => email !== undefined);
   const hasAccess = (email: string) => withAccess.some((other) => sameEmail(other, email));

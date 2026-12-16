@@ -107,10 +107,6 @@
   font-size: 0.875rem;
 }
 
-.share-dialog-person-state[data-tone='danger'] {
-  color: var(--co-danger);
-}
-
 .share-dialog[data-layout='phone'] .share-dialog-search {
   flex-direction: column;
   align-items: stretch;

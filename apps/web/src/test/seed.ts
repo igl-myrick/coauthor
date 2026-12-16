@@ -1,6 +1,6 @@
 // Synced rows for tests, shaped like `packages/sync`'s own test seeds.
 import { uuidv7, type Role, type Uuid } from '@coauthor/shared';
-import type { DocumentRecord, LocalDatabase } from '@coauthor/sync';
+import type { DocumentRecord, LocalDatabase, RejectableOp, RejectedChange } from '@coauthor/sync';
 
 const SEEDED_AT = '2026-12-01T09:00:00.000Z';
 
@@ -51,5 +51,39 @@ export async function putGrant(
     version: 2,
     changeSeq: 11,
     syncState: 'synced',
+  });
+}
+
+/** A change to a document that the server rejected. Returns its `mutationId`. */
+export async function putRejectedChange<Op extends RejectableOp>(
+  db: LocalDatabase,
+  documentId: Uuid,
+  change: Pick<Extract<RejectedChange, { op: Op }>, 'op' | 'payload' | 'reason'> & {
+    changedAt?: string;
+  },
+): Promise<Uuid> {
+  const mutationId = uuidv7();
+  // The cast keeps `op` paired with its payload, which TypeScript cannot follow here.
+  await db.rejectedChanges.put({
+    mutationId,
+    documentId,
+    changedAt: SEEDED_AT,
+    ...change,
+  } as unknown as RejectedChange);
+  return mutationId;
+}
+
+/** A rejected rename: the plainest rejected change. Returns its `mutationId`. */
+export function putRejectedRename(
+  db: LocalDatabase,
+  documentId: Uuid,
+  title: string,
+  changedAt?: string,
+): Promise<Uuid> {
+  return putRejectedChange(db, documentId, {
+    op: 'document.update',
+    payload: { id: documentId, patch: { title } },
+    reason: 'forbidden',
+    ...(changedAt === undefined ? {} : { changedAt }),
   });
 }

@@ -145,15 +145,12 @@ test('without profile or stand-in: Unknown user', async () => {
   });
 });
 
-test('Waiting to sync and Not saved', async () => {
-  const [ben, cara] = [uuidv7(), uuidv7()];
+test('Waiting to sync', async () => {
+  const ben = uuidv7();
   await profile(ben, 'Ben');
-  await profile(cara, 'Cara');
   await grant(ben, 'editor', { syncState: 'pending' });
-  await grant(cara, 'viewer', { syncState: 'conflict', conflictReason: 'invalid' });
   await open();
   await waitFor(() => {
     expect(within(rowOf('Ben')).getByText('Waiting to sync')).toBeTruthy();
   });
-  expect(within(rowOf('Cara')).getByText('Not saved')).toBeTruthy();
 });

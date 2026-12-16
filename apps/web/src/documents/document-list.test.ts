@@ -215,15 +215,14 @@ test('an item carries its id, title and last edited', async () => {
   ]);
 });
 
-test('collaborators exclude the owner, revoked and rejected grants', async () => {
+test('collaborators exclude the owner and revoked grants', async () => {
   const id = await pulledDocument();
-  const [ben, ana, gone, revoked, rejected] = [uuidv7(), uuidv7(), uuidv7(), uuidv7(), uuidv7()];
+  const [ben, ana, gone, revoked] = [uuidv7(), uuidv7(), uuidv7(), uuidv7()];
   await ownerGrant(id, me);
   await ownerGrant(id, ben, { role: 'editor' });
   await ownerGrant(id, ana, { role: 'viewer' });
   await ownerGrant(id, gone, { role: 'viewer' });
   await ownerGrant(id, revoked, { role: 'editor', revokedAt: ago(HOUR) });
-  await ownerGrant(id, rejected, { role: 'editor', syncState: 'conflict' });
   await profile(ben, { displayName: 'Ben' });
   await profile(ana, { displayName: 'Ana', avatarUrl: 'https://a.example/a.png' });
 
@@ -294,18 +293,6 @@ test("Shared with you holds documents the user doesn't own", async () => {
   await ownerGrant(await pulledDocument({ title: 'No grant', ...at(5) }), uuidv7());
 
   expect(await titlesIn('shared')).toEqual(['Editing', 'Viewing']);
-});
-
-test('Shared with you keeps a document whose own grant is in conflict', async () => {
-  // A rejected leave: the user still has access.
-  const id = await pulledDocument({ title: 'Stayed' });
-  await ownerGrant(id, me, {
-    role: 'editor',
-    syncState: 'conflict',
-    conflictReason: 'forbidden',
-  });
-
-  expect(await titlesIn('shared')).toEqual(['Stayed']);
 });
 
 test('an archived document shows only in Archived, and unarchiving brings the star back', async () => {

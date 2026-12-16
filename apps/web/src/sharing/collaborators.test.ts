@@ -60,24 +60,16 @@ async function profile(id: Uuid, displayName: string, overrides: Partial<Profile
   });
 }
 
-test('a revoked grant is not a collaborator; a rejected one is listed but is not a collaborator', async () => {
-  const [owner, revoked, rejected] = [uuidv7(), uuidv7(), uuidv7()];
+test('a revoked grant is not a collaborator, and is not listed', async () => {
+  const [owner, revoked] = [uuidv7(), uuidv7()];
   const ownerGrant = await grant(owner, 'owner');
   const revokedGrant = await grant(revoked, 'editor', { revokedAt: AT });
-  const rejectedGrant = await grant(rejected, 'viewer', {
-    syncState: 'conflict',
-    conflictReason: 'invalid',
-  });
 
   expect(isCollaboratorGrant(ownerGrant)).toBe(true);
   expect(isCollaboratorGrant(revokedGrant)).toBe(false);
-  expect(isCollaboratorGrant(rejectedGrant)).toBe(false);
 
   const entries = await readDocumentCollaborators(db, documentId);
-  expect(entries.map((e) => [e.principalId, e.syncState])).toEqual([
-    [owner, 'synced'],
-    [rejected, 'conflict'],
-  ]);
+  expect(entries.map((e) => [e.principalId, e.syncState])).toEqual([[owner, 'synced']]);
 });
 
 test('owner first, then by name, unknown last', async () => {

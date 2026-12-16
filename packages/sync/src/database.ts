@@ -13,7 +13,7 @@ import {
   type OutboxEntry,
   type ProfileRecord,
   type RejectedChange,
-  type SyncFields,
+  type DocumentSyncFields,
   type SyncMeta,
 } from './records';
 
@@ -61,7 +61,7 @@ export class LocalDatabase extends Dexie {
 async function clearOldConflicts(tx: Transaction): Promise<void> {
   const documents = tx.table<DocumentRecord, Uuid>('documents');
   const rejectedCreates = new Set<Uuid>();
-  const clear = (row: SyncFields, syncState: 'synced' | 'pending') => {
+  const clear = (row: DocumentSyncFields, syncState: 'synced' | 'pending') => {
     row.syncState = syncState;
     delete row.conflictReason;
   };

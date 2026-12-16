@@ -83,6 +83,17 @@ test('closes when the document is trashed, purged or removed', async () => {
   expect(dialog()).toBeNull();
 });
 
+test("closes when the server rejects the document's create", async () => {
+  const id = await createDocument(db, { title: 'Notes' });
+  const { uiStore } = renderApp(db, '/');
+  await openFor(uiStore, id);
+  await db.documents.update(id, { syncState: 'conflict', conflictReason: 'invalid' });
+  await waitFor(() => {
+    expect(uiStore.getState().shareDocumentId).toBeNull();
+  });
+  expect(dialog()).toBeNull();
+});
+
 test("stays open when the user's role changes", async () => {
   const id = await createDocument(db, { title: 'Notes' });
   const { uiStore } = renderApp(db, '/');

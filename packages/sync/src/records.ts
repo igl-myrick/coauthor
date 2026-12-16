@@ -15,15 +15,19 @@ import type {
   Uuid,
 } from '@coauthor/shared';
 
-export type SyncState = 'synced' | 'pending' | 'conflict';
+export type SyncState = 'synced' | 'pending';
+export type SyncFields = { syncState: SyncState };
 
 /**
  * `'conflict'` is only for a document whose create the server rejected, with the reason in
  * `conflictReason` (spec §6.3). Test for one with `isRejectedCreate`.
  */
-export type SyncFields = { syncState: SyncState; conflictReason?: RejectionReason };
+export type DocumentSyncFields = {
+  syncState: SyncState | 'conflict';
+  conflictReason?: RejectionReason;
+};
 
-export type DocumentRecord = CamelKeys<DocumentRow> & SyncFields;
+export type DocumentRecord = CamelKeys<DocumentRow> & DocumentSyncFields;
 export type AccessGrantRecord = CamelKeys<AccessGrantRow> & SyncFields;
 export type DocumentUserStateRecord = CamelKeys<DocumentUserStateRow> & SyncFields;
 

@@ -64,7 +64,6 @@ export async function readDocumentList(
   for (const grant of grants) {
     if (grant.principalType !== 'user' || grant.revokedAt !== null) continue;
     if (grant.role === 'owner') {
-      // The owner keeps their name even while their grant is rejected (a rejected create).
       ownerOf.set(grant.resourceId, grant.principalId);
     } else if (isCollaboratorGrant(grant)) {
       othersOf.set(grant.resourceId, [...(othersOf.get(grant.resourceId) ?? []), grant]);
@@ -117,7 +116,6 @@ async function readCandidates(db: LocalDatabase, userId: Uuid): Promise<ListCand
   const documents = await db.documents.filter((document) => document.purgedAt === null).toArray();
   const states = await db.documentUserState.where('userId').equals(userId).toArray();
   const stateOf = new Map(states.map((state) => [state.documentId, state]));
-  // A grant in conflict counts: a rejected leave means the user still has access.
   const grants = await db.accessGrants.where('principalId').equals(userId).toArray();
   const roleOf = new Map<Uuid, Role>();
   for (const grant of grants) {

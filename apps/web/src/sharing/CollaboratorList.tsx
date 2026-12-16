@@ -8,8 +8,8 @@ import { ROLE_LABELS } from './role-words';
 /**
  * The share dialog's "People with access": every unrevoked grant, the owner first. A person
  * just added here shows their search result's name until their profile reaches the device.
- * With `manage` (the owner), every row but the owner's and a rejected one gets a role menu
- * and a "⋯" menu; otherwise roles show as text.
+ * With `manage` (the owner), every row but the owner's gets a role menu and a "⋯" menu;
+ * otherwise roles show as text.
  */
 export function CollaboratorList({
   userId,
@@ -58,7 +58,7 @@ export function CollaboratorList({
           const name =
             entry.principalId === userId ? 'You' : (person?.displayName ?? 'Unknown user');
           const { role } = entry;
-          const managed = manage !== null && role !== 'owner' && entry.syncState !== 'conflict';
+          const managed = manage !== null && role !== 'owner';
           const place = managed ? position++ : -1;
           return (
             <li
@@ -72,11 +72,6 @@ export function CollaboratorList({
                 {email !== null && <span className="share-dialog-person-email">{email}</span>}
                 {entry.syncState === 'pending' && (
                   <span className="share-dialog-person-state">Waiting to sync</span>
-                )}
-                {entry.syncState === 'conflict' && (
-                  <span className="share-dialog-person-state" data-tone="danger">
-                    Not saved
-                  </span>
                 )}
               </span>
               {managed ? (

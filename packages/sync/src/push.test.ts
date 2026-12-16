@@ -424,8 +424,6 @@ describe('protected and stale rows', () => {
       principalId: third,
       role: 'viewer',
       version: 6,
-      syncState: 'conflict',
-      conflictReason: 'forbidden',
     });
     await shareDocument(db, id, third, 'editor');
 
@@ -444,7 +442,6 @@ describe('protected and stale rows', () => {
 
     const after = await db.accessGrants.get(['document', id, 'user', third]);
     expect(after).toMatchObject({ role: 'editor', version: 6, syncState: 'synced' });
-    expect(after).not.toHaveProperty('conflictReason');
   });
 
   it('a conflict an old version left goes with the next result', async () => {

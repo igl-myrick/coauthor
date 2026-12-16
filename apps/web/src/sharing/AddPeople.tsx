@@ -73,7 +73,7 @@ export function AddPeople({
   const searching = useDelayedFlag(search.status === 'loading' || search.stale, SEARCHING_AFTER_MS);
   const fieldId = useId();
   const disabled = search.availability !== 'available';
-  const stateOf = new Map(collaborators.map((entry) => [entry.principalId, entry.syncState]));
+  const withAccess = new Set(collaborators.map((entry) => entry.principalId));
 
   // Disabling the field under the user's focus would drop focus to the page: keep it in the
   // dialog instead.
@@ -193,7 +193,6 @@ export function AddPeople({
           data-stale={search.stale ? '' : undefined}
         >
           {search.results.map((person) => {
-            const state = stateOf.get(person.id);
             return (
               <li key={person.id} className="share-dialog-person">
                 <Avatar person={person} size="medium" />
@@ -201,7 +200,7 @@ export function AddPeople({
                   <span className="share-dialog-person-name">{person.displayName}</span>
                   <span className="share-dialog-person-email">{person.email}</span>
                 </span>
-                {state === undefined ? (
+                {!withAccess.has(person.id) ? (
                   <Menu
                     label={`Add ${person.displayName} as`}
                     buttonLabel={`Add ${person.displayName}`}
@@ -225,10 +224,6 @@ export function AddPeople({
                       },
                     }))}
                   />
-                ) : state === 'conflict' ? (
-                  <span className="share-dialog-person-state" data-tone="danger">
-                    Not saved
-                  </span>
                 ) : (
                   <span className="share-dialog-person-state">Has access</span>
                 )}
