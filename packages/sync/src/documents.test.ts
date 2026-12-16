@@ -178,17 +178,24 @@ describe('document updates', () => {
     ]);
   });
 
-  it('keeps a conflict row in conflict', async () => {
+  it('keeps a rejected create in conflict', async () => {
+    const conflict = { syncState: 'conflict', conflictReason: 'invalid' } as const;
+    const doc = await seedDocument(db, { ...conflict, version: 0 });
+
+    await renameDocument(db, doc.id, 'Renamed');
+
+    expect(await db.documents.get(doc.id)).toMatchObject({ title: 'Renamed', ...conflict });
+    expect(await db.outbox.count()).toBe(1);
+  });
+
+  it('clears a conflict left on a document the server has', async () => {
     const doc = await seedDocument(db, { syncState: 'conflict', conflictReason: 'forbidden' });
 
     await renameDocument(db, doc.id, 'Renamed');
 
-    expect(await db.documents.get(doc.id)).toMatchObject({
-      title: 'Renamed',
-      syncState: 'conflict',
-      conflictReason: 'forbidden',
-    });
-    expect(await db.outbox.count()).toBe(1);
+    const row = await db.documents.get(doc.id);
+    expect(row).toMatchObject({ title: 'Renamed', syncState: 'pending' });
+    expect(row).not.toHaveProperty('conflictReason');
   });
 
   it.each([

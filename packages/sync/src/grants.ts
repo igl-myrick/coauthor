@@ -56,7 +56,7 @@ export function shareDocument(
       sourceLinkId: null,
       grantedBy: userId,
       updatedAt: now,
-      ...pending(existing),
+      ...pending(),
     });
     await enqueue(
       db,
@@ -79,7 +79,7 @@ export function revokeAccess(db: LocalDatabase, id: Uuid, principalId: Uuid): Pr
     await loadDocument(db, id);
     const grant = await loadGrant(db, id, principalId);
 
-    await db.accessGrants.put({ ...grant, revokedAt: now, updatedAt: now, ...pending(grant) });
+    await db.accessGrants.put({ ...grant, revokedAt: now, updatedAt: now, ...pending() });
     await enqueue(
       db,
       {
@@ -106,13 +106,13 @@ export function transferOwnership(db: LocalDatabase, id: Uuid, toPrincipalId: Uu
     const own = await loadGrant(db, id, userId);
     const target = await loadGrant(db, id, toPrincipalId);
 
-    await db.accessGrants.put({ ...own, role: 'editor', updatedAt: now, ...pending(own) });
+    await db.accessGrants.put({ ...own, role: 'editor', updatedAt: now, ...pending() });
     await db.accessGrants.put({
       ...target,
       role: 'owner',
       sourceLinkId: null,
       updatedAt: now,
-      ...pending(target),
+      ...pending(),
     });
     await enqueue(
       db,

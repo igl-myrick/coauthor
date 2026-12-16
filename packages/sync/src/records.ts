@@ -17,7 +17,10 @@ import type {
 
 export type SyncState = 'synced' | 'pending' | 'conflict';
 
-/** `conflictReason` is set only while `syncState` is `'conflict'` (spec §6.3). */
+/**
+ * `'conflict'` is only for a document whose create the server rejected, with the reason in
+ * `conflictReason` (spec §6.3). Test for one with `isRejectedCreate`.
+ */
 export type SyncFields = { syncState: SyncState; conflictReason?: RejectionReason };
 
 export type DocumentRecord = CamelKeys<DocumentRow> & SyncFields;
@@ -49,14 +52,38 @@ export type OutboxEntry = {
   };
 }[MutationOp];
 
-/** A document a rejected purge or leave brings back; the pull that returns it marks it `conflict`. */
-export type RestoreConflict = { documentId: Uuid; reason: RejectionReason };
+/**
+ * An op whose rejection can be recorded. A rejected create is its document, and an open
+ * the server rejected lost nothing.
+ */
+export type RejectableOp = Exclude<MutationOp, 'document.create' | 'userState.touch'>;
 
-/** The sync cursor, the signed-in user the database belongs to (spec §5), and pending restores. */
-export type SyncMeta =
-  | { key: 'cursor'; value: number }
-  | { key: 'userId'; value: Uuid }
-  | { key: 'restoreConflicts'; value: RestoreConflict[] };
+/** A change the server rejected, until the user dismisses it (spec §6.3), typed per op. */
+export type RejectedChange = {
+  [Op in RejectableOp]: {
+    mutationId: Uuid;
+    documentId: Uuid;
+    op: Op;
+    payload: MutationPayloads[Op];
+    reason: RejectionReason;
+    /** When the user made it: its outbox entry's `createdAt`. */
+    changedAt: Timestamp;
+  };
+}[RejectableOp];
+
+/**
+ * Whether the server rejected this document's create, so it has never had it. A local
+ * create starts at version 0 and a server row at 1. `conflict` alone isn't enough: an
+ * older version of the app put it on documents the server has.
+ */
+export function isRejectedCreate(
+  document: Pick<DocumentRecord, 'syncState' | 'version'> | null | undefined,
+): boolean {
+  return document?.syncState === 'conflict' && document.version === 0;
+}
+
+/** The sync cursor, and the signed-in user the database belongs to (spec §5). */
+export type SyncMeta = { key: 'cursor'; value: number } | { key: 'userId'; value: Uuid };
 
 /** A grant's local key: the server's unique (resource, principal), not its `id` (spec §5). */
 export type AccessGrantKey = [

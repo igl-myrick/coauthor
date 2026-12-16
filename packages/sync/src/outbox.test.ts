@@ -5,7 +5,7 @@ import { currentUserId, pending } from './context';
 import { createLocalDatabase, type LocalDatabase } from './database';
 import { NotSignedInError } from './errors';
 import { enqueue, type NewEntry } from './outbox';
-import { outboxEntries } from './testing';
+import { outboxEntries, seedDocument } from './testing';
 
 const NOW = '2026-12-06T10:00:00.000Z';
 const at = (ms: number) => new Date(Date.parse(NOW) + ms).toISOString();
@@ -160,12 +160,14 @@ describe('enqueue', () => {
 });
 
 describe('context', () => {
-  it('pending keeps a conflict', () => {
+  it('pending keeps a rejected create', async () => {
     expect(pending()).toEqual({ syncState: 'pending' });
-    expect(pending({ syncState: 'synced' })).toEqual({ syncState: 'pending' });
-    expect(pending({ syncState: 'conflict', conflictReason: 'forbidden' })).toEqual({
-      syncState: 'conflict',
-      conflictReason: 'forbidden',
+    expect(pending(await seedDocument(db))).toEqual({ syncState: 'pending' });
+    const conflict = { syncState: 'conflict', conflictReason: 'invalid' } as const;
+    expect(pending(await seedDocument(db, { ...conflict, version: 0 }))).toEqual(conflict);
+    // The server has this one: an old version of the app left the conflict.
+    expect(pending(await seedDocument(db, { ...conflict, version: 3 }))).toEqual({
+      syncState: 'pending',
     });
   });
 
