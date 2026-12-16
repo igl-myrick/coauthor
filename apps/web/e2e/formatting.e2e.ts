@@ -126,6 +126,29 @@ test('turning a phone upright keeps an open panel over its backdrop', async ({ p
   await expect(panel).toHaveCount(0);
 });
 
+test('turning a phone upright keeps an open menu over its backdrop', async ({ page }) => {
+  await signIn(page, readUsers().ana);
+  await createDocument(page, 'Turned menu');
+  await page.setViewportSize({ width: 844, height: 390 });
+  const editor = editorOf(page, 'Turned menu');
+  await editor.click();
+  await page.keyboard.type('Quoted');
+  const toolbar = page.getByRole('toolbar', { name: 'Formatting' });
+  await toolbar.getByRole('button', { name: 'More' }).click();
+  const menu = page.getByRole('menu', { name: 'More' });
+  const item = (name: string) => menu.getByRole('menuitemcheckbox', { name });
+  await page.keyboard.press('ArrowDown');
+  await expect(item('Inline code')).toBeFocused();
+
+  await page.setViewportSize({ width: 390, height: 740 });
+  await expect(page.locator('.menu-popover')).toHaveAttribute('data-variant', 'sheet');
+  await expect(item('Inline code')).toBeFocused();
+  // Fails if the backdrop would take the click.
+  await item('Blockquote').click({ timeout: 5000 });
+  await expect(menu).toHaveCount(0);
+  await expect(editor.locator('blockquote')).toHaveText('Quoted');
+});
+
 test('on a tablet the More menu and the link panel fit inside the window', async ({ page }) => {
   await signIn(page, readUsers().ana);
   await createDocument(page, 'Tablet formatting');

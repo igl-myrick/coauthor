@@ -302,11 +302,14 @@ export function Menu({
       >
         {button}
       </button>
-      {open && variant === 'sheet' && (
+      {open && (
         <div
           ref={backdropRef}
           className="menu-backdrop"
           aria-hidden="true"
+          // Rendered off phones too: shown later, when a tablet turns into a phone's width, it
+          // would cover the menu.
+          hidden={variant !== 'sheet'}
           popover={supportsPopover() ? 'manual' : undefined}
           // Focus stays in the menu until the click closes it.
           onMouseDown={(event) => {
