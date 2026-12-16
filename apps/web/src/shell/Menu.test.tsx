@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { createRef } from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { installMatchMedia } from '../test/match-media';
@@ -266,14 +266,52 @@ describe('the popover', () => {
     expect(popover().style.getPropertyValue('--menu-bottom')).toBe('210px');
   });
 
-  test('the phone sheet stays as it was, outside the top layer', () => {
+  test('the phone sheet opens in the top layer too, so its backdrop covers the top bar', () => {
     installMatchMedia(false, 375);
     renderMenu();
     fireEvent.click(menuButton());
 
     expect(popover().dataset.variant).toBe('sheet');
-    expect(popover().hasAttribute('popover')).toBe(false);
-    expect(showPopover).not.toHaveBeenCalled();
+    expect(popover().getAttribute('popover')).toBe('manual');
+    expect(showPopover).toHaveBeenCalledTimes(1);
+  });
+
+  test('turning the phone while the menu is open shows it only once', () => {
+    const media = installMatchMedia(false, 375);
+    renderMenu();
+    fireEvent.click(menuButton());
+    act(() => {
+      media.setWidth(1280);
+    });
+
+    expect(popover().dataset.variant).toBe('popover');
+    expect(popover().style.getPropertyValue('--menu-left')).not.toBe('');
+    // Showing a popover that already shows is an error in some browsers.
+    expect(showPopover).toHaveBeenCalledTimes(1);
+  });
+
+  // A 44 px button in a 400 px window.
+  test.each([
+    [100, 200, 'below'], // fits below
+    [300, 200, 'above'], // doesn't fit below; more room above
+    [150, 390, 'below'], // fits on neither side; more room below
+  ] as const)('auto: a button at %i with a %i px menu opens %s', (top, height, side) => {
+    render(
+      <Menu
+        label="Options"
+        button="Open"
+        placement="auto"
+        entries={[{ kind: 'item', label: 'One', onSelect: vi.fn() }]}
+      />,
+    );
+    placeButton(12, top);
+    vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(height);
+
+    fireEvent.click(menuButton());
+
+    expect(popover().dataset.placement).toBe(side);
+    const edge = side === 'below' ? ['--menu-top', top + 44] : ['--menu-bottom', 400 - top];
+    expect(popover().style.getPropertyValue(String(edge[0]))).toBe(`${edge[1]}px`);
   });
 });
 

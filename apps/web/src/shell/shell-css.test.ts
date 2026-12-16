@@ -48,6 +48,13 @@ test('the menu popover is placed against the window, not inside the rail', () =>
   expect(rule?.[1]).toMatch(/overflow-y:\s*auto/);
 });
 
+test("the phone's menu sheet spans the window, undoing the browser's popover centering", () => {
+  const rule = /\.menu-popover\[data-variant='sheet'\]\s*\{([^}]*)\}/.exec(menuCss);
+  expect(rule?.[1]).toMatch(/inset:\s*auto 0 0/);
+  expect(rule?.[1]).toMatch(/margin:\s*0/);
+  expect(rule?.[1]).toMatch(/width:\s*auto/);
+});
+
 test('every tooltip stays hidden after Escape dismisses it', () => {
   // A tooltip shows by undoing its visually-hidden clip; each such rule must step aside while
   // the shell is marked dismissed (AppShell, WCAG 1.4.13).

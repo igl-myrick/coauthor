@@ -33,6 +33,7 @@ export function DocumentRowMenu({ item }: { item: DocumentListItem }) {
       button={<Ellipsis size={18} strokeWidth={1.75} aria-hidden />}
       buttonClassName="btn btn-ghost btn-icon btn-sm"
       entries={entries}
+      placement="auto"
     />
   );
 }

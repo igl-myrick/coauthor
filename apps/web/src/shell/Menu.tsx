@@ -30,6 +30,9 @@ export type MenuEntry =
   /** Groups hold items, radios or checkboxes, not other groups. */
   | { kind: 'group'; label: string; entries: MenuEntry[] };
 
+/** Room a popover keeps free beside its button and at the window's edge, in px. */
+const PLACEMENT_GAPS = 16;
+
 type Selectable = Exclude<MenuEntry, { kind: 'group' }>;
 
 const ROLES = { item: 'menuitem', radio: 'menuitemradio', checkbox: 'menuitemcheckbox' } as const;
@@ -49,12 +52,14 @@ function selectables(entries: MenuEntry[]): Selectable[] {
 /**
  * A menu button and its menu (the WAI-ARIA menu button pattern, with roving focus as in
  * `PLY.md`). A popover above its button, or below it with `placement="below"` (the formatting
- * toolbar, under the document header); a bottom sheet on phones (design system §4.5).
+ * toolbar, under the document header), or with `placement="auto"` (list rows) below it when it
+ * fits there, else on the side with more room; a bottom sheet on phones (design system §4.5).
  *
- * The popover opens in the top layer (the Popover API, `popover="manual"`, so Escape and
+ * Both open in the top layer (the Popover API, `popover="manual"`, so Escape and
  * outside clicks stay this component's), placed from its button's position. No ancestor can
  * clip it there: the collapsed rail scrolls on a short window (Rail.css), and a menu inside
- * it was cut to the rail's width. Without the API, `position: fixed` still places it,
+ * it was cut to the rail's width. Nothing paints over it either: the sheet's backdrop covers
+ * the phone's top bar, even from inside a list row. Without the API, `position: fixed` still places it,
  * outside every scroll container but the window.
  */
 export function Menu({
@@ -81,7 +86,7 @@ export function Menu({
   header?: ReactNode;
   entries: MenuEntry[];
   /** Where the popover opens; on phones it is a bottom sheet either way. */
-  placement?: 'above' | 'below';
+  placement?: 'above' | 'below' | 'auto';
   /** Also given the button, so a toolbar can move focus to it. */
   buttonRef?: Ref<HTMLButtonElement>;
   /** The button's `tabIndex`, for a toolbar's roving focus. */
@@ -119,6 +124,13 @@ export function Menu({
   // state that follows a prop.
   if (buttonDisabled && active !== null) setActive(null);
 
+  // Before paint, and before the placing below, which measures it. Only on opening: a layout
+  // change keeps the same element, and showing it twice is an error in some browsers.
+  useLayoutEffect(() => {
+    const popover = popoverRef.current;
+    if (open && popover?.hasAttribute('popover') === true) popover.showPopover();
+  }, [open]);
+
   // Before paint, so the popover never shows at the window's corner first.
   useLayoutEffect(() => {
     const popover = popoverRef.current;
@@ -128,11 +140,14 @@ export function Menu({
       if (button === undefined) return;
       // Kept inside the window: the toolbar's "More" sits near its right edge.
       popover.style.setProperty('--menu-left', `${fitLeft(button.left, popover.offsetWidth)}px`);
-      if (placement === 'below') popover.style.setProperty('--menu-top', `${button.bottom}px`);
+      const roomBelow = window.innerHeight - button.bottom;
+      const fitsBelow = popover.scrollHeight + PLACEMENT_GAPS <= roomBelow;
+      const auto = fitsBelow || roomBelow >= button.top ? 'below' : 'above';
+      const side = placement === 'auto' ? auto : placement;
+      popover.dataset.placement = side;
+      if (side === 'below') popover.style.setProperty('--menu-top', `${button.bottom}px`);
       else popover.style.setProperty('--menu-bottom', `${window.innerHeight - button.top}px`);
     };
-    // Shown first, so place() can measure its width.
-    if (popover.hasAttribute('popover')) popover.showPopover();
     place();
     // Capture: the rail's own scrolling moves the button too.
     window.addEventListener('resize', place);
@@ -284,8 +299,9 @@ export function Menu({
           ref={popoverRef}
           className="menu-popover"
           data-variant={variant}
-          data-placement={placement}
-          popover={variant === 'popover' && supportsPopover() ? 'manual' : undefined}
+          // 'auto' is settled when the popover is placed, above.
+          data-placement={placement === 'auto' ? undefined : placement}
+          popover={supportsPopover() ? 'manual' : undefined}
         >
           {header}
           <div id={menuId} role="menu" aria-label={label}>
