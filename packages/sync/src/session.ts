@@ -27,7 +27,9 @@ function metadataTables(db: LocalDatabase) {
 
 /** Clears every table. Content goes through `clearAllPersistence` (`CLAUDE.md`). */
 async function clearAll(db: LocalDatabase, options: ClearOptions): Promise<void> {
-  const unsynced = await db.outbox.count();
+  // A waiting open doesn't count: losing it loses only when a document was last opened, and
+  // opening one offline would otherwise block signing out (lists design).
+  const unsynced = await db.outbox.filter((entry) => entry.op !== 'userState.touch').count();
   if (unsynced > 0 && options.discardUnsynced !== true) {
     throw new UnsyncedChangesError(unsynced);
   }
