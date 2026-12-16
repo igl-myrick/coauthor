@@ -6,13 +6,15 @@ import {
   trashDocument,
   type AccessGrantRecord,
   type DocumentRecord,
+  type DocumentUserStateRecord,
   type LocalDatabase,
   type ProfileRecord,
 } from '@coauthor/sync';
 import { uuidv7, type Timestamp, type Uuid } from '@coauthor/shared';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { testDatabase } from '../test/render-app';
-import { readAllDocuments } from './all-documents';
+import { readDocumentList } from './document-list';
+import type { ListName } from './document-lists';
 
 let db: LocalDatabase;
 let me: Uuid;
@@ -89,7 +91,36 @@ async function profile(id: Uuid, overrides: Partial<ProfileRecord> = {}): Promis
   });
 }
 
-const titles = async () => (await readAllDocuments(db, me)).map((item) => item.title);
+const read = async (list: ListName = 'all') => (await readDocumentList(db, me, list)).items;
+const titlesIn = async (list: ListName) => (await read(list)).map((item) => item.title);
+const titles = () => titlesIn('all');
+
+const LISTS: ListName[] = ['all', 'recent', 'starred', 'shared', 'archived'];
+/** The lists that hold a document with this title. */
+const listsWith = async (title: string) => {
+  const found: ListName[] = [];
+  for (const list of LISTS) if ((await titlesIn(list)).includes(title)) found.push(list);
+  return found;
+};
+
+/** A personal state row as a pull writes it. */
+async function state(
+  documentId: Uuid,
+  overrides: Partial<DocumentUserStateRecord> = {},
+): Promise<void> {
+  await db.documentUserState.put({
+    userId: me,
+    documentId,
+    starred: false,
+    starredChangedAt: null,
+    archived: false,
+    archivedChangedAt: null,
+    lastOpenedAt: null,
+    changeSeq: 1,
+    syncState: 'synced',
+    ...overrides,
+  });
+}
 
 test('lists live documents, newest first', async () => {
   await createDocument(db, { title: 'First' });
@@ -129,7 +160,7 @@ test('sorts by time, not by string', async () => {
 test('owner is You for the signed-in user', async () => {
   await createDocument(db, { title: 'Mine' });
 
-  const [item] = await readAllDocuments(db, me);
+  const [item] = await read();
   expect(item?.ownerName).toBe('You');
 });
 
@@ -144,7 +175,7 @@ test('owner is Unknown user without a live profile or owner grant', async () => 
   await profile(grace);
   await profile(gone, { displayName: 'Former', email: null, deletedAt: ago(HOUR) });
 
-  const items = await readAllDocuments(db, me);
+  const items = await read();
   expect(items.map((item) => [item.title, item.ownerName])).toEqual([
     ['Grace', 'Grace Hopper'],
     ['Gone', 'Unknown user'],
@@ -161,14 +192,14 @@ test('a revoked owner grant is not the owner', async () => {
   await profile(before, { displayName: 'Previous owner' });
   await profile(grace);
 
-  const [item] = await readAllDocuments(db, me);
+  const [item] = await read();
   expect(item?.ownerName).toBe('Grace Hopper');
 });
 
 test('an item carries its id, title and last edited', async () => {
   const id = await pulledDocument({ title: 'Plan', contentEditedAt: '2026-12-08T10:00:00Z' });
 
-  expect(await readAllDocuments(db, me)).toEqual([
+  expect(await read()).toEqual([
     {
       id,
       title: 'Plan',
@@ -176,6 +207,9 @@ test('an item carries its id, title and last edited', async () => {
       lastEdited: '2026-12-08T10:00:00Z',
       isOwner: false,
       collaborators: [],
+      starred: false,
+      archived: false,
+      lastOpened: null,
     },
   ]);
 });
@@ -192,7 +226,7 @@ test('collaborators exclude the owner, revoked and rejected grants', async () =>
   await profile(ben, { displayName: 'Ben' });
   await profile(ana, { displayName: 'Ana', avatarUrl: 'https://a.example/a.png' });
 
-  const [item] = await readAllDocuments(db, me);
+  const [item] = await read();
   expect(item?.collaborators).toEqual([
     { id: ana, person: { id: ana, displayName: 'Ana', avatarUrl: 'https://a.example/a.png' } },
     { id: ben, person: { id: ben, displayName: 'Ben', avatarUrl: null } },
@@ -208,9 +242,119 @@ test("isOwner follows the user's own live grant", async () => {
   await ownerGrant(theirs, me, { role: 'editor' });
   await ownerGrant(lost, me, { revokedAt: ago(HOUR) });
 
-  const items = await readAllDocuments(db, me);
+  const items = await read();
   const owner = (title: string) => items.find((item) => item.title === title)?.isOwner;
   expect(owner('Mine')).toBe(true);
   expect(owner('Theirs')).toBe(false);
   expect(owner('Lost')).toBe(false);
+});
+
+test('Recent holds opened documents, last opened first', async () => {
+  const b = await pulledDocument({ title: 'B', contentEditedAt: ago(1000) });
+  const a = await pulledDocument({ title: 'A' });
+  await pulledDocument({ title: 'C' });
+  await state(a, { lastOpenedAt: ago(HOUR) });
+  await state(b, { lastOpenedAt: ago(2 * HOUR) });
+
+  expect(await titlesIn('recent')).toEqual(['A', 'B']);
+});
+
+test('Recent sorts by time, not by string', async () => {
+  const client = await pulledDocument({ title: 'Client' });
+  const server = await pulledDocument({ title: 'Server' });
+  await state(client, { lastOpenedAt: '2026-12-08T10:00:00Z' });
+  await state(server, { lastOpenedAt: '2026-12-08T10:00:00.5+00:00' });
+
+  expect(await titlesIn('recent')).toEqual(['Server', 'Client']);
+  expect((await read('recent'))[0]?.lastOpened).toBe('2026-12-08T10:00:00.5+00:00');
+});
+
+test('Starred holds starred documents, last edited first', async () => {
+  const old = await pulledDocument({ title: 'Old', contentEditedAt: ago(2 * HOUR) });
+  const recent = await pulledDocument({ title: 'New', contentEditedAt: ago(HOUR) });
+  const plain = await pulledDocument({ title: 'Plain' });
+  // Opened in the other order, which must not matter here.
+  await state(old, { starred: true, lastOpenedAt: ago(1000) });
+  await state(recent, { starred: true });
+  await state(plain);
+
+  expect(await titlesIn('starred')).toEqual(['New', 'Old']);
+});
+
+test("Shared with you holds documents the user doesn't own", async () => {
+  const at = (hours: number) => ({ createdAt: ago(hours * HOUR) });
+  await ownerGrant(await pulledDocument({ title: 'Mine', ...at(1) }), me);
+  await ownerGrant(await pulledDocument({ title: 'Editing', ...at(2) }), me, { role: 'editor' });
+  await ownerGrant(await pulledDocument({ title: 'Viewing', ...at(3) }), me, { role: 'viewer' });
+  await ownerGrant(await pulledDocument({ title: 'Lost', ...at(4) }), me, {
+    role: 'editor',
+    revokedAt: ago(HOUR),
+  });
+  await ownerGrant(await pulledDocument({ title: 'No grant', ...at(5) }), uuidv7());
+
+  expect(await titlesIn('shared')).toEqual(['Editing', 'Viewing']);
+});
+
+test('Shared with you keeps a document whose own grant is in conflict', async () => {
+  // A rejected leave: the user still has access.
+  const id = await pulledDocument({ title: 'Stayed' });
+  await ownerGrant(id, me, {
+    role: 'editor',
+    syncState: 'conflict',
+    conflictReason: 'forbidden',
+  });
+
+  expect(await titlesIn('shared')).toEqual(['Stayed']);
+});
+
+test('an archived document shows only in Archived, and unarchiving brings the star back', async () => {
+  const id = await pulledDocument({ title: 'Put away' });
+  await ownerGrant(id, me, { role: 'editor' });
+  await state(id, { starred: true, lastOpenedAt: ago(HOUR) });
+  expect(await listsWith('Put away')).toEqual(['all', 'recent', 'starred', 'shared']);
+
+  await setArchived(db, id, true);
+  expect(await listsWith('Put away')).toEqual(['archived']);
+  expect((await read('archived'))[0]).toMatchObject({ archived: true, starred: true });
+
+  await setArchived(db, id, false);
+  expect(await listsWith('Put away')).toEqual(['all', 'recent', 'starred', 'shared']);
+  expect((await read('starred'))[0]).toMatchObject({ archived: false, starred: true });
+});
+
+test.each([false, true])(
+  'no list holds a trashed or purged document (archived: %s)',
+  async (archived) => {
+    for (const gone of [{ deletedAt: ago(HOUR) }, { purgedAt: ago(HOUR) }]) {
+      const id = await pulledDocument({ title: 'Gone', ...gone });
+      await ownerGrant(id, me, { role: 'editor' });
+      await state(id, { starred: true, archived, lastOpenedAt: ago(HOUR) });
+    }
+
+    expect(await listsWith('Gone')).toEqual([]);
+  },
+);
+
+test('hasArchived counts live archived documents only', async () => {
+  const hasArchived = async () => (await readDocumentList(db, me, 'all')).hasArchived;
+  await pulledDocument();
+  expect(await hasArchived()).toBe(false);
+
+  await state(await pulledDocument({ deletedAt: ago(HOUR) }), { archived: true });
+  expect(await hasArchived()).toBe(false);
+
+  await state(await pulledDocument(), { archived: true });
+  expect(await hasArchived()).toBe(true);
+});
+
+test("another user's state is ignored", async () => {
+  const id = await pulledDocument({ title: 'Plain' });
+  await state(id, {
+    userId: uuidv7(),
+    starred: true,
+    archived: true,
+    lastOpenedAt: ago(HOUR),
+  });
+
+  expect(await listsWith('Plain')).toEqual(['all']);
 });

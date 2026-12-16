@@ -1,6 +1,6 @@
 import { createFileRoute, useRouteContext } from '@tanstack/react-router';
 import { useState } from 'react';
-import { useAllDocuments } from '../../documents/all-documents';
+import { useDocumentList } from '../../documents/document-list';
 import { DocumentList } from '../../documents/DocumentList';
 import { NewDocumentButton } from '../../documents/NewDocumentButton';
 import { ListHeading } from '../../list/ListHeading';
@@ -13,7 +13,7 @@ export const Route = createFileRoute('/_signed-in/')({
 /** The All documents list (design system §4.3), read live from the local database. */
 function AllDocuments() {
   const { db, userId } = useRouteContext({ from: '/_signed-in' });
-  const items = useAllDocuments(db, userId);
+  const items = useDocumentList(db, userId, 'all')?.items;
   const [query, setQuery] = useState('');
   // On phones New document is the list header's "+"; elsewhere it is in the rail.
   const phone = useLayout() === 'phone';

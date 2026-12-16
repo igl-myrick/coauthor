@@ -7,7 +7,7 @@ import { formatLastEdited } from '../list/last-edited';
 import { ListEmpty } from '../list/ListEmpty';
 import { ListSkeleton } from '../list/ListSkeleton';
 import { useLayout } from '../shell/layout';
-import type { DocumentListItem } from './all-documents';
+import type { DocumentListItem } from './document-list';
 import { displayTitle } from './display-title';
 import { DocumentRowMenu } from './DocumentRowMenu';
 import './DocumentList.css';

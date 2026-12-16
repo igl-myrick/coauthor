@@ -7,7 +7,7 @@ import {
 } from '@tanstack/react-router';
 import { render, screen } from '@testing-library/react';
 import { expect, test } from 'vitest';
-import type { DocumentListItem } from './all-documents';
+import type { DocumentListItem } from './document-list';
 import { DocumentList } from './DocumentList';
 import { UiStoreProvider } from '../UiStoreProvider';
 
@@ -36,6 +36,9 @@ const item = (title: string): DocumentListItem => ({
   lastEdited: null,
   isOwner: true,
   collaborators: [],
+  starred: false,
+  archived: false,
+  lastOpened: null,
 });
 
 test('loading is busy and shows no rows', async () => {

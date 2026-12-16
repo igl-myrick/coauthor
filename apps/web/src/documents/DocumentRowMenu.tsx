@@ -2,7 +2,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { Ellipsis } from 'lucide-react';
 import { Menu, type MenuEntry } from '../shell/Menu';
 import { useUiStore } from '../ui-store';
-import type { DocumentListItem } from './all-documents';
+import type { DocumentListItem } from './document-list';
 import { displayTitle } from './display-title';
 
 /** A list row's "⋯" menu: Open, and Share for the owner (design system §6, Item row). */
