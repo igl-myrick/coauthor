@@ -66,7 +66,12 @@ export function DocumentScreen({
   const trashed = document.deletedAt !== null;
   const bodyRef = useRef<HTMLDivElement>(null);
   const { spoken, announce } = useAnnouncement();
-  const { restore, failure } = useRestore({ db, document, announce, focusAfter: bodyRef });
+  const { restore, buttonRef, failure } = useRestore({
+    db,
+    document,
+    announce,
+    focusAfter: bodyRef,
+  });
 
   // The server has the document once its create has synced; connecting may start.
   const onServer = document.changeSeq !== null;
@@ -132,6 +137,7 @@ export function DocumentScreen({
             kind={kind}
             onUpdate={kind === 'outdated' ? update : undefined}
             onRestore={trashed && role === 'owner' ? restore : undefined}
+            restoreRef={buttonRef}
           />
         ))}
         {failure !== null && (

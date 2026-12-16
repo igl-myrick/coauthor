@@ -1,5 +1,5 @@
 import { restoreDocument, type DocumentRecord, type LocalDatabase } from '@coauthor/sync';
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefCallback, type RefObject } from 'react';
 import { displayTitle } from '../documents/display-title';
 
 /**
@@ -18,15 +18,31 @@ export function useRestore({
   announce: (text: string) => void;
   /** Takes focus once the banner's button has gone, if focus went with it. */
   focusAfter: RefObject<HTMLElement | null>;
-}): { restore: () => void; failure: string | null } {
+}): {
+  restore: () => void;
+  /** For the banner's button. */
+  buttonRef: RefCallback<HTMLButtonElement>;
+  failure: string | null;
+} {
   const [failure, setFailure] = useState<string | null>(null);
   // From the press until the row is live again, or the write fails.
   const restoring = useRef(false);
+  // Read as the button goes, while it can still have focus.
+  const tookFocus = useRef(false);
+  const buttonRef = useCallback((button: HTMLButtonElement) => {
+    tookFocus.current = false;
+    return () => {
+      tookFocus.current = window.document.activeElement === button;
+    };
+  }, []);
 
   const trashed = document.deletedAt !== null;
+  // However it was restored: here, or in another tab or on another device.
   useEffect(() => {
-    if (trashed || !restoring.current) return;
+    if (trashed) return;
     restoring.current = false;
+    if (!tookFocus.current) return;
+    tookFocus.current = false;
     const active = window.document.activeElement;
     if (active === null || active === window.document.body) focusAfter.current?.focus();
   }, [trashed, focusAfter]);
@@ -49,5 +65,5 @@ export function useRestore({
   };
 
   // Restored some other way since (another tab or device): nothing is left to try again.
-  return { restore, failure: trashed ? failure : null };
+  return { restore, buttonRef, failure: trashed ? failure : null };
 }

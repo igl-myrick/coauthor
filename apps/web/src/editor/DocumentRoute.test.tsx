@@ -302,6 +302,33 @@ test("a failed restore's message goes when the document is restored elsewhere", 
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
+test.each([
+  ['moves from the Restore button to the document', true],
+  ['stays where it is when the Restore button lacks it', false],
+])('when the document is restored elsewhere, focus %s', async (_label, onButton) => {
+  const { id } = await putDocument(db, {
+    title: 'Mine',
+    deletedAt: '2026-12-02T09:00:00.000Z',
+    deletedBy: userId,
+  });
+  await putGrant(db, id, userId, 'owner');
+  renderApp(db, path(id));
+  await editorArea('Mine');
+  if (onButton) screen.getByRole('button', { name: 'Restore' }).focus();
+  const before = window.document.activeElement;
+
+  await act(() => db.documents.update(id, { deletedAt: null, deletedBy: null }));
+
+  await waitFor(() => {
+    expect(bannerTexts()).toEqual([]);
+  });
+  if (onButton) {
+    expect(window.document.activeElement?.className).toBe('document-body');
+  } else {
+    expect(window.document.activeElement).toBe(before);
+  }
+});
+
 test('a document trashed in another tab locks while open', async () => {
   const id = await createDocument(db, { title: 'Mine' });
   renderApp(db, path(id));

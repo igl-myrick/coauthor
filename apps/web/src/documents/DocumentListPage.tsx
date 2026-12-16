@@ -14,8 +14,8 @@ import { needsConfirmation, useRowActions, type ConfirmedAction } from './use-ro
 
 /**
  * A document list's page (design system §4.3): its heading with a search of this list, and the
- * list, read live from the local database. It also runs what the
- * rows' menus offer, asking first where that is called for. Each list's route renders it with the list's name.
+ * list, read live from the local database. It also runs what the rows' menus offer, asking first
+ * where that is called for. Each list's route renders it with the list's name.
  */
 export function DocumentListPage({ list }: { list: ListName }) {
   const { db, userId, content } = useRouteContext({ from: '/_signed-in' });

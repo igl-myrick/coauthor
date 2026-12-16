@@ -1,4 +1,5 @@
 import { Eye, Lock, Trash2, TriangleAlert } from 'lucide-react';
+import type { Ref } from 'react';
 import './DocumentBanner.css';
 
 export type BannerKind =
@@ -29,17 +30,19 @@ const BANNERS = {
 /**
  * A banner for something that changes what the user can do here (design system §5). The
  * outdated banner carries the Update action when `onUpdate` is given, and the Trash banner
- * Restore when `onRestore` is. A failed save on this
- * device is an alert: it is unexpected, and changes can be lost if the document is closed.
+ * Restore when `onRestore` is. A failed save on this device is an alert: it is unexpected, and
+ * changes can be lost if the document is closed.
  */
 export function DocumentBanner({
   kind,
   onUpdate,
   onRestore,
+  restoreRef,
 }: {
   kind: BannerKind;
   onUpdate?: (() => void) | undefined;
   onRestore?: (() => void) | undefined;
+  restoreRef?: Ref<HTMLButtonElement>;
 }) {
   const { text, Icon } = BANNERS[kind];
   return (
@@ -56,7 +59,7 @@ export function DocumentBanner({
         </button>
       )}
       {kind === 'trashed' && onRestore !== undefined && (
-        <button type="button" className="btn btn-sm" onClick={onRestore}>
+        <button ref={restoreRef} type="button" className="btn btn-sm" onClick={onRestore}>
           Restore
         </button>
       )}

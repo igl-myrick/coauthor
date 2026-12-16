@@ -84,9 +84,9 @@ export function leavesList(list: ListName, action: RowAction): boolean {
 }
 
 /**
- * Runs what a row's menu offers, once confirmed where it needs to be. The write goes to the local database, and the live
- * list follows; `announce` says it was done, and `failure` that it wasn't, until the next
- * action.
+ * Runs what a row's menu offers, once confirmed where it needs to be. The write goes to the
+ * local database, and the live list follows; `announce` says it was done, and `failure` that it
+ * wasn't, until the next action.
  */
 export function useRowActions({
   db,
