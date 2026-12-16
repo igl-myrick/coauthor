@@ -4,6 +4,7 @@ import type { Role, Timestamp, Uuid } from '@coauthor/shared';
 import type { AccessGrantRecord, DocumentRecord, LocalDatabase } from '@coauthor/sync';
 import { useKeyedLiveQuery } from '../data/use-keyed-live-query';
 import type { AvatarPerson } from '../people/Avatar';
+import { notSavedOf, type NotSaved } from '../rejected/use-rejected-changes';
 import { compareByName, isCollaboratorGrant, personFor } from '../sharing/collaborators';
 import { displayTitle } from './display-title';
 import { DOCUMENT_LISTS, type ListCandidate, type ListName } from './document-lists';
@@ -31,6 +32,8 @@ export type DocumentListItem = {
   lastOpened: Timestamp | null;
   /** When it was moved to Trash; null for a live document. */
   trashedAt: Timestamp | null;
+  /** What its "Not saved" badge is for. */
+  notSaved: NotSaved;
 };
 
 export type DocumentListResult = {
@@ -55,6 +58,14 @@ export async function readDocumentList(
     .sort((a, b) => b.key - a.key || compareIds(b.candidate.document.id, a.candidate.document.id))
     .map(({ candidate }) => candidate);
 
+  const changed = new Set(
+    (
+      await db.rejectedChanges
+        .where('documentId')
+        .anyOf(held.map(({ document }) => document.id))
+        .toArray()
+    ).map((change) => change.documentId),
+  );
   const grants = await db.accessGrants
     .where('[resourceType+resourceId]')
     .anyOf(held.map(({ document }) => ['document', document.id]))
@@ -103,6 +114,7 @@ export async function readDocumentList(
       archived,
       lastOpened,
       trashedAt: document.deletedAt,
+      notSaved: notSavedOf(document, changed.has(document.id)),
     })),
     hasArchived: candidates.some(
       ({ document, archived }) => archived && document.deletedAt === null,

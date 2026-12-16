@@ -13,6 +13,7 @@ import {
 import { uuidv7, type Timestamp, type Uuid } from '@coauthor/shared';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { testDatabase } from '../test/render-app';
+import { putRejectedRename } from '../test/seed';
 import { readDocumentList } from './document-list';
 import type { ListName } from './document-lists';
 
@@ -211,6 +212,7 @@ test('an item carries its id, title and last edited', async () => {
       archived: false,
       lastOpened: null,
       trashedAt: null,
+      notSaved: null,
     },
   ]);
 });
@@ -364,4 +366,24 @@ test("another user's state is ignored", async () => {
   });
 
   expect(await listsWith('Plain')).toEqual(['all']);
+});
+
+test('notSaved: a rejected create, rejected changes, or nothing', async () => {
+  const changed = await pulledDocument({ title: 'Changed' });
+  await putRejectedRename(db, changed, 'Mine');
+  await putRejectedRename(db, changed, 'Mine again');
+  await pulledDocument({ title: 'Saved' });
+  const rejected = { syncState: 'conflict', conflictReason: 'invalid', version: 0 } as const;
+  await pulledDocument({ title: 'New', ...rejected });
+  await putRejectedRename(db, await pulledDocument({ title: 'New, changed', ...rejected }), 'Mine');
+  // A conflict an old version of the app left.
+  await pulledDocument({ title: 'Old', ...rejected, version: 3 });
+
+  expect(Object.fromEntries((await read()).map((item) => [item.title, item.notSaved]))).toEqual({
+    Changed: 'changes',
+    Saved: null,
+    New: 'create',
+    'New, changed': 'create',
+    Old: null,
+  });
 });

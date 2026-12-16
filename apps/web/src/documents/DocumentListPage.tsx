@@ -2,10 +2,11 @@ import type { Uuid } from '@coauthor/shared';
 import { useRouteContext } from '@tanstack/react-router';
 import { useMemo, useRef, useState } from 'react';
 import { ListHeading } from '../list/ListHeading';
+import { NotSavedDialog } from '../rejected/NotSavedDialog';
 import { useLayout } from '../shell/layout';
 import { useAnnouncement } from '../sharing/use-announcement';
 import { ConfirmRowAction } from './ConfirmRowAction';
-import { matchDocuments, useDocumentList } from './document-list';
+import { matchDocuments, useDocumentList, type DocumentListItem } from './document-list';
 import { DOCUMENT_LISTS, type ListName } from './document-lists';
 import { DocumentList } from './DocumentList';
 import { NewDocumentButton } from './NewDocumentButton';
@@ -42,6 +43,8 @@ export function DocumentListPage({ list }: { list: ListName }) {
   const asked =
     confirming === null ? undefined : result?.items.find((item) => item.id === confirming.id);
   if (confirming !== null && asked?.isOwner !== true) setConfirming(null);
+  // The document whose "Not saved" dialog is open, as it was then. The dialog reads it live.
+  const [notSaved, setNotSaved] = useState<DocumentListItem | null>(null);
   // On phones New document is the list header's "+"; elsewhere it is in the rail.
   const phone = useLayout() === 'phone';
 
@@ -74,8 +77,23 @@ export function DocumentListPage({ list }: { list: ListName }) {
             setConfirming({ action, id: item.id, stays: beforeLeaving(item.id) });
           } else void run(action, item);
         }}
+        onNotSaved={setNotSaved}
         emptyAction={list === 'all' ? <NewDocumentButton /> : undefined}
       />
+      {notSaved !== null && (
+        <NotSavedDialog
+          db={db}
+          documentId={notSaved.id}
+          announce={announce}
+          onClose={() => {
+            setNotSaved(null);
+          }}
+          onDiscard={() => {
+            void run('discard', result?.items.find((item) => item.id === notSaved.id) ?? notSaved);
+          }}
+          fallbackFocus={() => headingRef.current}
+        />
+      )}
       {confirming !== null && asked?.isOwner === true && (
         <ConfirmRowAction
           action={confirming.action}

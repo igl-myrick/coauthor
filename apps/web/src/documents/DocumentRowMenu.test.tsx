@@ -92,3 +92,11 @@ test('Share opens the dialog and focus comes back to the "⋯"', async () => {
     expect(document.activeElement).toBe(button);
   });
 });
+
+test('a document whose create was rejected only opens', async () => {
+  const id = await createDocument(db, { title: 'Notes' });
+  await db.documents.update(id, { syncState: 'conflict', conflictReason: 'invalid' });
+  renderApp(db, '/');
+  fireEvent.click(await menuButton());
+  expect(items()).toEqual(['Open']);
+});

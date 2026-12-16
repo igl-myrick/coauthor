@@ -16,7 +16,15 @@ import { UiStoreProvider } from '../UiStoreProvider';
 async function renderList(list: ListName, items: DocumentListItem[] | undefined, query = '') {
   const result = items === undefined ? undefined : { items, hasArchived: false };
   const rootRoute = createRootRoute({
-    component: () => <DocumentList list={list} result={result} query={query} onAction={vi.fn()} />,
+    component: () => (
+      <DocumentList
+        list={list}
+        result={result}
+        query={query}
+        onAction={vi.fn()}
+        onNotSaved={vi.fn()}
+      />
+    ),
   });
   const router = createRouter({
     routeTree: rootRoute,
@@ -42,6 +50,7 @@ const item = (title: string): DocumentListItem => ({
   archived: false,
   lastOpened: null,
   trashedAt: null,
+  notSaved: null,
 });
 
 test('loading is busy and shows no rows', async () => {

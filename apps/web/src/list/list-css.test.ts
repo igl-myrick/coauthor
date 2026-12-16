@@ -23,3 +23,9 @@ test("a row's focus ring follows the focus color, so high contrast changes it to
   const rule = /\.item-row-link:focus-visible::after\s*\{([^}]*)\}/.exec(itemRowCss);
   expect(rule?.[1]).toMatch(/outline:\s*2px solid var\(--ply-color-focus\)/);
 });
+
+test("a row's badge sits above the link that covers the row", () => {
+  const rule = /\n\.item-row-badge\s*\{([^}]*)\}/.exec(itemRowCss);
+  expect(rule?.[1]).toMatch(/position:\s*relative/);
+  expect(rule?.[1]).toMatch(/z-index:\s*1/);
+});
