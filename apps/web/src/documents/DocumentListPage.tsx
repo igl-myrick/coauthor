@@ -1,21 +1,24 @@
+import type { Uuid } from '@coauthor/shared';
 import { useRouteContext } from '@tanstack/react-router';
 import { useMemo, useRef, useState } from 'react';
 import { ListHeading } from '../list/ListHeading';
 import { useLayout } from '../shell/layout';
 import { useAnnouncement } from '../sharing/use-announcement';
+import { ConfirmRowAction } from './ConfirmRowAction';
 import { matchDocuments, useDocumentList } from './document-list';
 import { DOCUMENT_LISTS, type ListName } from './document-lists';
 import { DocumentList } from './DocumentList';
 import { NewDocumentButton } from './NewDocumentButton';
 import { useFocusAfterLeaving } from './use-focus-after-leaving';
-import { useRowActions } from './use-row-actions';
+import { needsConfirmation, useRowActions, type ConfirmedAction } from './use-row-actions';
 
 /**
  * A document list's page (design system §4.3): its heading with a search of this list, and the
- * list, read live from the local database. It also runs the rows' star and archive. Each list's route renders it with the list's name.
+ * list, read live from the local database. It also runs what the rows' menus offer, asking first
+ * where that is called for. Each list's route renders it with the list's name.
  */
 export function DocumentListPage({ list }: { list: ListName }) {
-  const { db, userId } = useRouteContext({ from: '/_signed-in' });
+  const { db, userId, content } = useRouteContext({ from: '/_signed-in' });
   const result = useDocumentList(db, userId, list);
   const [query, setQuery] = useState('');
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -26,7 +29,19 @@ export function DocumentListPage({ list }: { list: ListName }) {
   );
   const { spoken, announce } = useAnnouncement();
   const beforeLeaving = useFocusAfterLeaving({ shown, list: listRef, heading: headingRef });
-  const { run, failure } = useRowActions({ db, list, announce, beforeLeaving });
+  const { run, failure } = useRowActions({ db, content, list, announce, beforeLeaving });
+  const [confirming, setConfirming] = useState<{
+    action: ConfirmedAction;
+    id: Uuid;
+    /** Forgets that the row may leave under the dialog, taking focus with it. */
+    stays: () => void;
+  } | null>(null);
+  // The document as it is now. Once it leaves the list or stops being the user's own (a pull, or
+  // another tab), its confirmation goes without acting. Set while rendering, React's pattern for
+  // state that follows other data.
+  const asked =
+    confirming === null ? undefined : result?.items.find((item) => item.id === confirming.id);
+  if (confirming !== null && asked?.isOwner !== true) setConfirming(null);
   // On phones New document is the list header's "+"; elsewhere it is in the rail.
   const phone = useLayout() === 'phone';
 
@@ -45,7 +60,7 @@ export function DocumentListPage({ list }: { list: ListName }) {
         {spoken}
       </p>
       {failure !== null && (
-        <p role="alert" className="error">
+        <p role="alert" className="error document-list-failure">
           {failure}
         </p>
       )}
@@ -55,10 +70,27 @@ export function DocumentListPage({ list }: { list: ListName }) {
         query={query}
         listRef={listRef}
         onAction={(action, item) => {
-          void run(action, item);
+          if (needsConfirmation(action)) {
+            setConfirming({ action, id: item.id, stays: beforeLeaving(item.id) });
+          } else void run(action, item);
         }}
         emptyAction={list === 'all' ? <NewDocumentButton /> : undefined}
       />
+      {confirming !== null && asked?.isOwner === true && (
+        <ConfirmRowAction
+          action={confirming.action}
+          item={asked}
+          onCancel={() => {
+            confirming.stays();
+            setConfirming(null);
+          }}
+          onConfirm={() => {
+            setConfirming(null);
+            void run(confirming.action, asked);
+          }}
+          fallbackFocus={() => headingRef.current}
+        />
+      )}
     </>
   );
 }

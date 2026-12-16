@@ -17,6 +17,7 @@ import { Route as SignedInArchivedRouteImport } from './routes/_signed-in/archiv
 import { Route as SignedInRecentRouteImport } from './routes/_signed-in/recent'
 import { Route as SignedInSharedRouteImport } from './routes/_signed-in/shared'
 import { Route as SignedInStarredRouteImport } from './routes/_signed-in/starred'
+import { Route as SignedInTrashRouteImport } from './routes/_signed-in/trash'
 import { Route as SignedInDocumentsDocumentIdRouteImport } from './routes/_signed-in/documents.$documentId'
 
 const SignedInRoute = SignedInRouteImport.update({
@@ -58,6 +59,11 @@ const SignedInStarredRoute = SignedInStarredRouteImport.update({
   path: '/starred',
   getParentRoute: () => SignedInRoute,
 } as any)
+const SignedInTrashRoute = SignedInTrashRouteImport.update({
+  id: '/trash',
+  path: '/trash',
+  getParentRoute: () => SignedInRoute,
+} as any)
 const SignedInDocumentsDocumentIdRoute =
   SignedInDocumentsDocumentIdRouteImport.update({
     id: '/documents/$documentId',
@@ -73,6 +79,7 @@ export interface FileRoutesByFullPath {
   '/recent': typeof SignedInRecentRoute
   '/shared': typeof SignedInSharedRoute
   '/starred': typeof SignedInStarredRoute
+  '/trash': typeof SignedInTrashRoute
   '/documents/$documentId': typeof SignedInDocumentsDocumentIdRoute
 }
 export interface FileRoutesByTo {
@@ -82,6 +89,7 @@ export interface FileRoutesByTo {
   '/recent': typeof SignedInRecentRoute
   '/shared': typeof SignedInSharedRoute
   '/starred': typeof SignedInStarredRoute
+  '/trash': typeof SignedInTrashRoute
   '/': typeof SignedInIndexRoute
   '/documents/$documentId': typeof SignedInDocumentsDocumentIdRoute
 }
@@ -94,6 +102,7 @@ export interface FileRoutesById {
   '/_signed-in/recent': typeof SignedInRecentRoute
   '/_signed-in/shared': typeof SignedInSharedRoute
   '/_signed-in/starred': typeof SignedInStarredRoute
+  '/_signed-in/trash': typeof SignedInTrashRoute
   '/_signed-in/': typeof SignedInIndexRoute
   '/_signed-in/documents/$documentId': typeof SignedInDocumentsDocumentIdRoute
 }
@@ -107,6 +116,7 @@ export interface FileRouteTypes {
     | '/recent'
     | '/shared'
     | '/starred'
+    | '/trash'
     | '/documents/$documentId'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -116,6 +126,7 @@ export interface FileRouteTypes {
     | '/recent'
     | '/shared'
     | '/starred'
+    | '/trash'
     | '/'
     | '/documents/$documentId'
   id:
@@ -127,6 +138,7 @@ export interface FileRouteTypes {
     | '/_signed-in/recent'
     | '/_signed-in/shared'
     | '/_signed-in/starred'
+    | '/_signed-in/trash'
     | '/_signed-in/'
     | '/_signed-in/documents/$documentId'
   fileRoutesById: FileRoutesById
@@ -195,6 +207,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SignedInStarredRouteImport
       parentRoute: typeof SignedInRoute
     }
+    '/_signed-in/trash': {
+      id: '/_signed-in/trash'
+      path: '/trash'
+      fullPath: '/trash'
+      preLoaderRoute: typeof SignedInTrashRouteImport
+      parentRoute: typeof SignedInRoute
+    }
     '/_signed-in/documents/$documentId': {
       id: '/_signed-in/documents/$documentId'
       path: '/documents/$documentId'
@@ -210,6 +229,7 @@ interface SignedInRouteChildren {
   SignedInRecentRoute: typeof SignedInRecentRoute
   SignedInSharedRoute: typeof SignedInSharedRoute
   SignedInStarredRoute: typeof SignedInStarredRoute
+  SignedInTrashRoute: typeof SignedInTrashRoute
   SignedInIndexRoute: typeof SignedInIndexRoute
   SignedInDocumentsDocumentIdRoute: typeof SignedInDocumentsDocumentIdRoute
 }
@@ -219,6 +239,7 @@ const SignedInRouteChildren: SignedInRouteChildren = {
   SignedInRecentRoute: SignedInRecentRoute,
   SignedInSharedRoute: SignedInSharedRoute,
   SignedInStarredRoute: SignedInStarredRoute,
+  SignedInTrashRoute: SignedInTrashRoute,
   SignedInIndexRoute: SignedInIndexRoute,
   SignedInDocumentsDocumentIdRoute: SignedInDocumentsDocumentIdRoute,
 }

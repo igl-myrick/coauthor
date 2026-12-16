@@ -41,6 +41,7 @@ const item = (title: string): DocumentListItem => ({
   starred: false,
   archived: false,
   lastOpened: null,
+  trashedAt: null,
 });
 
 test('loading is busy and shows no rows', async () => {
@@ -117,6 +118,26 @@ test('Recent shows when each was last opened', async () => {
   expect(screen.getByRole('list', { name: 'Recent' })).toBeTruthy();
 });
 
+const TRASH_NOTE = 'Documents in Trash are deleted forever after 30 days.';
+
+test('Trash shows when each was trashed, and how long it keeps them', async () => {
+  await renderList('trash', [{ ...item('Plan'), trashedAt: '2025-03-04T12:00:00Z' }]);
+  const row = await screen.findByRole('listitem');
+  expect(row.textContent).toContain('Trashed: Mar 4, 2025');
+  expect(screen.getByText('Trashed')).toBeTruthy();
+  expect(screen.getByText(TRASH_NOTE)).toBeTruthy();
+});
+
+test('an empty Trash, and other lists, have no such note', async () => {
+  const empty = await renderList('trash', []);
+  await screen.findByRole('heading', { name: 'Nothing in Trash' });
+  expect(screen.queryByText(TRASH_NOTE)).toBeNull();
+  empty.unmount();
+  await renderList('archived', [item('Plan')]);
+  await screen.findByRole('listitem');
+  expect(screen.queryByText(TRASH_NOTE)).toBeNull();
+});
+
 test('a starred row says so, and its link keeps the title as its name', async () => {
   await renderList('all', [{ ...item('Plan'), starred: true }, item('Notes')]);
   expect(await screen.findAllByText('Starred')).toHaveLength(1);
@@ -128,6 +149,7 @@ test.each([
   ['starred', 'No starred documents', 'Star a document to find it here.'],
   ['shared', 'Nothing shared with you', 'Documents others share with you appear here.'],
   ['archived', 'Nothing archived', 'Documents you archive appear here.'],
+  ['trash', 'Nothing in Trash', 'Documents you move to Trash appear here for 30 days.'],
 ] as const)('empty %s says what goes there', async (list, heading, line) => {
   await renderList(list, []);
   expect(await screen.findByRole('heading', { name: heading })).toBeTruthy();

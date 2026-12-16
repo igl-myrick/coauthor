@@ -86,7 +86,13 @@ test("row menus fit a short window and sit above the phone's top bar", async ({ 
 
   // The newest document is the first row, with little room above it.
   await rowMenu(page, title).click();
-  await expect(page.getByRole('menuitem')).toHaveText(['Open', 'Share', 'Star', 'Archive']);
+  await expect(page.getByRole('menuitem')).toHaveText([
+    'Open',
+    'Share',
+    'Star',
+    'Archive',
+    'Move to trash',
+  ]);
   const popover = await openMenu(page);
   expect(popover.scrolls).toBe(false);
   expect(popover.top).toBeGreaterThanOrEqual(0);

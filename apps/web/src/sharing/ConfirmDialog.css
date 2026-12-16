@@ -15,6 +15,8 @@
 .confirm-dialog h2 {
   margin: 0 0 var(--ply-space-sm);
   font-size: 1.125rem;
+  /* A long title without spaces. */
+  overflow-wrap: anywhere;
 }
 
 .confirm-dialog-body p {
@@ -28,11 +30,14 @@
   margin-top: var(--ply-space-md);
 }
 
+/* Through ply's button colors: its own `button.btn` rules outrank a class here. The surface
+   color reads on the danger color in both themes; pointed at or pressed, the fill moves toward
+   the text color, away from the surface. */
 .confirm-dialog-danger {
-  border-color: var(--co-danger);
-  background: var(--co-danger);
-  /* The surface color reads on the danger color in both themes. */
-  color: var(--ply-bg-surface);
+  --ply-btn-secondary-bg: var(--co-danger);
+  --ply-btn-secondary-bg-hover: color-mix(in oklch, var(--co-danger), var(--ply-color-body) 15%);
+  --ply-btn-secondary-bg-active: color-mix(in oklch, var(--co-danger), var(--ply-color-body) 25%);
+  --ply-btn-secondary-color: var(--ply-bg-surface);
 }
 
 /* Phones: a bottom sheet, its buttons stacked full width (design system §4.5). */

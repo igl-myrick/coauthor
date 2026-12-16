@@ -5,6 +5,7 @@ import {
   createDocument,
   setArchived,
   setStarred,
+  trashDocument,
   type LocalDatabase,
 } from '@coauthor/sync';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
@@ -28,11 +29,11 @@ afterEach(async () => {
 const menuButton = () => screen.findByRole('button', { name: 'More actions for "Notes"' });
 const items = () => screen.getAllByRole('menuitem').map((item) => item.textContent);
 
-test('the owner can open, share, star and archive', async () => {
+test('the owner can open, share, star, archive and trash', async () => {
   const id = await createDocument(db, { title: 'Notes' });
   const { router } = renderApp(db, '/');
   fireEvent.click(await menuButton());
-  expect(items()).toEqual(['Open', 'Share', 'Star', 'Archive']);
+  expect(items()).toEqual(['Open', 'Share', 'Star', 'Archive', 'Move to trash']);
   fireEvent.click(screen.getByRole('menuitem', { name: 'Open' }));
   await waitFor(() => {
     expect(router.state.location.pathname).toBe(`/documents/${id}`);
@@ -52,14 +53,31 @@ test('a starred document offers Unstar', async () => {
   await setStarred(db, await createDocument(db, { title: 'Notes' }), true);
   renderApp(db, '/');
   fireEvent.click(await menuButton());
-  expect(items()).toEqual(['Open', 'Share', 'Unstar', 'Archive']);
+  expect(items()).toEqual(['Open', 'Share', 'Unstar', 'Archive', 'Move to trash']);
 });
 
 test('an archived document offers Unarchive', async () => {
   await setArchived(db, await createDocument(db, { title: 'Notes' }), true);
   renderApp(db, '/archived');
   fireEvent.click(await menuButton());
-  expect(items()).toEqual(['Open', 'Share', 'Star', 'Unarchive']);
+  expect(items()).toEqual(['Open', 'Share', 'Star', 'Unarchive', 'Move to trash']);
+});
+
+test('a document in Trash can be restored or deleted forever, nothing else', async () => {
+  await trashDocument(db, await createDocument(db, { title: 'Notes' }));
+  renderApp(db, '/trash');
+  fireEvent.click(await menuButton());
+  expect(items()).toEqual(['Restore', 'Delete forever']);
+  const tone = (name: string) => screen.getByRole('menuitem', { name }).dataset.tone;
+  expect(tone('Restore')).toBeUndefined();
+  expect(tone('Delete forever')).toBe('danger');
+});
+
+test('Move to trash has the danger tone', async () => {
+  await createDocument(db, { title: 'Notes' });
+  renderApp(db, '/');
+  fireEvent.click(await menuButton());
+  expect(screen.getByRole('menuitem', { name: 'Move to trash' }).dataset.tone).toBe('danger');
 });
 
 test('Share opens the dialog and focus comes back to the "⋯"', async () => {

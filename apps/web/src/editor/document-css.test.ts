@@ -1,5 +1,7 @@
 import { expect, test } from 'vitest';
+import bannerCss from './DocumentBanner.css?raw';
 import css from './DocumentScreen.css?raw';
+import fullPageCss from './FullPageState.css?raw';
 
 // Layout that lives in CSS, which jsdom doesn't lay out (design system §3.3, §4.5).
 
@@ -29,4 +31,18 @@ test("the screen cancels the shell's main padding, so header and page reach the 
   expect(screen).toMatch(/margin:\s*calc\(-1 \* var\(--ply-space-lg\)\)/);
   const phoneScreen = /\.document-screen\s*\{([^}]*)\}/.exec(phone)?.[1] ?? '';
   expect(phoneScreen).toMatch(/margin:\s*calc\(-1 \* var\(--ply-space-md\)\)/);
+});
+
+test('a long title without spaces wraps in the failure message and the full-page state', () => {
+  const failure = /\n\.document-failure\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+  expect(failure).toMatch(/overflow-wrap:\s*anywhere/);
+  const state = /\.full-page-state\s*\{([^}]*)\}/.exec(fullPageCss)?.[1] ?? '';
+  expect(state).toMatch(/overflow-wrap:\s*anywhere/);
+});
+
+test('on a phone the failure message keeps off the edges and banner buttons are 44 px tall', () => {
+  const failure = /\.document-failure\s*\{([^}]*)\}/.exec(phone)?.[1] ?? '';
+  expect(failure).toMatch(/margin:\s*[^;]*20px/);
+  const bannerPhone = /@media \(max-width: 767px\)\s*\{([\s\S]*?)\n\}/.exec(bannerCss)?.[1] ?? '';
+  expect(bannerPhone).toMatch(/\.document-banner \.btn\s*\{[^}]*min-height:\s*44px/);
 });

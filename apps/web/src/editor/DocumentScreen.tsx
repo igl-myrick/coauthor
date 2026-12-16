@@ -1,12 +1,13 @@
 import type { Role, Uuid } from '@coauthor/shared';
 import type { DocumentRecord, LocalDatabase } from '@coauthor/sync';
 import type { Editor } from '@tiptap/react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ConnectionState } from '../content/connection-state';
 import type { ContentManager } from '../content/content-manager';
 import { useIsOutdated, type OutdatedStore } from '../content/outdated-store';
 import { useOnline } from '../net/use-online';
 import { displayTitle } from '../documents/display-title';
+import { useAnnouncement } from '../sharing/use-announcement';
 import { ContentEditor } from './ContentEditor';
 import { DocumentBanner, type BannerKind } from './DocumentBanner';
 import { DocumentHeader } from './DocumentHeader';
@@ -18,6 +19,7 @@ import { Toolbar } from './Toolbar';
 import { useContentLease } from './use-content-lease';
 import { usePresencePeople } from './use-presence-people';
 import { useRecordOpened } from './use-record-opened';
+import { useRestore } from './use-restore';
 import './DocumentScreen.css';
 
 const SKELETON_WIDTHS = ['92%', '100%', '85%', '96%', '60%'];
@@ -40,6 +42,7 @@ export function DocumentScreen({
   userId,
   document,
   role,
+  syncNow,
 }: {
   db: LocalDatabase;
   content: ContentManager;
@@ -48,6 +51,8 @@ export function DocumentScreen({
   userId: Uuid;
   document: DocumentRecord;
   role: Role | null;
+  /** Asks for a metadata sync now. */
+  syncNow: () => void;
 }) {
   const lease = useContentLease(content, document.id, userId);
   const { connection, setOnServer } = lease;
@@ -58,6 +63,15 @@ export function DocumentScreen({
   const [editor, setEditor] = useState<Editor | null>(null);
   const title = displayTitle(document.title);
   const { describe, people } = usePresencePeople(db, document.id);
+  const trashed = document.deletedAt !== null;
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const { spoken, announce } = useAnnouncement();
+  const { restore, buttonRef, failure } = useRestore({
+    db,
+    document,
+    announce,
+    focusAfter: bodyRef,
+  });
 
   // The server has the document once its create has synced; connecting may start.
   const onServer = document.changeSeq !== null;
@@ -65,9 +79,22 @@ export function DocumentScreen({
     if (onServer) setOnServer();
   }, [onServer, setOnServer]);
 
+  // The server knows something about Trash that this device doesn't yet: sync now rather than at
+  // the next interval, and the row then decides what shows (Trash design, "Timing").
+  const behindOnTrash =
+    (connection.kind === 'refused' && connection.reason === 'trashed') ||
+    (role === 'owner' &&
+      !trashed &&
+      !appOutdated &&
+      connection.kind === 'connected' &&
+      connection.readOnly);
+  useEffect(() => {
+    if (behindOnTrash) syncNow();
+  }, [behindOnTrash, syncNow]);
+
   const rules = screenRules({
     role,
-    trashed: document.deletedAt !== null,
+    trashed,
     appOutdated,
     contentError,
     connection,
@@ -97,16 +124,27 @@ export function DocumentScreen({
         {lease.presence !== null && (
           <PresenceAvatars presence={lease.presence} ownUserId={userId} people={people} />
         )}
-        <ShareButton documentId={document.id} role={role} trashed={document.deletedAt !== null} />
+        <ShareButton documentId={document.id} role={role} trashed={trashed} />
       </DocumentHeader>
-      <div className="document-body">
+      <p className="sr-only" role="status">
+        {spoken}
+      </p>
+      {/* Focusable, so focus has somewhere to go when Restore takes its button away. */}
+      <div ref={bodyRef} className="document-body" tabIndex={-1}>
         {rules.banners.map((kind) => (
           <DocumentBanner
             key={kind}
             kind={kind}
             onUpdate={kind === 'outdated' ? update : undefined}
+            onRestore={trashed && role === 'owner' ? restore : undefined}
+            restoreRef={buttonRef}
           />
         ))}
+        {failure !== null && (
+          <p role="alert" className="error document-failure">
+            {failure}
+          </p>
+        )}
         {/* Only for people who can edit now (formatting toolbar design). */}
         {rules.contentEditable && editor !== null && lease.content.status === 'loaded' && (
           <Toolbar editor={editor} />
@@ -176,10 +214,14 @@ function screenRules({
   if (saveFailed) banners.push(offline ? 'not-saved-offline' : 'not-saved-online');
   if (outdated) banners.push('outdated');
   if (refusal === 'forbidden' || refusal === 'not_found') banners.push('no-access');
-  else if (refusal === 'trashed') banners.push('trashed');
+  // The local row or the server says so; only the owner sees a trashed row here (the route).
+  else if (trashed || refusal === 'trashed') banners.push('trashed');
   else if (refusal === null) {
     if (role === 'viewer' || role === 'commenter') banners.push(role);
-    else if (serverReadOnly && localEditable && !outdated) banners.push('viewer');
+    // Not for an owner: theirs is read-only only while this device and the server disagree on
+    // whether it is in Trash (Trash design, "Between the local row and the server").
+    else if (serverReadOnly && localEditable && !outdated && role !== 'owner')
+      banners.push('viewer');
   }
   return { contentEditable, titleEditable, banners };
 }

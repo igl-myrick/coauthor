@@ -1,12 +1,15 @@
 // The lists of documents (lists design, "The lists"): what each one holds, its order and its
-// words. A list holds only live documents; the query leaves out the rest.
+// words. Trash holds trashed documents and every other list live ones; the query sees to that.
 
 import type { Role, Timestamp } from '@coauthor/shared';
 import type { DocumentRecord } from '@coauthor/sync';
 
-export type ListName = 'all' | 'recent' | 'starred' | 'shared' | 'archived';
+/** How long Trash keeps a document: `purge_expired_trash`'s schedule in the database. */
+export const TRASH_DAYS = 30;
 
-/** A live document with what a list needs to decide whether it holds it. */
+export type ListName = 'all' | 'recent' | 'starred' | 'shared' | 'archived' | 'trash';
+
+/** A document with what a list needs to decide whether it holds it. */
 export type ListCandidate = {
   document: DocumentRecord;
   starred: boolean;
@@ -19,7 +22,9 @@ export type ListCandidate = {
 export type ListDefinition = {
   title: string;
   /** What the rows' time is. */
-  timeLabel: 'Last edited' | 'Last opened';
+  timeLabel: 'Last edited' | 'Last opened' | 'Trashed';
+  /** A line above the rows, while there are any. */
+  note?: string;
   empty: { heading: string; line: string };
   holds: (candidate: ListCandidate) => boolean;
   /** Epoch milliseconds; lists sort by it, newest first. */
@@ -71,5 +76,17 @@ export const DOCUMENT_LISTS: Record<ListName, ListDefinition> = {
     empty: { heading: 'Nothing archived', line: 'Documents you archive appear here.' },
     holds: ({ archived }) => archived,
     sortKey: byLastEdited,
+  },
+  trash: {
+    title: 'Trash',
+    timeLabel: 'Trashed',
+    note: `Documents in Trash are deleted forever after ${TRASH_DAYS} days.`,
+    empty: {
+      heading: 'Nothing in Trash',
+      line: `Documents you move to Trash appear here for ${TRASH_DAYS} days.`,
+    },
+    // Only the owner sees a document in Trash (spec §2).
+    holds: ({ ownRole }) => ownRole === 'owner',
+    sortKey: ({ document }) => (document.deletedAt === null ? 0 : Date.parse(document.deletedAt)),
   },
 };

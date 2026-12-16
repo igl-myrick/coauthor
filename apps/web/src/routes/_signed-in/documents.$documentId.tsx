@@ -1,6 +1,7 @@
 import { createFileRoute, useRouteContext } from '@tanstack/react-router';
 import { DocumentFrame } from '../../editor/DocumentFrame';
 import { DocumentScreen } from '../../editor/DocumentScreen';
+import { TrashedPage } from '../../editor/TrashedPage';
 import { useDocumentRow } from '../../editor/use-document-row';
 import { useOwnRole } from '../../editor/use-own-role';
 
@@ -12,7 +13,7 @@ export const Route = createFileRoute('/_signed-in/documents/$documentId')({
 
 function DocumentPage() {
   const { documentId } = Route.useParams();
-  const { db, userId, content, outdated } = useRouteContext({ from: '/_signed-in' });
+  const { db, userId, content, outdated, syncNow } = useRouteContext({ from: '/_signed-in' });
   const document = useDocumentRow(db, documentId);
   const role = useOwnRole(db, documentId, userId);
 
@@ -20,9 +21,9 @@ function DocumentPage() {
   if (document === null || document.purgedAt !== null) {
     return <DocumentFrame>This document isn&apos;t on this device.</DocumentFrame>;
   }
-  // Only the owner may open a trashed document (spec §2); 4.8 adds the full-page state.
+  // Only the owner may open a trashed document (spec §2).
   if (document.deletedAt !== null && role !== 'owner') {
-    return <DocumentFrame>This document is in Trash.</DocumentFrame>;
+    return <TrashedPage db={db} document={document} />;
   }
   // Keyed, so another document gets a fresh screen and its own lease.
   return (
@@ -34,6 +35,7 @@ function DocumentPage() {
       userId={userId}
       document={document}
       role={role}
+      syncNow={syncNow}
     />
   );
 }

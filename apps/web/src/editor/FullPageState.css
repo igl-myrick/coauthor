@@ -1,0 +1,22 @@
+.full-page-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ply-space-sm);
+  max-width: 32rem;
+  margin: 0 auto;
+  padding: 4rem 1.25rem;
+  text-align: center;
+  /* A long title or name without spaces. */
+  overflow-wrap: anywhere;
+}
+
+.full-page-state h1 {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+
+.full-page-state p {
+  margin: 0 0 var(--ply-space-sm);
+}

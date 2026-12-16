@@ -1,5 +1,14 @@
 import { Link } from '@tanstack/react-router';
-import { Archive, Clock, FileText, PanelLeftClose, PanelLeftOpen, Star, Users } from 'lucide-react';
+import {
+  Archive,
+  Clock,
+  FileText,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Star,
+  Trash2,
+  Users,
+} from 'lucide-react';
 import type { ReactNode } from 'react';
 import { SignInAgainNotice } from '../auth/SignInAgainNotice';
 import { DOCUMENT_LISTS } from '../documents/document-lists';
@@ -13,6 +22,7 @@ const LISTS = [
   { to: '/starred', title: DOCUMENT_LISTS.starred.title, Icon: Star },
   { to: '/shared', title: DOCUMENT_LISTS.shared.title, Icon: Users },
   { to: '/archived', title: DOCUMENT_LISTS.archived.title, Icon: Archive },
+  { to: '/trash', title: DOCUMENT_LISTS.trash.title, Icon: Trash2 },
 ] as const;
 
 const ICON = { size: 18, strokeWidth: 1.75, 'aria-hidden': true } as const;

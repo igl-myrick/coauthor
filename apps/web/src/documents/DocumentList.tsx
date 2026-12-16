@@ -14,6 +14,13 @@ import { DocumentRowMenu } from './DocumentRowMenu';
 import type { RowAction } from './use-row-actions';
 import './DocumentList.css';
 
+/** The item's time each label names. */
+const TIMES = {
+  'Last edited': (item: DocumentListItem) => item.lastEdited,
+  'Last opened': (item: DocumentListItem) => item.lastOpened,
+  Trashed: (item: DocumentListItem) => item.trashedAt,
+} as const;
+
 /**
  * One document list: skeleton rows while loading, its empty state, a "no matches" state for a
  * search, or the rows. `result` is `undefined` while loading.
@@ -30,14 +37,14 @@ export function DocumentList({
   result: DocumentListResult | undefined;
   query: string;
   emptyAction?: ReactNode;
-  /** A row's star or archive was chosen. */
+  /** Something a row's menu offers was chosen. */
   onAction: (action: RowAction, item: DocumentListItem) => void;
   /** The list of rows, while there are any. */
   listRef?: Ref<HTMLUListElement>;
 }) {
   const layout = useLayout();
   const wide = layout !== 'phone';
-  const { title, timeLabel, empty } = DOCUMENT_LISTS[list];
+  const { title, timeLabel, note, empty } = DOCUMENT_LISTS[list];
 
   let body: ReactNode;
   if (result === undefined) {
@@ -104,13 +111,10 @@ export function DocumentList({
                 owner={item.ownerName}
                 time={{
                   label: timeLabel,
-                  text: formatLastEdited(
-                    timeLabel === 'Last opened' ? item.lastOpened : item.lastEdited,
-                    now,
-                  ),
+                  text: formatLastEdited(TIMES[timeLabel](item), now),
                 }}
                 collaborators={<AvatarStack people={item.collaborators} />}
-                menu={<DocumentRowMenu item={item} onAction={onAction} />}
+                menu={<DocumentRowMenu list={list} item={item} onAction={onAction} />}
               />
             ))}
           </ul>
@@ -120,6 +124,9 @@ export function DocumentList({
 
   return (
     <div className="document-list" aria-busy={result === undefined}>
+      {note !== undefined && result !== undefined && result.items.length > 0 && (
+        <p className="document-list-note text-secondary">{note}</p>
+      )}
       {body}
     </div>
   );

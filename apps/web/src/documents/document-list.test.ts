@@ -95,7 +95,7 @@ const read = async (list: ListName = 'all') => (await readDocumentList(db, me, l
 const titlesIn = async (list: ListName) => (await read(list)).map((item) => item.title);
 const titles = () => titlesIn('all');
 
-const LISTS: ListName[] = ['all', 'recent', 'starred', 'shared', 'archived'];
+const LISTS: ListName[] = ['all', 'recent', 'starred', 'shared', 'archived', 'trash'];
 /** The lists that hold a document with this title. */
 const listsWith = async (title: string) => {
   const found: ListName[] = [];
@@ -210,6 +210,7 @@ test('an item carries its id, title and last edited', async () => {
       starred: false,
       archived: false,
       lastOpened: null,
+      trashedAt: null,
     },
   ]);
 });
@@ -334,6 +335,25 @@ test.each([false, true])(
     expect(await listsWith('Gone')).toEqual([]);
   },
 );
+
+test("Trash holds the user's own trashed documents, newest first", async () => {
+  const older = await pulledDocument({ title: 'Older', deletedAt: ago(2 * HOUR), deletedBy: me });
+  const newer = await pulledDocument({ title: 'Newer', deletedAt: ago(HOUR), deletedBy: me });
+  const live = await pulledDocument({ title: 'Live' });
+  const purged = await pulledDocument({
+    title: 'Purged',
+    deletedAt: ago(HOUR),
+    purgedAt: ago(HOUR),
+  });
+  for (const id of [older, newer, live, purged]) await ownerGrant(id, me);
+  await state(older, { archived: true });
+  const theirs = await pulledDocument({ title: 'Theirs', deletedAt: ago(HOUR) });
+  await ownerGrant(theirs, uuidv7());
+  await ownerGrant(theirs, me, { role: 'editor' });
+
+  expect(await titlesIn('trash')).toEqual(['Newer', 'Older']);
+  expect((await read('trash')).map((item) => item.trashedAt)).not.toContain(null);
+});
 
 test('hasArchived counts live archived documents only', async () => {
   const hasArchived = async () => (await readDocumentList(db, me, 'all')).hasArchived;

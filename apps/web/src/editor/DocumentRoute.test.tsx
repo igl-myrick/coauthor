@@ -7,6 +7,7 @@ import {
   createDocument,
   purgeDocument,
   renameDocument,
+  trashDocument,
   type LocalDatabase,
 } from '@coauthor/sync';
 import type { Editor } from '@tiptap/react';
@@ -34,6 +35,8 @@ const path = (id: Uuid) => `/documents/${id}`;
 const VIEWER = 'You can view this document';
 const COMMENTER = 'You can view and comment on this document';
 const OUTDATED = 'Update coauthor to keep editing';
+/** The owner's Trash banner, with its button. */
+const IN_TRASH = 'This document is in TrashRestore';
 
 /** The editor's editable area; its accessible name is the document's display title. */
 const editorArea = (name: string) => screen.findByRole('textbox', { name });
@@ -197,13 +200,151 @@ test('a trashed document is read-only for its owner and closed to others', async
   await waitFor(() => {
     expect(area.getAttribute('contenteditable')).toBe('false');
   });
-  expect(bannerTexts()).toEqual([]);
+  expect(bannerTexts()).toEqual([IN_TRASH]);
 
   await act(() =>
     router.navigate({ to: '/documents/$documentId', params: { documentId: shared.id } }),
   );
-  expect(await screen.findByText('This document is in Trash.')).toBeDefined();
+  expect(await screen.findByText('This document is in Trash')).toBeDefined();
   expect(screen.queryByRole('textbox', { name: 'Theirs' })).toBeNull();
+});
+
+describe('Restore', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** The owner's own trashed document, open at its page. */
+  async function openTrashed() {
+    const document = await putDocument(db, {
+      title: 'Mine',
+      deletedAt: '2026-12-02T09:00:00.000Z',
+      deletedBy: userId,
+    });
+    await putGrant(db, document.id, userId, 'owner');
+    const { router } = renderApp(db, path(document.id));
+    const area = await editorArea('Mine');
+    const button = screen.getByRole('button', { name: 'Restore' });
+    return { document, router, area, button };
+  }
+  const restores = async () =>
+    (await db.outbox.toArray()).filter((entry) => entry.op === 'document.restore').length;
+
+  test('brings the document back in place', async () => {
+    const { document, router, area, button } = await openTrashed();
+    button.focus();
+    fireEvent.click(button);
+
+    await waitFor(() => {
+      expect(area.getAttribute('contenteditable')).toBe('true');
+    });
+    expect(await db.documents.get(document.id)).toMatchObject({ deletedAt: null, deletedBy: null });
+    expect(bannerTexts()).toEqual([]);
+    expect(router.state.location.pathname).toBe(path(document.id));
+    expect(await screen.findByText('Restored "Mine"')).toBeDefined();
+    await waitFor(() => {
+      expect(window.document.activeElement?.className).toBe('document-body');
+    });
+  });
+
+  test('pressed twice restores once', async () => {
+    const { button } = await openTrashed();
+    act(() => {
+      button.click();
+      button.click();
+    });
+    await waitFor(() => {
+      expect(bannerTexts()).toEqual([]);
+    });
+    await screen.findByText('Restored "Mine"');
+    expect(await restores()).toBe(1);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  test('that fails says so and keeps the banner', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { button } = await openTrashed();
+    vi.spyOn(db.documents, 'put').mockRejectedValueOnce(new Error('disk full'));
+    fireEvent.click(button);
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Couldn\'t restore "Mine". Try again.',
+    );
+    expect(bannerTexts()).toEqual([IN_TRASH]);
+
+    fireEvent.click(button);
+    await waitFor(() => {
+      expect(bannerTexts()).toEqual([]);
+    });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+test("a failed restore's message goes when the document is restored elsewhere", async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const { id } = await putDocument(db, {
+    title: 'Mine',
+    deletedAt: '2026-12-02T09:00:00.000Z',
+    deletedBy: userId,
+  });
+  await putGrant(db, id, userId, 'owner');
+  renderApp(db, path(id));
+  await editorArea('Mine');
+  const failing = vi.spyOn(db.documents, 'put').mockRejectedValueOnce(new Error('disk full'));
+  fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+  await screen.findByRole('alert');
+  failing.mockRestore();
+
+  await act(() => db.documents.update(id, { deletedAt: null, deletedBy: null }));
+
+  await waitFor(() => {
+    expect(bannerTexts()).toEqual([]);
+  });
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test.each([
+  ['moves from the Restore button to the document', true],
+  ['stays where it is when the Restore button lacks it', false],
+])('when the document is restored elsewhere, focus %s', async (_label, onButton) => {
+  const { id } = await putDocument(db, {
+    title: 'Mine',
+    deletedAt: '2026-12-02T09:00:00.000Z',
+    deletedBy: userId,
+  });
+  await putGrant(db, id, userId, 'owner');
+  renderApp(db, path(id));
+  await editorArea('Mine');
+  if (onButton) screen.getByRole('button', { name: 'Restore' }).focus();
+  const before = window.document.activeElement;
+
+  await act(() => db.documents.update(id, { deletedAt: null, deletedBy: null }));
+
+  await waitFor(() => {
+    expect(bannerTexts()).toEqual([]);
+  });
+  if (onButton) {
+    expect(window.document.activeElement?.className).toBe('document-body');
+  } else {
+    expect(window.document.activeElement).toBe(before);
+  }
+});
+
+test('a document trashed in another tab locks while open', async () => {
+  const id = await createDocument(db, { title: 'Mine' });
+  renderApp(db, path(id));
+  const area = await editorArea('Mine');
+  await waitFor(() => {
+    expect(area.getAttribute('contenteditable')).toBe('true');
+  });
+  expect(screen.getByRole('button', { name: 'Share' })).toBeDefined();
+
+  await act(() => trashDocument(db, id));
+
+  await waitFor(() => {
+    expect(area.getAttribute('contenteditable')).toBe('false');
+  });
+  expect(bannerTexts()).toEqual([IN_TRASH]);
+  expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
 });
 
 test('a document removed while open shows that it is gone, without an error', async () => {
@@ -250,11 +391,11 @@ test('on a phone the document header is the one top bar', async () => {
 
 test.each([
   ['a missing document', "This document isn't on this device."],
-  ['a trashed document of someone else', 'This document is in Trash.'],
+  ['a trashed document of someone else', 'This document is in Trash'],
 ])('on a phone %s still has the menu button', async (_label, message) => {
   installMatchMedia(false, 375);
   let id: Uuid = uuidv7();
-  if (message === 'This document is in Trash.') {
+  if (message === 'This document is in Trash') {
     const document = await putDocument(db, { deletedAt: '2026-12-02T09:00:00.000Z' });
     await putGrant(db, document.id, uuidv7(), 'owner');
     await putGrant(db, document.id, userId, 'editor');
@@ -437,7 +578,7 @@ describe('recording opens for Recent', () => {
     await editorArea('Mine');
 
     for (const [documentId, message] of [
-      [theirs.id, 'This document is in Trash.'],
+      [theirs.id, 'This document is in Trash'],
       [uuidv7(), "This document isn't on this device."],
     ] as const) {
       await act(() => router.navigate({ to: '/documents/$documentId', params: { documentId } }));
