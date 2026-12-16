@@ -62,7 +62,7 @@ After this task the user sees that a change wasn't saved, **which change** it wa
 
 ### The table
 
-`version(2)` of the local database adds `rejectedChanges`, keyed by `mutationId` and indexed by `documentId`. A record holds the rejected entry's `mutationId`, `op` and `payload`, the `documentId`, the server's `reason`, and `rejectedAt`. The payload is what lets the message say "to 'Q4 plan'" or "the editor role".
+`version(2)` of the local database adds `rejectedChanges`, keyed by `mutationId` and indexed by `documentId`. A record holds the rejected entry's `mutationId`, `op` and `payload`, the `documentId`, the server's `reason`, and `changedAt`, when the user made the change (the entry's `createdAt`). The payload is what lets the message say "to 'Q4 plan'" or "the editor role".
 
 It is local only. Sign-out clears it without an edit, because `clearLocalData` clears every table.
 
