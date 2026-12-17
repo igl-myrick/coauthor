@@ -2,7 +2,7 @@
 // in editable text. It lies over the page rather than in the text, because anything placed in
 // the text at the selection stops Firefox from moving by word there.
 
-import type { PluginView } from '@tiptap/pm/state';
+import { Selection, type PluginView } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 
 /** Draws the reader's caret over a read-only page: a browser draws none there. */
@@ -21,9 +21,14 @@ export function readOnlyCaret(
     const { selection } = view.state;
     const parent = page.parentElement;
     if (isEditable() || !view.hasFocus() || !selection.empty || parent === null) return;
+    // A newly opened document's selection can be between blocks, at the top of a list.
+    const $head = selection.$head.parent.inlineContent
+      ? selection.$head
+      : Selection.findFrom(selection.$head, 1, true)?.$head;
+    if ($head === undefined) return;
     let at: ReturnType<EditorView['coordsAtPos']>;
     try {
-      at = view.coordsAtPos(selection.head, side());
+      at = view.coordsAtPos($head.pos, side());
     } catch {
       return; // Not laid out, so there is nowhere to draw it.
     }

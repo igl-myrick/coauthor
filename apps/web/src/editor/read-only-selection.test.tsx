@@ -117,6 +117,15 @@ test('Ctrl+A selects the whole document', async () => {
   });
 });
 
+test('Ctrl+A works on a keyboard without Latin letters, and only on its A key', () => {
+  const { editor, page } = setUp();
+  expect(press(page, { key: 'й', code: 'KeyQ', ctrlKey: true })).toBe(false);
+  // Where Q is in A's place, Ctrl+Q is not Ctrl+A.
+  expect(press(page, { key: 'q', code: 'KeyA', ctrlKey: true })).toBe(false);
+  expect(press(page, { key: 'ф', code: 'KeyA', ctrlKey: true })).toBe(true);
+  expect(editor.state.selection).toMatchObject({ from: 1, to: 23 });
+});
+
 test('Ctrl+Shift+Home extends to the start of the document, and Ctrl+End goes to its end', async () => {
   const { editor, page } = setUp();
   const end = editor.state.doc.content.size - 1;
@@ -227,6 +236,32 @@ test.each<[string, number, string, number]>([
     press(page, { key, shiftKey });
     expect(editor.state.selection).toMatchObject({ anchor: shiftKey ? from : to, head: to });
   }
+});
+
+// Browsers stop at a line break with nothing beside it, and at someone's caret before one.
+test.each<[string, string, number, number]>([
+  ['a second line break', '<p>aa<br><br>bb</p>', 4, 5],
+  ['a line break that starts the block', '<p>aa</p><p><br>bb</p>', 5, 6],
+  ["a line break after someone's caret", '<p>aa<br>bb</p>', 3, 4],
+])('Right and Left pass %s', (_, content, before, after) => {
+  for (const ctrlKey of [false, true]) {
+    const { editor, page } = setUp(content);
+    editor.commands.setTextSelection(before);
+    press(page, { key: 'ArrowRight', ctrlKey });
+    expect(editor.state.selection).toMatchObject({ anchor: after, head: after });
+    press(page, { key: 'ArrowLeft', ctrlKey, shiftKey: true });
+    expect(editor.state.selection).toMatchObject({ anchor: after, head: before });
+  }
+});
+
+test('in right-to-left text, Left goes on and Right goes back', () => {
+  // "שלום" ends at 5; the next paragraph starts at 7.
+  const { editor, page } = setUp('<p>שלום</p><p>עולם</p>');
+  editor.commands.setTextSelection(5);
+  press(page, { key: 'ArrowLeft' });
+  expect(editor.state.selection.head).toBe(7);
+  press(page, { key: 'ArrowRight' });
+  expect(editor.state.selection.head).toBe(5);
 });
 
 test('a word move at the end of the document stays there', () => {
@@ -390,4 +425,36 @@ test('End draws the caret at the end of a wrapped line, until it moves again', (
   expect(coords).toHaveBeenLastCalledWith(1, -1);
   press(page, { key: 'Home' });
   expect(coords).toHaveBeenLastCalledWith(1, 1);
+});
+
+test('the caret stays on its line through Down and through an edit', () => {
+  const { editor, page } = setUp();
+  const { coords } = layOut(editor);
+  press(page, { key: 'End' });
+  press(page, { key: 'ArrowDown' });
+  expect(coords.mock.lastCall?.[1]).toBe(-1);
+  // As the collaboration binding does it: an edit that sets the selection again.
+  editor.chain().insertContentAt(20, '!').setTextSelection(1).run();
+  expect(coords.mock.lastCall?.[1]).toBe(-1);
+  press(page, { key: 'ArrowRight' });
+  expect(coords.mock.lastCall?.[1]).toBe(1);
+});
+
+test('before any move, the caret is at the first text of a document that starts with a list', () => {
+  const { doc } = setUp('<ul><li><p>Item</p></li></ul>');
+  // Someone else opens it.
+  const element = document.createElement('div');
+  document.body.append(element);
+  const editor = new Editor({
+    element,
+    extensions: editorExtensions(doc),
+    editable: false,
+    coreExtensionOptions: { tabindex: { value: '0' } },
+  });
+  editors.push(editor);
+  const { coords } = layOut(editor);
+  editor.view.dom.focus();
+  expect(editor.state.selection.$head.parent.inlineContent).toBe(false);
+  expect(coords).toHaveBeenLastCalledWith(3, 1);
+  expect(carets()).toHaveLength(1);
 });

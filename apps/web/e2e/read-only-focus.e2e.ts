@@ -238,6 +238,56 @@ test('the keyboard passes a rule, and End stays on its own line', async ({ brows
   });
 });
 
+test('the keyboard passes line breaks, and a caret before one', async ({ browser }) => {
+  await withViewer(browser, async ({ pageA, pageB, editorA, editorB }) => {
+    await editorA.click();
+    await pageA.keyboard.press('Control+End');
+    await pageA.keyboard.press('Enter');
+    await pageA.keyboard.press('Shift+Enter');
+    await pageA.keyboard.type('a');
+    await pageA.keyboard.press('Shift+Enter');
+    await pageA.keyboard.press('Shift+Enter');
+    await pageA.keyboard.type('b');
+    await expect(editorB.locator('p').last()).toHaveText(/a.*b/s);
+    // Ana's caret goes before the first of the two breaks.
+    await pageA.keyboard.press('ArrowLeft');
+    await pageA.keyboard.press('ArrowUp');
+    await pageA.keyboard.press('ArrowUp');
+    await pageA.keyboard.press('End');
+    await expect(editorB.locator('p').last().locator('.presence-caret')).toBeVisible();
+
+    const caret = pageB.locator('.read-only-caret');
+    const place = async () => JSON.stringify(await caret.boundingBox());
+    const walk = async (key: string) => {
+      const places = [await place()];
+      for (let steps = 0; steps < 60; steps++) {
+        await pageB.keyboard.press(key);
+        const next = await place();
+        if (next === places.at(-1)) break;
+        places.push(next);
+      }
+      return places;
+    };
+    await tabInto(pageB, editorB);
+    for (const [right, left] of [
+      ['ArrowRight', 'ArrowLeft'],
+      ['Control+ArrowRight', 'Control+ArrowLeft'],
+    ] as const) {
+      await pageB.keyboard.press('Control+End');
+      const bottom = await place();
+      await pageB.keyboard.press('Control+Home');
+      const top = await place();
+      const down = await walk(right);
+      expect(down.at(-1)).toBe(bottom);
+      // Never the same place twice: it doesn't go round in circles.
+      expect(new Set(down).size).toBe(down.length);
+      const up = await walk(left);
+      expect(up.at(-1)).toBe(top);
+      expect(new Set(up).size).toBe(up.length);
+    }
+  });
+});
+
 test("the viewer's own caret follows its text, and goes when they can edit", async ({
   browser,
 }) => {

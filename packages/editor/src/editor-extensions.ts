@@ -8,8 +8,9 @@ import { ReadOnlySelection } from './read-only-selection';
 /**
  * The extensions an editor uses: the content schema bound to `doc`'s content fragment. The
  * binding adds no node, mark or attribute, so it is not a schema change and leaves
- * `CONTENT_SCHEMA_VERSION` alone; so does reading with the keyboard. Undo and redo come from the binding (Yjs undo, which only
- * undoes this editor's own changes); the schema turns Tiptap's own history off.
+ * `CONTENT_SCHEMA_VERSION` alone; so does reading with the keyboard. Undo and redo come from the
+ * binding (Yjs undo, which only undoes this editor's own changes); the schema turns Tiptap's own
+ * history off.
  */
 export function editorExtensions(doc: Y.Doc, presence?: PresenceCursorsOptions): Extensions {
   const extensions = [

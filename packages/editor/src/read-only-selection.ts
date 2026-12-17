@@ -18,6 +18,11 @@ type Step = { direction: 'left' | 'right' | 'forward' | 'backward'; by: Granular
 
 type Move = { to: 'start' | 'end' | 'all' } | Step;
 
+/** The A key: by its letter, or by its place on a keyboard whose letters aren't Latin. */
+function isA({ key, code }: KeyboardEvent): boolean {
+  return key.toLowerCase() === 'a' || (code === 'KeyA' && key > '\u007f');
+}
+
 /** What a key does, or null for one the browser keeps. Shift is for the caller. */
 function moveFor(event: KeyboardEvent): Move | null {
   const mac = isMacOS();
@@ -47,7 +52,7 @@ function moveFor(event: KeyboardEvent): Move | null {
       return held > 0 ? null : { direction: end ? 'forward' : 'backward', by: 'lineboundary' };
     }
     default:
-      return command && !event.shiftKey && event.key.toLowerCase() === 'a' ? { to: 'all' } : null;
+      return command && !event.shiftKey && isA(event) ? { to: 'all' } : null;
   }
 }
 
@@ -61,26 +66,31 @@ function textBeside(view: EditorView, pos: number, side: 1 | -1) {
   return { node, offset: at };
 }
 
+/** Whether a block reads right to left: as the page does, by its first letter. */
+function readsRightToLeft(block: ProseMirrorNode): boolean {
+  const letter = /\p{L}/u.exec(block.textContent)?.[0] ?? '';
+  return /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/.test(letter);
+}
+
 /**
- * Where a step from `from` that came to rest at `landed` should end. Browsers stop at anything
- * between blocks that holds no text, such as a rule, and at someone's caret at a block's end:
- * from there, go on to the nearest text.
+ * Where a step from `from` that came to rest at `landed` should end. Browsers stop at what
+ * holds no text: a line break, a rule, someone's caret. From there, go on past it.
  */
 function settle(doc: ProseMirrorNode, from: number, landed: number, key: Step): number {
   const $landed = doc.resolve(landed);
   if (landed !== from && $landed.parent.inlineContent) return landed;
 
   const $from = doc.resolve(from);
-  if (!$from.parent.inlineContent) return landed;
+  if (!$from.parent.inlineContent || key.by === 'lineboundary') return landed;
   let ahead: boolean;
   if (landed !== from) ahead = landed > from;
   else if (key.by === 'line') ahead = key.direction === 'forward';
-  else if (key.by === 'lineboundary') return landed;
-  else if ($from.parent.content.size === 0) ahead = key.direction === 'right';
-  // Stuck at one end of the block, whichever way its text runs.
-  else if ($from.parentOffset === 0) ahead = false;
-  else if ($from.parentOffset === $from.parent.content.size) ahead = true;
-  else return landed;
+  else {
+    ahead = (key.direction === 'right') !== readsRightToLeft($from.parent);
+    const beside = ahead ? $from.nodeAfter : $from.nodeBefore;
+    if (beside?.isText) return landed;
+    if (beside) return from + (ahead ? beside.nodeSize : -beside.nodeSize);
+  }
 
   const edge = doc.resolve(ahead ? $from.after() : $from.before());
   return Selection.findFrom(edge, ahead ? 1 : -1, true)?.head ?? from;
@@ -96,8 +106,15 @@ function move(view: EditorView, { key, extend }: { key: Move; extend: boolean })
     const tr = view.state.tr;
     if (!next.eq(current)) tr.setSelection(next);
     // The end of a wrapped line is also the start of the next: End means the first.
-    const lineEnd = 'by' in key && key.by === 'lineboundary' && key.direction === 'forward';
-    view.dispatch(tr.setMeta(caretSide, lineEnd ? -1 : 1).scrollIntoView());
+    // Up and down keep to the same end of the line.
+    const by = 'by' in key ? key.by : null;
+    const side =
+      by === 'line'
+        ? (caretSide.getState(view.state) ?? 1)
+        : by === 'lineboundary' && 'direction' in key && key.direction === 'forward'
+          ? -1
+          : 1;
+    view.dispatch(tr.setMeta(caretSide, side).scrollIntoView());
   };
 
   const selection = view.dom.ownerDocument.getSelection();
@@ -169,8 +186,10 @@ export const ReadOnlySelection = Extension.create({
         key: caretSide,
         state: {
           init: () => 1,
+          // An edit that arrives sets the selection again, in the same place.
           apply: (tr, side) =>
-            (tr.getMeta(caretSide) as 1 | -1 | undefined) ?? (tr.selectionSet ? 1 : side),
+            (tr.getMeta(caretSide) as 1 | -1 | undefined) ??
+            (tr.selectionSet && !tr.docChanged ? 1 : side),
         },
         view: (view) =>
           readOnlyCaret(view, {
