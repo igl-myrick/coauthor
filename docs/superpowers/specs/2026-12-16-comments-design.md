@@ -137,7 +137,7 @@ All reads and writes go through functions in a new entry point, `@coauthor/edito
 
 Changed 2026-12-17 (maintainer; `docs/adr/0006-recording-where-text-moves.md`). It replaces the repair that 4.10b first built, which lost a highlight in 7.8% of harsh random runs.
 
-**Every editor records where its edits move text.** The binding saves many edits by deleting text and writing a copy. When this device's own edit, undo or redo does that, the editor appends which letters became which to `textMoves`, in the content doc. Text an edit deletes or types over is not recorded, and neither is typing: only letters that are still in the document and whose own Yjs ID is not. That includes text a single edit takes out and puts back elsewhere, as Tab after a list does, and text the binding joins when two people start typing in the same empty line.
+**Every editor records where its edits move text.** The binding saves many edits by deleting text and writing a copy. When this device's own edit, undo or redo does that, the editor adds which letters became which to its session's list in `textMoveSessions`, in the content doc. Text an edit deletes or types over is not recorded, and neither is typing: only letters that are still in the document and whose own Yjs ID is not. That includes text a single edit takes out and puts back elsewhere, as Tab after a list does, and text the binding joins when two people start typing in the same empty line.
 
 A thread is about the letters in its anchor, and any letter a chain of records joins to one of them, in either direction. From those that are in the document now:
 
