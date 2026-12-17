@@ -62,7 +62,8 @@ export function readMoves(doc: Y.Doc): Move[] {
   const moves: Move[] = [];
   const sessions = sessionsIn(doc);
   const keys = [...sessions.keys()].sort();
-  for (const key of keys) moves.push(...movesOf(sessions.get(key)));
+  // Added one at a time: spreading a long list into push overflows the stack.
+  for (const key of keys) addMovesOf(moves, sessions.get(key));
   return moves;
 }
 
@@ -72,10 +73,14 @@ function sessionsIn(doc: Y.Doc): Y.Map<unknown> {
 
 /** The moves in a session's chunks, or in some of them; nothing from what isn't a chunk. */
 function movesOf(session: unknown, chunks?: Iterable<unknown>): Move[] {
-  if (!(session instanceof Y.Array)) return [];
-  const moves: Move[] = [];
+  return addMovesOf([], session, chunks);
+}
+
+function addMovesOf(moves: Move[], session: unknown, chunks?: Iterable<unknown>): Move[] {
+  if (!(session instanceof Y.Array)) return moves;
   for (const chunk of chunks ?? (session.toArray() as unknown[])) {
-    if (chunk instanceof Uint8Array) moves.push(...(decodeChunk(chunk)?.moves ?? []));
+    if (!(chunk instanceof Uint8Array)) continue;
+    for (const move of decodeChunk(chunk)?.moves ?? []) moves.push(move);
   }
   return moves;
 }
@@ -139,6 +144,8 @@ export class TextMoves {
   /** Chunks added to a session are read alone; any other change rereads everything. */
   private readonly onChange = (events: Y.YEvent<Y.AbstractType<unknown>>[]): void => {
     this.version += 1;
+    // A session's first chunk always rereads: Yjs gives no event for a list made in the same
+    // transaction, only the map's, so reading added chunks alone would miss it.
     const onlyAdded = events.every(
       (event) =>
         event.target !== this.sessions &&

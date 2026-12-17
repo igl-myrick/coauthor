@@ -304,3 +304,25 @@ it('writes nothing for no moves', () => {
   recordMoves(doc, []);
   expect(updates).toBe(0);
 });
+
+describe('a very large record', () => {
+  const many = (count: number): Move[] =>
+    Array.from({ length: count }, (_, index): Move => [1, index * 2, 2, index * 2, 1]);
+
+  it('reads one chunk of 200,000 moves', () => {
+    const moves = docWithChunks(encodeChunk(many(200_000), 0));
+    expect(letters(moves.follow([run(1, 0, 1)]))).toEqual(['1:0=0', '2:0=0']);
+  });
+
+  it('reads a session of 200,000 moves, as it was recorded and when opened again', () => {
+    const doc = Object.assign(new Y.Doc(), { clientID: 2 });
+    const watched = new TextMoves(doc);
+    const all = many(200_000);
+    for (let at = 0; at < all.length; at += 100) recordMoves(doc, all.slice(at, at + 100));
+    expect(readMoves(doc)).toHaveLength(200_000);
+    expect(letters(watched.follow([run(1, 2, 1)]))).toEqual(['1:2=0', '2:2=0']);
+    const opened = new Y.Doc();
+    Y.applyUpdate(opened, Y.encodeStateAsUpdate(doc));
+    expect(letters(new TextMoves(opened).follow([run(1, 2, 1)]))).toEqual(['1:2=0', '2:2=0']);
+  });
+});
