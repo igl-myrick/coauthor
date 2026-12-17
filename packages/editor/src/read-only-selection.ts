@@ -123,12 +123,14 @@ function move(view: EditorView, { key, extend }: { key: Move; extend: boolean })
   const inside = () =>
     view.dom.contains(selection.anchorNode) && view.dom.contains(selection.focusNode);
 
-  // Elsewhere on the page since: carry on from where the document's was.
-  if (!inside()) {
+  const putBack = () => {
     const from = view.domAtPos(current.anchor);
     const to = view.domAtPos(current.head);
     selection.setBaseAndExtent(from.node, from.offset, to.node, to.offset);
-  }
+  };
+
+  // Elsewhere on the page since: carry on from where the document's was.
+  if (!inside()) putBack();
 
   if ('to' in key) {
     const start = Selection.atStart(doc).from;
@@ -169,7 +171,10 @@ function move(view: EditorView, { key, extend }: { key: Move; extend: boolean })
     }
   }
   if (selection.anchorNode !== null) {
-    const to = settle(doc, head, headNow(), key);
+    const landed = headNow();
+    const to = settle(doc, head, landed, key);
+    // Nowhere to go on to, but the browser did move, to a rule: ProseMirror would select it.
+    if (to === current.head && landed !== to) putBack();
     commit(extend ? view.posAtDOM(selection.anchorNode, selection.anchorOffset, 1) : to, to);
   }
   return true;

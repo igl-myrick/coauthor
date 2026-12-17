@@ -264,6 +264,18 @@ test('in right-to-left text, Left goes on and Right goes back', () => {
   expect(editor.state.selection.head).toBe(5);
 });
 
+test("with nowhere to go, the browser's selection is put back in the text", () => {
+  const { editor, page } = setUp('<hr><p>One</p>');
+  editor.commands.setTextSelection(2);
+  // Firefox goes to the rule; left there, ProseMirror would select it.
+  modify.mockImplementation(() => {
+    domSelection().collapse(page, 0);
+  });
+  press(page, { key: 'ArrowUp' });
+  expect(editor.state.selection.head).toBe(2);
+  expect(page.querySelector('p')?.contains(domSelection().focusNode)).toBe(true);
+});
+
 test('a word move at the end of the document stays there', () => {
   const { editor, page } = setUp();
   press(page, { key: 'End', ctrlKey: true });

@@ -235,6 +235,18 @@ test('the keyboard passes a rule, and End stays on its own line', async ({ brows
     for (let lines = 0; lines < 3; lines++) await pageB.keyboard.press('Shift+ArrowDown');
     await pageB.keyboard.press('Shift+End');
     expect(await selected(pageB)).toContain('After');
+
+    // A rule at the very start: there is nothing above to go to, so the caret stays.
+    await goToStart(pageA, editorA);
+    await pageA.keyboard.type('---');
+    await expect(editorB.locator('hr')).toHaveCount(2);
+    await pageB.keyboard.press('Control+Home');
+    const start = await topOf(caret);
+    await pageB.keyboard.press('ArrowUp');
+    // ProseMirror reads the browser's selection a moment later.
+    await pageB.waitForTimeout(250);
+    await expect(caret).toHaveCount(1);
+    expect(await topOf(caret)).toBe(start);
   });
 });
 
