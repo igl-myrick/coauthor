@@ -37,12 +37,13 @@ export function DocumentListPage({ list }: { list: ListName }) {
     /** Forgets that the row may leave under the dialog, taking focus with it. */
     stays: () => void;
   } | null>(null);
-  // The document as it is now. Once it leaves the list or stops being the user's own (a pull, or
-  // another tab), its confirmation goes without acting. Set while rendering, React's pattern for
+  // The document as it is now. Once it leaves the list, stops being the user's own (a pull, or
+  // another tab) or has its create rejected, its confirmation goes without acting. Set while rendering, React's pattern for
   // state that follows other data.
   const asked =
     confirming === null ? undefined : result?.items.find((item) => item.id === confirming.id);
-  if (confirming !== null && asked?.isOwner !== true) setConfirming(null);
+  const canConfirm = asked?.isOwner === true && asked.notSaved !== 'create';
+  if (confirming !== null && !canConfirm) setConfirming(null);
   // The document whose "Not saved" dialog is open, as it was then. The dialog reads it live.
   const [notSaved, setNotSaved] = useState<DocumentListItem | null>(null);
   // On phones New document is the list header's "+"; elsewhere it is in the rail.
@@ -94,7 +95,7 @@ export function DocumentListPage({ list }: { list: ListName }) {
           fallbackFocus={() => headingRef.current}
         />
       )}
-      {confirming !== null && asked?.isOwner === true && (
+      {confirming !== null && canConfirm && (
         <ConfirmRowAction
           action={confirming.action}
           item={asked}

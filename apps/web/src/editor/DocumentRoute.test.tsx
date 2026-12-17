@@ -703,6 +703,34 @@ describe('changes the server rejected', () => {
     expect(document.activeElement?.className).toBe('document-body');
   });
 
+  test('when the document goes, the dialog closes and focus moves to what it says', async () => {
+    const shared = await sharedDocument('editor');
+    await putRejectedRename(db, shared.id, 'Plan');
+    renderApp(db, path(shared.id));
+    await openDetails();
+    await act(() => db.documents.delete(shared.id));
+
+    const message = await screen.findByText("This document isn't on this device.");
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(message);
+  });
+
+  test('Retry with a rejected share left keeps focus on Details', async () => {
+    const id = await createDocument(db, { title: 'Mine' });
+    await db.outbox.clear();
+    await db.documents.update(id, { syncState: 'conflict', conflictReason: 'invalid' });
+    await putRejectedRename(db, id, 'Plan');
+    renderApp(db, path(id));
+    await openDetails();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+    await waitFor(() => {
+      expect(bannerTexts()).toEqual([CHANGES_REJECTED]);
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Details' }));
+  });
+
   test('discarding an open document goes to All documents', async () => {
     const id = await createDocument(db, { title: 'Mine' });
     await db.outbox.clear();

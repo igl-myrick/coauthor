@@ -212,8 +212,25 @@ test('a rejected create can be discarded', async ({ page }) => {
   await putRows(page, 'documents', [
     { id, syncState: 'conflict', conflictReason: 'invalid', version: 0, changeSeq: null },
   ]);
-  await page.reload();
 
+  // A discard that fails from the list leaves the row, and focus on its badge: until both
+  // dialogs have closed, the badge is inert and can't take it.
+  await page.goto('/');
+  await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- called with its store below
+    const remove = IDBObjectStore.prototype.delete;
+    IDBObjectStore.prototype.delete = function (query) {
+      if (this.name === 'documents') throw new Error('disk full');
+      return remove.call(this, query);
+    };
+  });
+  await badge(page, title).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Discard' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Discard' }).click();
+  await expect(page.getByRole('alert')).toHaveText(`Couldn't discard "${title}". Try again.`);
+  await expect(badge(page, title)).toBeFocused();
+
+  await page.goto(`/documents/${id}`);
   await expect(page.getByText('This document is only on this device')).toBeVisible();
   await expect(page.getByText('Not syncing · changes saved on this device')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Share', exact: true })).toHaveCount(0);

@@ -58,11 +58,13 @@ export function NotSavedDialog({
   useLayoutEffect(() => {
     fallbackRef.current = fallbackFocus;
   });
-  // Closed first: while it is an open modal everything under it is inert and can't take focus.
+  // Closed first, the confirmation over it too: while either is an open modal, everything
+  // under it is inert and can't take focus.
   useLayoutEffect(() => {
     const opener = window.document.activeElement;
     return () => {
       const dialog = dialogRef.current;
+      for (const nested of dialog?.querySelectorAll('dialog') ?? []) nested.close();
       if (dialog?.open === true) dialog.close();
       if (!openerGoes.current && opener instanceof HTMLElement && opener.isConnected) {
         opener.focus();

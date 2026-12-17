@@ -151,7 +151,8 @@ export function DocumentScreen({
       <div ref={bodyRef} className="document-body" tabIndex={-1}>
         {rules.banners.map((kind) => (
           <DocumentBanner
-            key={kind}
+            // One banner for both, so Details keeps focus when a Retry leaves rejected changes.
+            key={kind === 'create-rejected' || kind === 'changes-rejected' ? 'rejected' : kind}
             kind={kind}
             onUpdate={kind === 'outdated' ? update : undefined}
             onRestore={trashed && role === 'owner' ? restore : undefined}

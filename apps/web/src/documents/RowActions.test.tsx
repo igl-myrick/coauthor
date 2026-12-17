@@ -349,6 +349,22 @@ describe('Move to trash', () => {
     expect(await queued('document.trash')).toBe(0);
   });
 
+  test("its dialog closes without acting when the document's create is rejected", async () => {
+    const [, b] = await documents('C', 'B', 'A');
+    await db.outbox.clear();
+    renderApp(db, '/');
+    await choose('B', 'Move to trash');
+    await act(() =>
+      db.documents.update(b ?? '', { syncState: 'conflict', conflictReason: 'invalid' }),
+    );
+
+    await waitFor(() => {
+      expect(dialog()).toBeNull();
+    });
+    expect(shown()).toEqual(['C', 'B', 'A']);
+    expect(await queued('document.trash')).toBe(0);
+  });
+
   test('names an untitled document as the list does', async () => {
     await documents('');
     renderApp(db, '/');
