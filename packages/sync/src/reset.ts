@@ -6,6 +6,7 @@ import { removalTables, removeDocumentLocally } from './documents';
 import { applyPage } from './pull';
 import { assertUser, protectedRows } from './protection';
 import { pushAll } from './push';
+import { isRejectedCreate } from './records';
 import type { SyncTransport } from './transport';
 
 /**
@@ -58,7 +59,7 @@ async function finish(
     for (const doc of await db.documents.toArray()) {
       if (returned.has(doc.id) || p.documents.has(doc.id)) continue;
       // A rejected create, which the server never had, stays for "Retry" and "Discard".
-      if (doc.syncState === 'conflict' && doc.changeSeq === null) continue;
+      if (isRejectedCreate(doc)) continue;
       await removeDocumentLocally(db, doc.id, userId);
     }
     await db.syncMeta.put({ key: 'cursor', value: cursor });

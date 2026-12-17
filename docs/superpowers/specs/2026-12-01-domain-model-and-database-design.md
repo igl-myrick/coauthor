@@ -397,7 +397,8 @@ db.version(1).stores({
 
 - Field names mirror Postgres in camelCase. Row types come from `packages/shared`.
 - `starred` and `archived` are not indexed: IndexedDB cannot index booleans, so Starred and Archived filter one user's state rows in memory (maintainer, 2026-12-04; `docs/superpowers/specs/2026-12-04-local-database-design.md`).
-- Every synced row also has client-only `syncState: 'synced' | 'pending' | 'conflict'`.
+- Every synced row also has client-only `syncState: 'synced' | 'pending' | 'conflict'`. `conflict` is used only for a document whose create the server rejected (maintainer, 2026-12-16; `docs/superpowers/specs/2026-12-16-rejected-changes-design.md`).
+- `version(2)` adds `rejectedChanges: 'mutationId, documentId'`, local only: each change the server rejected, with its op, payload and reason, until the user dismisses it (same decision).
 - Grants are keyed locally by (resource, principal), matching the server's unique key, because the server may keep a different `id` than the client generated (for example a revived row). The client always adopts the `id` the server returns **(call)**.
 - The local DB is per signed-in user. Signing out or switching users **(call)**: first push the outbox if online; if entries remain (offline or rejected), show how many changes would be lost and require explicit confirmation before clearing the previous user's Dexie data, document content included. Content is stored in the same Dexie database (ADR 0005), so `clearAllPersistence(db)` clears every document's content, not just that of document IDs still in Dexie's metadata. Waiting `userState.touch` entries don't count: clearing them loses only when a document was last opened (maintainer, 2026-12-15; `docs/superpowers/specs/2026-12-15-lists-design.md`).
 - Views are local queries: **All** (live, not archived), **Recent** (by `lastOpenedAt`), **Starred**, **Archived**, and **Trash** (trashed and caller is owner). Lists can show and sort by last edited (`contentEditedAt`).
@@ -458,8 +459,8 @@ Copying is a `document.create` preceded by the online RPC `authorize_copy(source
   - The outbox entry is removed on any result.
   - If no other pending entries exist for that row, the returned row replaces the local one (`syncState: 'synced'`, or removed if `null`).
   - If other entries are still pending, the returned row is kept as the row's server base, and the later entries' results will carry newer rows.
-  - A rejected mutation marks the row `syncState: 'conflict'` with the reason until the user dismisses it; the UI never drops it silently. Later pending entries for the same row are still sent and get their own results.
-  - A rejected `document.create` keeps its local content and offers "Retry" or "Discard" (discard calls `clearPersistence`).
+  - A rejected mutation is recorded in `rejectedChanges` (§5) with its reason until the user dismisses it, and its row takes the server's value like any other result; the UI never drops it silently. The few rejections that need no notice are listed in `docs/superpowers/specs/2026-12-16-rejected-changes-design.md` (maintainer, 2026-12-16; this replaces marking the row `conflict`). Later pending entries for the same row are still sent and get their own results.
+  - A rejected `document.create` marks the document `syncState: 'conflict'`, keeps its local content and offers "Retry" or "Discard" (discard calls `clearPersistence`).
 - `version` increments on every applied change to a row.
 - Reason codes: `forbidden`, `not_found`, `trashed`, `purged`, `owner_rule`, `invalid`.
 - When several apply, the first wins, in this order: `invalid` (the payload), `not_found` or `purged` (the document), `forbidden` (the caller's role), `trashed`, then the op's own rules. So a caller without access never learns that a document is trashed. A purged document is `purged` only to a user who ever held a grant on it; to anyone else it is `not_found`, like a missing one (maintainer decision, 2026-12-04). The §8 RPCs that take a document follow the same order.

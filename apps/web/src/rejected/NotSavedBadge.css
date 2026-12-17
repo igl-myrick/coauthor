@@ -1,0 +1,14 @@
+.btn.not-saved-badge {
+  /* Two classes, to outrank ply's `button.btn-sm`; the color goes through ply's own variable. */
+  --ply-btn-ghost-color: var(--co-danger);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ply-space-xs);
+  /* The text lines up with the row's title; the hover tint reaches past it. */
+  margin-inline-start: calc(-1 * var(--ply-space-sm));
+  padding-inline: var(--ply-space-sm);
+}
+
+.item-row[data-layout='phone'] .not-saved-badge {
+  min-height: 44px;
+}

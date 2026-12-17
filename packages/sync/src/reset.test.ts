@@ -4,7 +4,15 @@ import { uuidv7, type PullResponse, type PushBatch, type Uuid } from '@coauthor/
 import { createLocalDatabase, type LocalDatabase } from './database';
 import { renameDocument } from './documents';
 import { resetAll } from './reset';
-import { fakeTransport, page, seedDocument, seedGrant, serverDocument, signIn } from './testing';
+import {
+  fakeTransport,
+  page,
+  seedDocument,
+  seedGrant,
+  seedRejectedChange,
+  serverDocument,
+  signIn,
+} from './testing';
 
 let db: LocalDatabase;
 let userId: Uuid;
@@ -109,10 +117,13 @@ describe('resetAll', () => {
     const edited = await localDocument();
     const rejected = await seedDocument(db, {
       syncState: 'conflict',
+      version: 0,
       changeSeq: null,
-      conflictReason: 'forbidden',
+      conflictReason: 'invalid',
     });
     const gone = await localDocument();
+    // A conflict an old version of the app left: the server has had this document.
+    const old = await localDocument({ syncState: 'conflict', version: 3, changeSeq: null });
     // A write made during the run protects its document.
     const transport = fakeTransport({
       pull: async () => {
@@ -127,6 +138,7 @@ describe('resetAll', () => {
     expect(await db.contents.get(edited.id)).toBeDefined();
     expect(await db.documents.get(rejected.id)).toBeDefined();
     await expectRemoved(gone.id);
+    await expectRemoved(old.id);
   });
 
   it('a document returned then removed in a later page is dropped', async () => {
@@ -169,17 +181,13 @@ describe('resetAll', () => {
     expect(await storedCursor()).toBe(7);
   });
 
-  it('a completed reset drops restoreConflicts it did not settle', async () => {
-    await db.syncMeta.put({
-      key: 'restoreConflicts',
-      value: [{ documentId: uuidv7(), reason: 'owner_rule' }],
-    });
+  it('a completed reset drops rejected changes whose document is not here', async () => {
+    const gone = await localDocument();
+    await seedRejectedChange(db, gone.id);
+    await seedRejectedChange(db, uuidv7());
 
     await resetAll(db, pages(page({ cursor: 90 })), userId, 500);
 
-    expect(await db.syncMeta.get('restoreConflicts')).toEqual({
-      key: 'restoreConflicts',
-      value: [],
-    });
+    expect(await db.rejectedChanges.count()).toBe(0);
   });
 });

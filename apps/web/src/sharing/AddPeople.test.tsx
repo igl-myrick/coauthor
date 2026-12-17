@@ -6,6 +6,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { fakeSupabase } from '../test/fake-supabase';
 import { renderApp, testDatabase } from '../test/render-app';
+import { putRejectedChange } from '../test/seed';
 
 let db: LocalDatabase;
 let userId: Uuid;
@@ -108,25 +109,31 @@ test('adds a person with the chosen role', async () => {
   expect(document.activeElement).toBe(field());
 });
 
-test('a collaborator shows Has access, a rejected grant Not saved', async () => {
+test('a collaborator shows Has access, and can not be added again', async () => {
   const ben: ProfileSearchRow = { ...ana, id: uuidv7(), display_name: 'Ben' };
-  const cara: ProfileSearchRow = { ...ana, id: uuidv7(), display_name: 'Cara' };
   const base = (await grantsOn())[0];
   if (base === undefined) throw new Error('no owner grant');
-  await db.accessGrants.bulkPut([
-    { ...base, id: uuidv7(), principalId: ben.id, role: 'editor' },
-    { ...base, id: uuidv7(), principalId: cara.id, role: 'viewer', syncState: 'conflict' },
-  ]);
-  await open(() => Promise.resolve([ana, ben, cara]));
+  await db.accessGrants.put({ ...base, id: uuidv7(), principalId: ben.id, role: 'editor' });
+  await open(() => Promise.resolve([ana, ben]));
   type('a');
   const list = await results();
   const item = (name: string) => within(list).getByText(name).closest('li') as HTMLElement;
   await waitFor(() => {
     expect(within(item('Ben')).getByText('Has access')).toBeTruthy();
   });
-  expect(within(item('Cara')).getByText('Not saved')).toBeTruthy();
   expect(within(item('Ana')).getByRole('button', { name: 'Add Ana' })).toBeTruthy();
   expect(within(item('Ben')).queryByRole('button')).toBeNull();
+});
+
+test('someone whose share was rejected can be added again', async () => {
+  await putRejectedChange(db, documentId, {
+    op: 'grant.set',
+    payload: { id: uuidv7(), resourceId: documentId, principalId: ana.id, role: 'editor' },
+    reason: 'forbidden',
+  });
+  await open();
+  type('ana');
+  expect(within(await results()).getByRole('button', { name: 'Add Ana' })).toBeTruthy();
 });
 
 test('a second choice while adding writes nothing more', async () => {

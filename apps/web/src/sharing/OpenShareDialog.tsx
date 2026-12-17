@@ -1,5 +1,5 @@
 import type { ProfileSearchResult, Uuid } from '@coauthor/shared';
-import { transferOwnership } from '@coauthor/sync';
+import { isRejectedCreate, transferOwnership } from '@coauthor/sync';
 import { useNavigate, useRouteContext, useRouterState } from '@tanstack/react-router';
 import { X } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
@@ -84,10 +84,12 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
     };
   }, []);
 
-  // A pull can trash, purge or remove the document, or end this user's access.
+  // A pull can trash, purge or remove the document, or end this user's access. A document
+  // whose create the server rejected can't be shared.
   const gone =
     document === null ||
     (document !== undefined && (document.purgedAt !== null || document.deletedAt !== null)) ||
+    isRejectedCreate(document) ||
     role === null;
   const owner = role === 'owner';
   // A confirmation belongs to the role it was asked for: a transfer or revoke to the owner, Leave to

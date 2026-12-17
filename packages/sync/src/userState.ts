@@ -103,6 +103,6 @@ async function writeState(
       changeSeq: null,
     }),
     ...change,
-    ...pending(state),
+    ...pending(),
   });
 }

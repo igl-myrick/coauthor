@@ -3,7 +3,7 @@
 
 import { clearPersistence, contentTables } from '@coauthor/editor/persistence';
 import { uuidv7, type Timestamp, type Uuid } from '@coauthor/shared';
-import { currentUserId, pending, timestamp } from './context';
+import { currentUserId, pending, timestamp, withSync } from './context';
 import type { LocalDatabase } from './database';
 import { DocumentNotFoundError } from './errors';
 import { enqueue } from './outbox';
@@ -27,13 +27,14 @@ export function removalTables(db: LocalDatabase) {
     db.documentUserState,
     db.outbox,
     db.syncMeta,
+    db.rejectedChanges,
     ...contentTables(db),
   ];
 }
 
 /**
  * Removes the document from this device: its row, every local grant on it, the user's
- * state row and both of its content docs (spec §2; ADR 0005). Must run inside a
+ * state row, its rejected changes and both of its content docs (spec §2; ADR 0005). Must run inside a
  * transaction over `removalTables(db)`. Internal to the package.
  */
 export async function removeDocumentLocally(
@@ -44,6 +45,7 @@ export async function removeDocumentLocally(
   await db.documents.delete(id);
   await db.accessGrants.where('[resourceType+resourceId]').equals(['document', id]).delete();
   await db.documentUserState.delete([userId, id]);
+  await db.rejectedChanges.where('documentId').equals(id).delete();
   await clearPersistence(db, id);
 }
 
@@ -181,7 +183,7 @@ function changeDocument(
     const now = timestamp();
     const doc = await loadDocument(db, id);
     const { row, entry } = change(doc, now, userId);
-    await db.documents.put({ ...row, updatedAt: now, ...pending(doc) });
+    await db.documents.put(withSync({ ...row, updatedAt: now }, pending(doc)));
     await enqueue(db, entry, now);
   });
 }

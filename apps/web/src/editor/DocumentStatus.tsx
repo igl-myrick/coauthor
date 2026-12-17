@@ -28,8 +28,10 @@ export function statusFor(
   connection: ConnectionState,
   online: boolean,
   savedOnDevice = true,
+  createRejected = false,
 ): Status | null {
-  const status = connectionStatus(connection, online);
+  // It waits for a create that was rejected, so "Syncing…" would never end.
+  const status = createRejected ? NOT_SYNCING : connectionStatus(connection, online);
   // After a failed save on this device (the banner says so), the line doesn't claim one.
   if (status === null || savedOnDevice) return status;
   let unsaved = NOT_SAVED_ON_DEVICE.get(status);
@@ -110,14 +112,19 @@ export function DocumentStatus({
   connection,
   loaded,
   savedOnDevice = true,
+  createRejected = false,
 }: {
   connection: ConnectionState;
   loaded: boolean;
   /** False after a failed save on this device: the line stops saying changes are saved there. */
   savedOnDevice?: boolean;
+  /** The server rejected the document's create, so nothing of it syncs until Retry. */
+  createRejected?: boolean;
 }) {
   const online = useOnline();
-  const shown = useShownStatus(loaded ? statusFor(connection, online, savedOnDevice) : null);
+  const shown = useShownStatus(
+    loaded ? statusFor(connection, online, savedOnDevice, createRejected) : null,
+  );
   const [expanded, setExpanded] = useState(false);
 
   const Icon = shown === null ? null : ICONS[shown.tone];

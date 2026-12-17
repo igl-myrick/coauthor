@@ -45,6 +45,7 @@ export default defineConfig({
         'share-links.e2e.ts',
         'lists.e2e.ts',
         'trash.e2e.ts',
+        'rejected-changes.e2e.ts',
       ],
     },
     {

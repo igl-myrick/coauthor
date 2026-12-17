@@ -27,7 +27,18 @@
   color: var(--co-warning);
 }
 
-/* Its action, Update or Restore, sits at the banner's end. */
+/* As the list's "Not saved" badge, which says the same. */
+.document-banner[data-kind='changes-rejected'],
+.document-banner[data-kind='create-rejected'] {
+  border-color: var(--co-danger);
+}
+
+.document-banner[data-kind='changes-rejected'] svg,
+.document-banner[data-kind='create-rejected'] svg {
+  color: var(--co-danger);
+}
+
+/* Its action, such as Update or Restore, sits at the banner's end. */
 .document-banner .btn {
   margin-inline-start: auto;
 }

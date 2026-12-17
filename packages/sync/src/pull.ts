@@ -4,8 +4,8 @@ import { toCamelKeys, type PullPage, type Uuid } from '@coauthor/shared';
 import type { LocalDatabase } from './database';
 import { removalTables, removeDocumentLocally } from './documents';
 import { assertUser, isGrantProtected, protectedRows } from './protection';
-import { settled } from './push';
-import type { RestoreConflict } from './records';
+import { isRejectedCreate } from './records';
+import { dropOrphanedChanges } from './rejected';
 import type { SyncTransport } from './transport';
 
 export type AppliedPage = {
@@ -27,8 +27,8 @@ export type AppliedPage = {
  * this one is open, an edit to an open document waits to be saved, and is lost on a reload.
  *
  * `endsFullPull`: this is the last page of a pull from cursor 0. Unless it skipped a row,
- * every document the user can see has now been returned, so a `restoreConflicts` entry
- * still unsettled is dropped: its document is gone for the user.
+ * every document the user can see has now been returned, so a rejected change whose
+ * document isn't here is dropped: that document is gone for the user.
  */
 export function applyPage(
   db: LocalDatabase,
@@ -39,46 +39,26 @@ export function applyPage(
   return db.transaction('rw', [...removalTables(db), db.profiles], async () => {
     await assertUser(db, userId);
     const p = await protectedRows(db, userId);
-    const restores = await restoreConflicts(db);
-    // Restores this page settles: marked, or removed with nothing left to mark.
-    const resolved = new Set<Uuid>();
     let skipped = false;
 
     const documents = page.documents
       .map((r) => toCamelKeys(r))
       .filter((row) => !p.documents.has(row.id));
     if (documents.length < page.documents.length) skipped = true;
-    const localDocuments = await db.documents.bulkGet(documents.map((row) => row.id));
-    const settledDocuments = documents.map((row, i) => {
-      // A document a rejected purge or leave brings back arrives as `conflict` with its reason.
-      const restore = restores.find((r) => r.documentId === row.id);
-      if (restore !== undefined) resolved.add(row.id);
-      return { ...row, ...settled(localDocuments[i], restore?.reason) };
-    });
-    await db.documents.bulkPut(settledDocuments);
+    await db.documents.bulkPut(documents.map((row) => ({ ...row, syncState: 'synced' })));
 
     const grants = page.grants
       .map((r) => toCamelKeys(r))
       .filter((row) => !isGrantProtected(p, row.resourceId, row.principalId));
     if (grants.length < page.grants.length) skipped = true;
     // Keyed by (resource, principal), so the put adopts the server's `id` (spec §5).
-    const localGrants = await db.accessGrants.bulkGet(
-      grants.map((row) => [row.resourceType, row.resourceId, row.principalType, row.principalId]),
-    );
-    await db.accessGrants.bulkPut(
-      grants.map((row, i) => ({ ...row, ...settled(localGrants[i], undefined) })),
-    );
+    await db.accessGrants.bulkPut(grants.map((row) => ({ ...row, syncState: 'synced' })));
 
     const states = page.user_state
       .map((r) => toCamelKeys(r))
       .filter((row) => !p.userStates.has(row.documentId));
     if (states.length < page.user_state.length) skipped = true;
-    const localStates = await db.documentUserState.bulkGet(
-      states.map((row) => [row.userId, row.documentId]),
-    );
-    await db.documentUserState.bulkPut(
-      states.map((row, i) => ({ ...row, ...settled(localStates[i], undefined) })),
-    );
+    await db.documentUserState.bulkPut(states.map((row) => ({ ...row, syncState: 'synced' })));
 
     for (const id of page.removed) {
       if (p.documents.has(id)) {
@@ -86,22 +66,15 @@ export function applyPage(
         continue;
       }
       // A rejected create, which the server never had, stays for "Retry" and "Discard".
-      const local = await db.documents.get(id);
-      if (local?.syncState === 'conflict' && local.changeSeq === null) continue;
+      if (isRejectedCreate(await db.documents.get(id))) continue;
       await removeDocumentLocally(db, id, userId);
-      resolved.add(id);
     }
 
     // Tombstones replace live profiles.
     await db.profiles.bulkPut(page.profiles.map((row) => toCamelKeys(row)));
     await cleanUpProfiles(db, userId);
 
-    if (opts.endsFullPull === true && !skipped && restores.length > 0) {
-      await db.syncMeta.put({ key: 'restoreConflicts', value: [] });
-    } else if (resolved.size > 0) {
-      const value = restores.filter((r) => !resolved.has(r.documentId));
-      await db.syncMeta.put({ key: 'restoreConflicts', value });
-    }
+    if (opts.endsFullPull === true && !skipped) await dropOrphanedChanges(db);
     if (opts.advanceCursor && !skipped) {
       await db.syncMeta.put({ key: 'cursor', value: page.cursor });
     }
@@ -140,11 +113,6 @@ export async function pullAll(
     if (!response.has_more) return 'done';
     cursor = response.cursor;
   }
-}
-
-async function restoreConflicts(db: LocalDatabase): Promise<RestoreConflict[]> {
-  const stored = await db.syncMeta.get('restoreConflicts');
-  return stored?.key === 'restoreConflicts' ? stored.value : [];
 }
 
 /**

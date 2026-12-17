@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 const ANNOUNCE_DELAY_MS = 100;
 
 /**
  * Words for a polite live region. The region is emptied when something is announced and
  * filled a moment later, so a screen reader reads a repeated message again (as `AddPeople`).
+ * `announce` never changes.
  */
 export function useAnnouncement(): { spoken: string; announce: (text: string) => void } {
   // A new object per announcement, so the same words are announced again.
@@ -21,11 +22,10 @@ export function useAnnouncement(): { spoken: string; announce: (text: string) =>
     };
   }, [announcement]);
 
-  return {
-    spoken,
-    announce: (text) => {
-      setSpoken('');
-      setAnnouncement({ text });
-    },
-  };
+  const announce = useCallback((text: string) => {
+    setSpoken('');
+    setAnnouncement({ text });
+  }, []);
+
+  return { spoken, announce };
 }

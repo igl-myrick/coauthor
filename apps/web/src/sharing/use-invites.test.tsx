@@ -216,8 +216,6 @@ test('hides an invite whose address has access', async () => {
         collaborator({ email: 'Ana@Example.com' }),
         // No profile on the device yet: known by the search result they were added from.
         collaborator({ principalId: added }),
-        // Rejected: no access.
-        collaborator({ email: 'cy@example.com', syncState: 'conflict' }),
       ],
       standIns: new Map([
         [added, { id: added, displayName: 'Ben', email: 'ben@example.com', avatarUrl: null }],

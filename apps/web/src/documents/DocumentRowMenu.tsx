@@ -10,7 +10,8 @@ import type { RowAction } from './use-row-actions';
 /**
  * A list row's "⋯" menu (design system §6, Item row): Open, Share for the owner, the user's
  * own star and archive whatever their role, and Move to trash for the owner. In Trash, which
- * holds only the user's own documents: Restore and Delete forever.
+ * holds only the user's own documents: Restore and Delete forever. A document whose create
+ * the server rejected only opens; its badge offers Retry and Discard.
  */
 export function DocumentRowMenu({
   list,
@@ -31,17 +32,20 @@ export function DocumentRowMenu({
       onAction(action, item);
     },
   });
+  const open: MenuEntry = {
+    kind: 'item',
+    label: 'Open',
+    onSelect: () => {
+      void navigate({ to: '/documents/$documentId', params: { documentId: item.id } });
+    },
+  };
   const entries: MenuEntry[] = [];
-  if (list === 'trash') {
+  if (item.notSaved === 'create') {
+    entries.push(open);
+  } else if (list === 'trash') {
     entries.push(act('Restore', 'restore'), act('Delete forever', 'purge', 'danger'));
   } else {
-    entries.push({
-      kind: 'item',
-      label: 'Open',
-      onSelect: () => {
-        void navigate({ to: '/documents/$documentId', params: { documentId: item.id } });
-      },
-    });
+    entries.push(open);
     if (item.isOwner) {
       entries.push({
         kind: 'item',

@@ -1,0 +1,121 @@
+.not-saved-dialog {
+  width: min(32rem, calc(100vw - 2 * var(--ply-space)));
+  max-height: calc(100dvh - 2 * var(--ply-space-lg));
+  /* The body carries the padding, so the dialog element is hit only on its backdrop. */
+  padding: 0;
+  border: 1px solid var(--co-border-strong);
+  border-radius: var(--ply-radius-lg);
+  background: var(--ply-bg-surface);
+  color: var(--ply-color-body);
+}
+
+/* Only the changes scroll: the title and the buttons stay in view however many there are. */
+.not-saved-dialog[open] {
+  display: flex;
+  overflow: hidden;
+}
+
+.not-saved-dialog-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--ply-space);
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--ply-space-lg);
+  /* A long title without spaces. */
+  overflow-wrap: anywhere;
+}
+
+.not-saved-dialog-header {
+  display: flex;
+  flex: none;
+  align-items: start;
+  justify-content: space-between;
+  gap: var(--ply-space-sm);
+}
+
+.not-saved-dialog-header h2 {
+  /* A very long title can't push the changes out of view. */
+  display: -webkit-box;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 1.125rem;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.not-saved-dialog-header .btn {
+  flex: none;
+}
+
+.not-saved-dialog-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.not-saved-dialog-content:focus-visible {
+  outline: 2px solid var(--ply-color-focus);
+  outline-offset: 2px;
+}
+
+.not-saved-dialog-content p,
+.not-saved-dialog-problem {
+  margin: 0;
+}
+
+.not-saved-dialog-content ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ply-space);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.not-saved-dialog-content > p + ul {
+  margin-top: var(--ply-space);
+}
+
+.not-saved-dialog-content .not-saved-dialog-why {
+  color: var(--ply-color-secondary);
+  font-size: 0.875rem;
+}
+
+.not-saved-dialog-problem {
+  flex: none;
+  color: var(--co-danger);
+}
+
+.not-saved-dialog-actions {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  gap: var(--ply-space-sm);
+}
+
+/* Phones: a bottom sheet, its buttons stacked full width (design system §4.5). */
+.not-saved-dialog[data-layout='phone'] {
+  width: 100vw;
+  max-width: none;
+  margin: auto 0 0;
+  border-width: 1px 0 0;
+  border-radius: var(--ply-radius-lg) var(--ply-radius-lg) 0 0;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.not-saved-dialog[data-layout='phone'] .not-saved-dialog-actions {
+  flex-direction: column-reverse;
+}
+
+.not-saved-dialog[data-layout='phone'] .not-saved-dialog-actions .btn {
+  width: 100%;
+}
+
+.not-saved-dialog[data-layout='phone'] .btn {
+  min-width: 44px;
+  min-height: 44px;
+}

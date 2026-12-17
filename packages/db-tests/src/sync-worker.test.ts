@@ -130,7 +130,7 @@ describe('the sync worker against local Supabase', () => {
     expect(rowsA.map((r) => r.syncState)).toEqual(['synced', 'synced', 'synced']);
   });
 
-  it('a forbidden change ends as a conflict with the server row', async () => {
+  it("a forbidden change is recorded, and the row is the server's", async () => {
     const { docId, deviceB } = await sharedDocument();
 
     await trashDocument(deviceB.db, docId);
@@ -138,9 +138,11 @@ describe('the sync worker against local Supabase', () => {
 
     expect(await deviceB.db.documents.get(docId)).toMatchObject({
       deletedAt: null,
-      syncState: 'conflict',
-      conflictReason: 'forbidden',
+      syncState: 'synced',
     });
+    expect(await deviceB.db.rejectedChanges.toArray()).toMatchObject([
+      { op: 'document.trash', documentId: docId, reason: 'forbidden' },
+    ]);
     expect(await deviceB.db.outbox.count()).toBe(0);
   });
 
@@ -204,7 +206,7 @@ describe('the sync worker against local Supabase', () => {
     expect(await serverVersion(docId)).toBe(before + 1);
   });
 
-  it('a rejected leave restores the document as a conflict', async () => {
+  it('a rejected leave brings the document back and is recorded', async () => {
     const { docId, deviceA } = await sharedDocument();
 
     await leaveDocument(deviceA.db, docId);
@@ -213,10 +215,29 @@ describe('the sync worker against local Supabase', () => {
 
     expect(await deviceA.db.documents.get(docId)).toMatchObject({
       title: 'Plan',
-      syncState: 'conflict',
-      conflictReason: 'owner_rule',
+      syncState: 'synced',
     });
+    expect(await deviceA.db.rejectedChanges.toArray()).toMatchObject([
+      { op: 'grant.leave', documentId: docId, reason: 'owner_rule' },
+    ]);
     expect(await deviceA.db.outbox.count()).toBe(0);
+  });
+
+  it('a share of a document trashed elsewhere is recorded', async () => {
+    const { docId, deviceA } = await sharedDocument();
+    const laptop = await deviceFor(a);
+    const third = await createUser({ email: uniqueEmail('third'), name: 'Cleo' });
+    await trashDocument(deviceA.db, docId);
+    await synced(deviceA);
+
+    await shareDocument(laptop.db, docId, third, 'viewer');
+    await synced(laptop);
+
+    expect(await laptop.db.rejectedChanges.toArray()).toMatchObject([
+      { op: 'grant.set', documentId: docId, payload: { principalId: third }, reason: 'trashed' },
+    ]);
+    expect(await laptop.db.accessGrants.get(['document', docId, 'user', third])).toBeUndefined();
+    expect((await laptop.db.documents.get(docId))?.deletedAt).not.toBeNull();
   });
 
   it('reset drops a document whose tombstone is gone', async () => {

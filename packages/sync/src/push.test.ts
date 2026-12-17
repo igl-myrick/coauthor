@@ -1,14 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import {
-  uuidv7,
-  type PushBatch,
-  type PushEntry,
-  type PushResult,
-  type PushResults,
-  type RejectionReason,
-  type Uuid,
-} from '@coauthor/shared';
+import { uuidv7, type PushBatch, type RejectionReason, type Uuid } from '@coauthor/shared';
 import { createLocalDatabase, type LocalDatabase } from './database';
 import { createDocument, purgeDocument, renameDocument, trashDocument } from './documents';
 import { UserChangedError } from './errors';
@@ -16,8 +8,10 @@ import { leaveDocument, shareDocument, transferOwnership } from './grants';
 import { isGrantProtected, protectedRows } from './protection';
 import { PushResultMismatchError, pickBatch, pushAll } from './push';
 import {
-  fakeTransport,
+  appliedResult as applied,
   outboxEntries,
+  rejectedResult as rejected,
+  respond,
   seedDocument,
   seedGrant,
   seedUserState,
@@ -39,33 +33,6 @@ beforeEach(async () => {
 afterEach(async () => {
   await db.delete();
 });
-
-type Row = PushResult['row'];
-
-const applied = (entry: PushEntry, row: Row): PushResult => ({
-  mutation_id: entry.mutation_id,
-  status: 'applied',
-  row,
-});
-
-const rejected = (entry: PushEntry, reason: RejectionReason, row: Row): PushResult => ({
-  mutation_id: entry.mutation_id,
-  status: 'rejected',
-  reason,
-  row,
-});
-
-/** A transport whose n-th push answers with the n-th handler; pushes beyond them fail. */
-const respond = (...handlers: ((batch: PushBatch) => PushResults | Promise<PushResults>)[]) => {
-  let calls = 0;
-  return fakeTransport({
-    push: async (batch) => {
-      const handler = handlers[calls++];
-      if (handler === undefined) throw new Error('offline');
-      return handler(batch);
-    },
-  });
-};
 
 /** A synced document the user owns, shared with `other` as editor, with content. */
 async function sharedDocument(): Promise<{ id: Uuid; other: Uuid }> {
@@ -271,7 +238,7 @@ describe('applied results', () => {
 });
 
 describe('rejected results', () => {
-  it('rejected with a row: server values, conflict and reason', async () => {
+  it('rejected with a row: server values, synced', async () => {
     const { id } = await sharedDocument();
     await renameDocument(db, id, 'Mine');
 
@@ -285,8 +252,7 @@ describe('rejected results', () => {
 
     expect(await db.documents.get(id)).toMatchObject({
       title: 'Server',
-      syncState: 'conflict',
-      conflictReason: 'forbidden',
+      syncState: 'synced',
     });
     expect(await db.outbox.count()).toBe(0);
   });
@@ -321,8 +287,7 @@ describe('rejected results', () => {
     });
     expect(await db.accessGrants.get(['document', id, 'user', userId])).toMatchObject({
       role: 'owner',
-      syncState: 'conflict',
-      conflictReason: 'invalid',
+      syncState: 'pending',
     });
     expect(await db.contents.get(id)).toBeDefined();
   });
@@ -336,7 +301,7 @@ describe('rejected results', () => {
     });
     expect(await db.accessGrants.get(['document', id, 'user', userId])).toMatchObject({
       role: 'owner',
-      syncState: 'conflict',
+      syncState: 'pending',
     });
     expect(await db.contents.get(id)).toBeDefined();
     expect(await db.contents.get(`${id}:comments`)).toBeDefined();
@@ -355,7 +320,7 @@ describe('rejected results', () => {
     await pushAll(db, transport, userId);
 
     expect(transport.pushed[0]!.map((e) => e.op)).toEqual(['document.create', 'document.update']);
-    await expectKeptCreate(id, 'not_found');
+    await expectKeptCreate(id, 'invalid');
     expect(await db.documents.get(id)).toMatchObject({ title: 'Renamed offline' });
   });
 
@@ -376,7 +341,7 @@ describe('rejected results', () => {
       userId,
     );
 
-    await expectKeptCreate(id, 'not_found');
+    await expectKeptCreate(id, 'invalid');
   });
 
   it('an applied null result keeps a rejected create and its reason', async () => {
@@ -399,7 +364,7 @@ describe('rejected results', () => {
   });
 });
 
-describe('protected rows and conflicts', () => {
+describe('protected and stale rows', () => {
   it('does not overwrite a row a newer entry protects', async () => {
     const { id } = await sharedDocument();
     await renameDocument(db, id, 'Mine');
@@ -419,7 +384,7 @@ describe('protected rows and conflicts', () => {
     });
   });
 
-  it('a rejection on a protected row still marks conflict', async () => {
+  it('a rejection on a protected row keeps the row', async () => {
     const { id } = await sharedDocument();
     await renameDocument(db, id, 'Mine');
 
@@ -431,8 +396,7 @@ describe('protected rows and conflicts', () => {
 
     expect(await db.documents.get(id)).toMatchObject({
       title: 'Newer',
-      syncState: 'conflict',
-      conflictReason: 'forbidden',
+      syncState: 'pending',
     });
   });
 
@@ -452,7 +416,7 @@ describe('protected rows and conflicts', () => {
     expect(await db.documents.get(doc.id)).toEqual({ ...before, syncState: 'synced' });
   });
 
-  it('a stale grant keeps its values and its conflict', async () => {
+  it('a stale grant keeps its values and is synced', async () => {
     const { id } = await sharedDocument();
     const third = uuidv7();
     await seedGrant(db, {
@@ -460,11 +424,8 @@ describe('protected rows and conflicts', () => {
       principalId: third,
       role: 'viewer',
       version: 6,
-      syncState: 'conflict',
-      conflictReason: 'forbidden',
     });
     await shareDocument(db, id, third, 'editor');
-    const before = await db.accessGrants.get(['document', id, 'user', third]);
 
     await pushAll(
       db,
@@ -479,11 +440,11 @@ describe('protected rows and conflicts', () => {
       userId,
     );
 
-    expect(await db.accessGrants.get(['document', id, 'user', third])).toEqual(before);
-    expect(before).toMatchObject({ role: 'editor', syncState: 'conflict' });
+    const after = await db.accessGrants.get(['document', id, 'user', third]);
+    expect(after).toMatchObject({ role: 'editor', version: 6, syncState: 'synced' });
   });
 
-  it('conflict survives an applied result', async () => {
+  it('a conflict an old version left goes with the next result', async () => {
     const doc = await seedDocument(db, { syncState: 'conflict', conflictReason: 'forbidden' });
     await renameDocument(db, doc.id, 'Mine');
 
@@ -495,12 +456,9 @@ describe('protected rows and conflicts', () => {
       userId,
     );
 
-    expect(await db.documents.get(doc.id)).toMatchObject({
-      title: 'Server',
-      version: 4,
-      syncState: 'conflict',
-      conflictReason: 'forbidden',
-    });
+    const after = await db.documents.get(doc.id);
+    expect(after).toMatchObject({ title: 'Server', version: 4, syncState: 'synced' });
+    expect(after).not.toHaveProperty('conflictReason');
   });
 });
 
@@ -523,6 +481,68 @@ describe('follow-on rows', () => {
     });
   });
 
+  /** Creates a document whose create is applied while newer changes wait: still version 0. */
+  async function appliedCreate(change: (id: Uuid) => Promise<void>): Promise<Uuid> {
+    const id = await createDocument(db, { title: 'Plan' });
+    const transport = respond(async (batch) => {
+      await change(id);
+      return batch.map((e) => applied(e, serverDocument({ id, title: 'Plan', version: 1 })));
+    });
+    await expect(pushAll(db, transport, userId)).rejects.toThrow('offline');
+    return id;
+  }
+
+  it('a document lost right after its create is removed', async () => {
+    const id = await appliedCreate((created) => renameDocument(db, created, 'Renamed'));
+    expect(await db.documents.get(id)).toMatchObject({ version: 0 });
+
+    await pushAll(
+      db,
+      respond((batch) => batch.map((e) => rejected(e, 'not_found', null))),
+      userId,
+    );
+
+    await expectRemoved(id);
+  });
+
+  it('a state row lost right after its document was created is removed', async () => {
+    const id = await appliedCreate(async (created) => {
+      // First, so its answer is applied while the document is still at version 0.
+      await setStarred(db, created, true);
+      await renameDocument(db, created, 'Renamed');
+    });
+
+    await pushAll(
+      db,
+      respond((batch) =>
+        batch.map((e) =>
+          applied(e, e.op === 'document.update' ? serverDocument({ id, version: 2 }) : null),
+        ),
+      ),
+      userId,
+    );
+
+    expect(await db.documentUserState.get([userId, id])).toBeUndefined();
+  });
+
+  it('a create rejected with a server row is a document the server has', async () => {
+    const id = await createDocument(db, { title: 'Plan' });
+
+    await pushAll(
+      db,
+      respond((batch) =>
+        batch.map((e) => rejected(e, 'invalid', serverDocument({ id, title: 'Plan' }))),
+      ),
+      userId,
+    );
+
+    expect(await db.documents.get(id)).toMatchObject({ syncState: 'synced', version: 3 });
+    expect(await db.accessGrants.get(['document', id, 'user', userId])).toMatchObject({
+      syncState: 'synced',
+    });
+    expect(await db.rejectedChanges.count()).toBe(0);
+  });
+
   it('transfer rejected: cursor set to 0', async () => {
     const { id, other } = await sharedDocument();
     await db.syncMeta.put({ key: 'cursor', value: 50 });
@@ -539,11 +559,9 @@ describe('follow-on rows', () => {
     );
 
     expect(await db.syncMeta.get('cursor')).toEqual({ key: 'cursor', value: 0 });
-    expect(await db.syncMeta.get('restoreConflicts')).toBeUndefined();
     expect(await db.accessGrants.get(['document', id, 'user', other])).toMatchObject({
       role: 'editor',
-      syncState: 'conflict',
-      conflictReason: 'forbidden',
+      syncState: 'synced',
     });
   });
 
@@ -586,7 +604,7 @@ describe('follow-on rows', () => {
     await expectRemoved(id);
   });
 
-  it('purge rejected: cursor set to 0 and restoreConflicts recorded', async () => {
+  it('purge rejected: the document is back, cursor set to 0', async () => {
     const { id } = await sharedDocument();
     await db.syncMeta.put({ key: 'cursor', value: 50 });
     await purgeDocument(db, id);
@@ -598,17 +616,10 @@ describe('follow-on rows', () => {
     );
 
     expect(await db.syncMeta.get('cursor')).toEqual({ key: 'cursor', value: 0 });
-    expect(await db.syncMeta.get('restoreConflicts')).toEqual({
-      key: 'restoreConflicts',
-      value: [{ documentId: id, reason: 'owner_rule' }],
-    });
-    expect(await db.documents.get(id)).toMatchObject({
-      syncState: 'conflict',
-      conflictReason: 'owner_rule',
-    });
+    expect(await db.documents.get(id)).toMatchObject({ syncState: 'synced' });
   });
 
-  it("leave rejected: the user's grant is written as conflict, cursor 0", async () => {
+  it("leave rejected: the user's grant is back, cursor 0", async () => {
     const { id } = await sharedDocument();
     await db.syncMeta.put({ key: 'cursor', value: 50 });
     await leaveDocument(db, id);
@@ -629,13 +640,8 @@ describe('follow-on rows', () => {
 
     expect(await db.accessGrants.get(['document', id, 'user', userId])).toMatchObject({
       role: 'owner',
-      syncState: 'conflict',
-      conflictReason: 'owner_rule',
+      syncState: 'synced',
     });
     expect(await db.syncMeta.get('cursor')).toEqual({ key: 'cursor', value: 0 });
-    expect(await db.syncMeta.get('restoreConflicts')).toEqual({
-      key: 'restoreConflicts',
-      value: [{ documentId: id, reason: 'owner_rule' }],
-    });
   });
 });

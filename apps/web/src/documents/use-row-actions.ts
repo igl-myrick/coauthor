@@ -9,13 +9,15 @@ import {
 } from '@coauthor/sync';
 import { useState } from 'react';
 import type { ContentManager } from '../content/content-manager';
+import { discardDocument } from '../rejected/discard';
 import { displayTitle } from './display-title';
 import type { DocumentListItem } from './document-list';
 import type { ListName } from './document-lists';
 
-export type RowAction = 'star' | 'unstar' | 'archive' | 'unarchive' | 'trash' | 'restore' | 'purge';
+export type RowAction =
+  'star' | 'unstar' | 'archive' | 'unarchive' | 'trash' | 'restore' | 'purge' | 'discard';
 
-/** The actions that ask first. */
+/** The actions that ask first here. The "Not saved" dialog asks before a discard. */
 export type ConfirmedAction = 'trash' | 'purge';
 
 export function needsConfirmation(action: RowAction): action is ConfirmedAction {
@@ -25,7 +27,8 @@ export function needsConfirmation(action: RowAction): action is ConfirmedAction 
 type Content = Pick<ContentManager, 'discard'>;
 
 type ActionDefinition = {
-  write: (db: LocalDatabase, id: Uuid, content: Content) => Promise<void>;
+  /** False means nothing was done: nothing is said, and the row stays. */
+  write: (db: LocalDatabase, id: Uuid, content: Content) => Promise<void | boolean>;
   /** What a screen reader hears. */
   done: (title: string) => string;
   /** What couldn't be done, after "Couldn't". */
@@ -73,6 +76,11 @@ const ACTIONS: Record<RowAction, ActionDefinition> = {
     done: (title) => `Deleted "${title}" forever`,
     failed: (title) => `delete "${title}"`,
   },
+  discard: {
+    write: (db, id, content) => discardDocument(db, content, id),
+    done: (title) => `Discarded "${title}"`,
+    failed: (title) => `discard "${title}"`,
+  },
 };
 
 /** Whether the row leaves `list` once `action` is done. */
@@ -110,8 +118,8 @@ export function useRowActions({
     setFailure(null);
     const stays = leavesList(list, action) ? beforeLeaving(item.id) : undefined;
     try {
-      await write(db, item.id, content);
-      announce(done(title));
+      if ((await write(db, item.id, content)) === false) stays?.();
+      else announce(done(title));
     } catch (error) {
       console.warn(`Couldn't ${action} a document`, error);
       stays?.();

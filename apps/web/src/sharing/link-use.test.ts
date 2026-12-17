@@ -32,7 +32,6 @@ test('counts the people each link gave access, as a revoke would find them', asy
   await grant({ sourceLinkId: otherLink });
   await grant(); // direct
   await grant({ sourceLinkId: linkId, revokedAt: '2026-12-10T00:00:00Z' });
-  await grant({ sourceLinkId: linkId, syncState: 'conflict' });
   await grant({ sourceLinkId: linkId }, uuidv7());
 
   const { joined, grantsPending } = await readLinkUse(db, documentId);

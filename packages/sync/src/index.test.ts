@@ -23,6 +23,10 @@ const FUNCTIONS = [
   'signedInUserId',
   'createSyncWorker',
   'SyncAuthError',
+  'isRejectedCreate',
+  'dismissRejectedChanges',
+  'retryCreate',
+  'discardRejectedCreate',
 ];
 
 const INTERNAL = [
@@ -35,6 +39,7 @@ const INTERNAL = [
   'loadDocument',
   'currentUserId',
   'pending',
+  'recordRejection',
   'pushAll',
   'pullAll',
   'resetAll',

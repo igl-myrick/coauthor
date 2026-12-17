@@ -14,20 +14,20 @@ import { fakeSupabase } from '../test/fake-supabase';
 import { installMatchMedia } from '../test/match-media';
 import { openShareLinks, shareLinkRow } from '../test/open-share-dialog';
 import { renderApp, testDatabase } from '../test/render-app';
+import { putRejectedChange } from '../test/seed';
 
 let db: LocalDatabase;
 let userId: Uuid;
 let documentId: Uuid;
 let ana: Uuid;
 let ben: Uuid;
-let cy: Uuid;
 
 beforeEach(async () => {
   db = testDatabase();
   userId = uuidv7();
   await bindUser(db, userId);
   documentId = await createDocument(db, { title: 'Notes' });
-  [ana, ben, cy] = [uuidv7(), uuidv7(), uuidv7()];
+  [ana, ben] = [uuidv7(), uuidv7()];
 });
 
 afterEach(async () => {
@@ -64,14 +64,12 @@ async function profile(id: Uuid, displayName: string, overrides: Partial<Profile
   });
 }
 
-/** Ana (editor), Ben (viewer), and Cy, whose grant the server rejected. */
+/** Ana (editor) and Ben (viewer). */
 async function seedPeople() {
   await profile(ana, 'Ana Diaz');
   await profile(ben, 'Ben Ito');
-  await profile(cy, 'Cy Moss');
   await grant(ana, 'editor');
   await grant(ben, 'viewer');
-  await grant(cy, 'commenter', { syncState: 'conflict' });
 }
 
 async function open(rowCount: number) {
@@ -122,24 +120,33 @@ async function revoke(name: string) {
 
 test("the owner's dialog is named Share and has no owner-only note", async () => {
   await seedPeople();
-  await open(4);
+  await open(3);
   const dialog = screen.getByRole('dialog', { name: 'Share "Notes"' });
   expect(dialog.textContent).not.toContain('Only the owner can share this document.');
 });
 
-test("the owner's row and a Not saved row have no controls", async () => {
+test("the owner's row has no controls", async () => {
   await seedPeople();
-  await open(4);
+  await open(3);
   expect(within(rowOf('You')).queryByRole('button', { name: /^Role for / })).toBeNull();
   expect(within(rowOf('You')).getByText('Owner')).toBeTruthy();
-  expect(within(rowOf('Cy Moss')).queryByRole('button', { name: /^Role for / })).toBeNull();
-  expect(within(rowOf('Cy Moss')).queryByRole('button', { name: /More actions/ })).toBeNull();
-  expect(within(rowOf('Cy Moss')).getByText('Commenter')).toBeTruthy();
+});
+
+test('after a rejected role change the person keeps their controls', async () => {
+  await seedPeople();
+  await putRejectedChange(db, documentId, {
+    op: 'grant.set',
+    payload: { id: uuidv7(), resourceId: documentId, principalId: ana, role: 'viewer' },
+    reason: 'owner_rule',
+  });
+  await open(3);
+  expect(roleButton('Ana Diaz').textContent).toBe('Editor');
+  expect(screen.getByRole('dialog').textContent).not.toContain('Not saved');
 });
 
 test('changing a role writes grant.set and announces it', async () => {
   await seedPeople();
-  await open(4);
+  await open(3);
   expect(roleButton('Ana Diaz').textContent).toBe('Editor');
   await chooseRole('Ana Diaz', 'Commenter');
 
@@ -161,7 +168,7 @@ test('changing a role writes grant.set and announces it', async () => {
 
 test('the role menu lists the three roles, the current one checked', async () => {
   await seedPeople();
-  await open(4);
+  await open(3);
   fireEvent.click(roleButton('Ana Diaz'));
   const menu = await screen.findByRole('menu', { name: 'Role for Ana Diaz' });
   const radios = within(menu).getAllByRole('menuitemradio');
@@ -179,7 +186,7 @@ test('the role menu lists the three roles, the current one checked', async () =>
 
 test('choosing the current role writes nothing', async () => {
   await seedPeople();
-  await open(4);
+  await open(3);
   const before = await db.outbox.count();
   await chooseRole('Ana Diaz', 'Editor');
   await new Promise((resolve) => setTimeout(resolve, 50));
@@ -200,7 +207,7 @@ test('a pending grant can still be changed', async () => {
 
 test('the row menu offers Make owner then Revoke access, the latter in the danger tone', async () => {
   await seedPeople();
-  await open(4);
+  await open(3);
   fireEvent.click(screen.getByRole('button', { name: 'More actions for Ana Diaz' }));
   const items = await screen.findAllByRole('menuitem');
   expect(items.map((item) => item.textContent)).toEqual(['Make owner', 'Revoke access']);
@@ -209,7 +216,7 @@ test('the row menu offers Make owner then Revoke access, the latter in the dange
 
 test('Revoke access asks first; Cancel writes nothing', async () => {
   await seedPeople();
-  await open(4);
+  await open(3);
   const confirmation = await askToRevoke('Ana Diaz');
   expect(confirmation.textContent).toContain(
     "They'll lose access right away. Changes they haven't synced yet won't be saved.",
@@ -221,7 +228,7 @@ test('Revoke access asks first; Cancel writes nothing', async () => {
     expect(screen.queryByRole('alertdialog')).toBeNull();
   });
   expect((await db.outbox.toArray()).some((entry) => entry.op === 'grant.revoke')).toBe(false);
-  expect(within(people()).getAllByRole('listitem')).toHaveLength(4);
+  expect(within(people()).getAllByRole('listitem')).toHaveLength(3);
   expect(document.activeElement).toBe(
     screen.getByRole('button', { name: 'More actions for Ana Diaz' }),
   );
@@ -229,7 +236,7 @@ test('Revoke access asks first; Cancel writes nothing', async () => {
 
 test('the revoke confirmation goes when the user stops being the owner', async () => {
   await seedPeople();
-  await open(4);
+  await open(3);
   await askToRevoke('Ana Diaz');
   await db.accessGrants.update(['document', documentId, 'user', userId], { role: 'editor' });
   await waitFor(() => {
@@ -240,7 +247,7 @@ test('the revoke confirmation goes when the user stops being the owner', async (
 
 test('revoking writes grant.revoke, drops the row and announces it', async () => {
   await seedPeople();
-  await open(4);
+  await open(3);
   await revoke('Ana Diaz');
   await waitFor(() => {
     expect(within(people()).getAllByRole('listitem')).toHaveLength(3);
@@ -256,7 +263,7 @@ test('revoking writes grant.revoke, drops the row and announces it', async () =>
 
 test("focus after revoking moves to the next row's role button", async () => {
   await seedPeople();
-  await open(4);
+  await open(3);
   await revoke('Ana Diaz');
   await waitFor(() => {
     expect(document.activeElement).toBe(roleButton('Ben Ito'));
@@ -284,7 +291,7 @@ test('focus after revoking the last row', async () => {
 test('a failed role change keeps the stored role and says so', async () => {
   vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   await seedPeople();
-  await open(4);
+  await open(3);
   // Without a signed-in user on the device, every repository write throws.
   await db.syncMeta.delete('userId');
 
@@ -317,7 +324,7 @@ test('a non-owner sees the list with roles as text and no Add people', async () 
 
 async function startTransfer() {
   await seedPeople();
-  await open(4);
+  await open(3);
   const more = screen.getByRole('button', { name: 'More actions for Ana Diaz' });
   more.focus();
   fireEvent.click(more);
@@ -370,7 +377,7 @@ test('switches to the read-only view after a transfer, focus on the dialog', asy
 test('phone rows put the controls on a second line', async () => {
   installMatchMedia(false, 375);
   await seedPeople();
-  await open(4);
+  await open(3);
   expect(screen.getByRole('dialog', { name: 'Share "Notes"' }).dataset.layout).toBe('phone');
   // jsdom can't lay out; the wrapper is what the phone CSS wraps onto its own line.
   expect(roleButton('Ana Diaz').closest('.share-dialog-person-controls')).not.toBeNull();

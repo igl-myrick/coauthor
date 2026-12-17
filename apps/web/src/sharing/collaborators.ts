@@ -6,11 +6,11 @@ import { useKeyedLiveQuery } from '../data/use-keyed-live-query';
 import type { AvatarPerson } from '../people/Avatar';
 
 /**
- * Whether a grant makes its principal a collaborator: live, and not rejected by the server.
- * The one rule shared by the share dialog and the document list (share dialog design).
+ * Whether a grant makes its principal a collaborator: it is live. The one rule shared by the
+ * share dialog and the document list (share dialog design).
  */
 export function isCollaboratorGrant(grant: AccessGrantRecord): boolean {
-  return grant.revokedAt === null && grant.syncState !== 'conflict';
+  return grant.revokedAt === null;
 }
 
 /** Who a profile shows: `null` (Unknown user) when it is missing or a tombstone (spec §4.2). */
@@ -42,8 +42,7 @@ export type CollaboratorEntry = {
 };
 
 /**
- * Every unrevoked grant on a document, rejected ones included (the dialog shows them as not
- * saved): the owner first, then by name, unknown people last.
+ * Everyone with access to a document, the owner first, then by name, unknown people last.
  */
 export async function readDocumentCollaborators(
   db: LocalDatabase,
@@ -54,7 +53,7 @@ export async function readDocumentCollaborators(
       .where('[resourceType+resourceId]')
       .equals(['document', documentId])
       .toArray()
-  ).filter((grant) => grant.revokedAt === null && grant.principalType === 'user');
+  ).filter((grant) => isCollaboratorGrant(grant) && grant.principalType === 'user');
   const profiles = await db.profiles.bulkGet(grants.map((grant) => grant.principalId));
 
   return grants

@@ -4,7 +4,12 @@
 import type { Timestamp, Uuid } from '@coauthor/shared';
 import type { LocalDatabase } from './database';
 import { NotSignedInError } from './errors';
-import type { SyncFields } from './records';
+import {
+  isRejectedCreate,
+  type DocumentRecord,
+  type DocumentSyncFields,
+  type SyncFields,
+} from './records';
 
 /**
  * The signed-in user on this device (`syncMeta.userId`), or `undefined`. Reads only the
@@ -28,17 +33,27 @@ export function timestamp(): Timestamp {
 }
 
 /**
- * The sync fields of a row a call changes: `'pending'`, unless the row is in `'conflict'`,
- * which it keeps, with its reason, until the user dismisses it (spec §6.3). Spread it after
- * the row's other fields; call it with no argument for a new row.
+ * The sync fields of a row a call changes: `'pending'`, unless it is a document whose create
+ * the server rejected, which stays in `'conflict'` with its reason until Retry or Discard
+ * (spec §6.3). Grants and state rows pass nothing.
  */
-export function pending(row?: SyncFields): SyncFields {
-  if (row?.syncState === 'conflict') {
-    return row.conflictReason === undefined
-      ? { syncState: 'conflict' }
-      : { syncState: 'conflict', conflictReason: row.conflictReason };
-  }
-  return { syncState: 'pending' };
+export function pending(): SyncFields;
+export function pending(document: DocumentRecord): DocumentSyncFields;
+export function pending(document?: DocumentRecord): DocumentSyncFields {
+  if (document === undefined || !isRejectedCreate(document)) return { syncState: 'pending' };
+  return document.conflictReason === undefined
+    ? { syncState: 'conflict' }
+    : { syncState: 'conflict', conflictReason: document.conflictReason };
+}
+
+/** The row with these sync fields, and without a reason left from before. */
+export function withSync<T extends DocumentSyncFields>(
+  row: T,
+  fields: Pick<T, 'syncState'> & Pick<DocumentSyncFields, 'conflictReason'>,
+): T {
+  const next: T = { ...row, ...fields };
+  if (fields.conflictReason === undefined) delete next.conflictReason;
+  return next;
 }
 
 /** The outbox `entityId` of a grant entry. */

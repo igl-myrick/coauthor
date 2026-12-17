@@ -10,6 +10,7 @@ import {
   page,
   seedDocument,
   seedGrant,
+  seedRejectedChange,
   seedUserState,
   serverDocument,
   serverGrant,
@@ -131,16 +132,14 @@ describe('rows', () => {
     expect(grants[0]).toMatchObject({ id: pulled.id, role: 'viewer', syncState: 'synced' });
   });
 
-  it('keeps conflict when writing server values', async () => {
+  it('a pulled row is synced, whatever it was', async () => {
     const doc = await seedDocument(db, { syncState: 'conflict', conflictReason: 'forbidden' });
 
     await apply(page({ documents: [serverDocument({ id: doc.id, title: 'Server' })] }));
 
-    expect(await db.documents.get(doc.id)).toMatchObject({
-      title: 'Server',
-      syncState: 'conflict',
-      conflictReason: 'forbidden',
-    });
+    const after = await db.documents.get(doc.id);
+    expect(after).toMatchObject({ title: 'Server', syncState: 'synced' });
+    expect(after).not.toHaveProperty('conflictReason');
   });
 
   it('a page for another user writes nothing', async () => {
@@ -300,113 +299,57 @@ describe('cursor', () => {
     expect(await storedCursor()).toBe(50);
   });
 
-  it('restoreConflicts marks the returned document and empties the list', async () => {
-    const doc = serverDocument();
-    const later = uuidv7();
-    await db.syncMeta.put({
-      key: 'restoreConflicts',
-      value: [
-        { documentId: doc.id, reason: 'owner_rule' },
-        { documentId: later, reason: 'forbidden' },
-      ],
-    });
-
-    await apply(page({ documents: [doc] }));
-
-    expect(await db.documents.get(doc.id)).toMatchObject({
-      syncState: 'conflict',
-      conflictReason: 'owner_rule',
-    });
-    expect(await db.syncMeta.get('restoreConflicts')).toEqual({
-      key: 'restoreConflicts',
-      value: [{ documentId: later, reason: 'forbidden' }],
-    });
-
-    await apply(page({ documents: [serverDocument({ id: later })] }));
-
-    expect(await db.syncMeta.get('restoreConflicts')).toEqual({
-      key: 'restoreConflicts',
-      value: [],
-    });
-  });
-
-  it('a removed document drops its restoreConflicts entry', async () => {
-    const doc = await localDocument();
-    await db.syncMeta.put({
-      key: 'restoreConflicts',
-      value: [{ documentId: doc.id, reason: 'owner_rule' }],
-    });
-
-    await apply(page({ removed: [doc.id] }));
-
-    await expectRemoved(doc.id);
-    expect(await db.syncMeta.get('restoreConflicts')).toEqual({
-      key: 'restoreConflicts',
-      value: [],
-    });
-  });
-
-  it('a completed pull from cursor 0 drops restoreConflicts it did not settle', async () => {
-    const lost = uuidv7();
+  it('a full pull drops rejected changes whose document is not here', async () => {
+    await seedRejectedChange(db, uuidv7());
     const returned = serverDocument();
-    await db.syncMeta.put({
-      key: 'restoreConflicts',
-      value: [
-        { documentId: lost, reason: 'owner_rule' },
-        { documentId: returned.id, reason: 'forbidden' },
-      ],
+    const back = await seedRejectedChange(db, returned.id);
+    const create = await seedDocument(db, {
+      version: 0,
+      changeSeq: null,
+      syncState: 'conflict',
+      conflictReason: 'invalid',
     });
-    const restores = async () => {
-      const meta = await db.syncMeta.get('restoreConflicts');
-      return meta?.key === 'restoreConflicts' ? meta.value : undefined;
-    };
-
-    // A pull from a later cursor keeps the entry: only a full pull can settle it.
-    await setCursor(50);
-    await pullAll(db, pages(page({ cursor: 60 })), userId, 500);
-    expect(await restores()).toHaveLength(2);
-
+    const onCreate = await seedRejectedChange(db, create.id);
     await setCursor(0);
+
     const responses = [
-      page({ documents: [returned], cursor: 10, has_more: true }),
-      page({ cursor: 20 }),
+      page({ cursor: 10, has_more: true }),
+      page({ documents: [returned], cursor: 20 }),
     ];
-    let afterFirstPage: unknown;
+    let afterFirstPage = 0;
     const transport = fakeTransport({
       pull: async (cursor) => {
-        if (cursor === 10) afterFirstPage = await restores();
+        if (cursor === 10) afterFirstPage = await db.rejectedChanges.count();
         return responses.shift()!;
       },
     });
-
     expect(await pullAll(db, transport, userId, 500)).toBe('done');
 
-    // Kept while pages remain; dropped once the last page is applied.
-    expect(afterFirstPage).toEqual([{ documentId: lost, reason: 'owner_rule' }]);
-    expect(await restores()).toEqual([]);
-    expect(await db.documents.get(returned.id)).toMatchObject({
-      syncState: 'conflict',
-      conflictReason: 'forbidden',
-    });
+    // Kept while pages remain: the document may still come.
+    expect(afterFirstPage).toBe(3);
+    const kept = await db.rejectedChanges.toCollection().primaryKeys();
+    expect(kept.sort()).toEqual([back, onCreate].sort());
   });
 
-  it('a held pull from cursor 0 keeps restoreConflicts', async () => {
+  it('an ordinary pull drops no rejected change', async () => {
+    await seedRejectedChange(db, uuidv7());
+    await setCursor(50);
+
+    await pullAll(db, pages(page({ cursor: 60 })), userId, 500);
+
+    expect(await db.rejectedChanges.count()).toBe(1);
+  });
+
+  it('a pull that skipped a row drops no rejected change', async () => {
     const doc = await localDocument();
     await renameDocument(db, doc.id, 'Mine');
-    const lost = uuidv7();
-    await db.syncMeta.put({
-      key: 'restoreConflicts',
-      value: [{ documentId: lost, reason: 'owner_rule' }],
-    });
+    await seedRejectedChange(db, uuidv7());
     await setCursor(0);
 
     const transport = pages(page({ documents: [serverDocument({ id: doc.id })], cursor: 10 }));
     expect(await pullAll(db, transport, userId, 500)).toBe('held');
 
-    expect(await db.syncMeta.get('restoreConflicts')).toEqual({
-      key: 'restoreConflicts',
-      value: [{ documentId: lost, reason: 'owner_rule' }],
-    });
+    expect(await db.rejectedChanges.count()).toBe(1);
   });
 
   it('pages until has_more is false', async () => {

@@ -1,8 +1,11 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it } from 'vitest';
+import { Dexie } from 'dexie';
 import {
+  CONTENT_STORES,
   attachPersistence,
   clearPersistence,
+  contentAddon,
   contentTables,
   type ContentDatabase,
 } from '@coauthor/editor/persistence';
@@ -98,6 +101,7 @@ describe('local database', () => {
         'documentUserState',
         'documents',
         'outbox',
+        'rejectedChanges',
         'profiles',
         'syncMeta',
       ].sort(),
@@ -292,6 +296,78 @@ describe('local database', () => {
       expect(await other.documents.get(id)).toBeUndefined();
     } finally {
       await other.delete();
+    }
+  });
+});
+
+/** A database as the app's first version made it: `version(1)`'s stores, frozen here. */
+function firstVersion(name: string): Dexie {
+  const old = new Dexie(name, { addons: [contentAddon] });
+  old.version(1).stores({
+    documents: 'id, changeSeq, contentEditedAt, deletedAt, purgedAt, syncState',
+    accessGrants:
+      '[resourceType+resourceId+principalType+principalId], id, [resourceType+resourceId], principalId, syncState',
+    documentUserState: '[userId+documentId], userId, lastOpenedAt, syncState',
+    profiles: 'id',
+    outbox: 'mutationId, createdAt, [entity+entityId+op]',
+    syncMeta: 'key',
+    ...CONTENT_STORES,
+  });
+  return old;
+}
+
+describe('upgrades', () => {
+  it('upgrades version 1: old conflicts are cleared and rejected creates kept', async () => {
+    const name = `test-${uuidv7()}`;
+    const userId = uuidv7();
+    const [renamed, created, plain] = [uuidv7(), uuidv7(), uuidv7()];
+    const conflict = (reason: string) => ({ syncState: 'conflict', conflictReason: reason });
+    const local = { changeSeq: null };
+    const old = firstVersion(name);
+    await old.table('documents').bulkAdd([
+      { ...toCamelKeys(documentRow(renamed)), ...local, version: 3, ...conflict('forbidden') },
+      { ...toCamelKeys(documentRow(created)), ...local, version: 0, ...conflict('invalid') },
+      { ...toCamelKeys(documentRow(plain)), syncState: 'pending' },
+    ]);
+    await old.table('accessGrants').bulkAdd([
+      { ...toCamelKeys(grantRow(uuidv7(), renamed, userId)), ...conflict('forbidden') },
+      { ...toCamelKeys(grantRow(uuidv7(), created, userId)), ...conflict('invalid') },
+    ]);
+    await old.table('documentUserState').bulkAdd([
+      { userId, documentId: renamed, starred: true, ...conflict('trashed') },
+      { userId, documentId: created, starred: true, ...conflict('not_found') },
+    ]);
+    await old.table('syncMeta').bulkAdd([
+      { key: 'userId', value: userId },
+      { key: 'restoreConflicts', value: [{ documentId: uuidv7(), reason: 'owner_rule' }] },
+    ]);
+    await old.table('contents').bulkAdd([{ key: renamed }, { key: created }]);
+    old.close();
+
+    const upgraded = createLocalDatabase(name);
+    try {
+      const row = await upgraded.documents.get(renamed);
+      expect(row).toMatchObject({ syncState: 'synced', version: 3 });
+      expect(row).not.toHaveProperty('conflictReason');
+      expect(await upgraded.documents.get(created)).toMatchObject(conflict('invalid'));
+      expect(await upgraded.documents.get(plain)).toMatchObject({ syncState: 'pending' });
+      const grant = (id: string) => upgraded.accessGrants.get(['document', id, 'user', userId]);
+      expect(await grant(created)).toMatchObject({ syncState: 'pending' });
+      expect(await grant(created)).not.toHaveProperty('conflictReason');
+      expect(await grant(renamed)).toMatchObject({ syncState: 'synced' });
+      expect(await grant(renamed)).not.toHaveProperty('conflictReason');
+      const state = await upgraded.documentUserState.get([userId, renamed]);
+      expect(state).toMatchObject({ starred: true, syncState: 'synced' });
+      expect(state).not.toHaveProperty('conflictReason');
+      expect(await upgraded.documentUserState.get([userId, created])).toMatchObject({
+        starred: true,
+        syncState: 'pending',
+      });
+      expect(await upgraded.syncMeta.toCollection().primaryKeys()).toEqual(['userId']);
+      expect(await upgraded.contents.count()).toBe(2);
+      expect(await upgraded.rejectedChanges.count()).toBe(0);
+    } finally {
+      await upgraded.delete();
     }
   });
 });

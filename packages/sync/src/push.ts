@@ -12,16 +12,12 @@ import {
   type RejectionReason,
   type Uuid,
 } from '@coauthor/shared';
+import { withSync } from './context';
 import type { LocalDatabase } from './database';
 import { removalTables, removeDocumentLocally } from './documents';
 import { assertUser, isGrantProtected, protectedRows, type ProtectedRows } from './protection';
-import type {
-  AccessGrantKey,
-  DocumentRecord,
-  OutboxEntry,
-  RestoreConflict,
-  SyncFields,
-} from './records';
+import { isRejectedCreate, type AccessGrantKey, type OutboxEntry } from './records';
+import { recordRejection } from './rejected';
 import type { SyncTransport } from './transport';
 
 const BATCH_SIZE = 50;
@@ -103,7 +99,10 @@ function recordError(db: LocalDatabase, batch: OutboxEntry[], lastError: string)
   });
 }
 
-/** Applies a batch's results in order, in one transaction. */
+/**
+ * Applies a batch's results in order, in one transaction. Applied or rejected, a row takes
+ * the server's value; a rejected change is recorded (`rejected.ts`).
+ */
 function applyResults(
   db: LocalDatabase,
   userId: Uuid,
@@ -136,39 +135,51 @@ async function applyResult(
   switch (entry.op) {
     // Applied, the document stays removed, whatever row comes back. Rejected with no row,
     // the user can no longer see it, so it stays removed too. Rejected with a row, it comes
-    // back: the row is written as `conflict`, and the next pull restores the document.
+    // back: no ordinary pull returns it, since its server row didn't change, so the next one
+    // starts from cursor 0.
     case 'document.purge':
     case 'grant.leave': {
       const id = entry.op === 'document.purge' ? entry.payload.id : entry.payload.resourceId;
       if (reason === undefined || result.row === null) {
         await removeDocumentLocally(db, id, userId);
-      } else {
-        if (entry.op === 'document.purge') {
-          await writeDocument(db, p, id, result.row as DocumentRow, reason);
-        } else {
-          const row = result.row as AccessGrantRow;
-          await writeGrant(db, p, row.resource_id, row.principal_id, row, reason);
-        }
-        await restoreLater(db, id, reason);
+        return;
       }
+      if (entry.op === 'document.purge') {
+        await writeDocument(db, p, id, result.row as DocumentRow);
+      } else {
+        const row = result.row as AccessGrantRow;
+        await writeGrant(db, p, row.resource_id, row.principal_id, row);
+      }
+      await db.syncMeta.put({ key: 'cursor', value: 0 });
+      break;
+    }
+
+    case 'document.create': {
+      const id = entry.payload.id;
+      const row = result.row as DocumentRow | null;
+      if (reason !== undefined && row === null) {
+        await keepRejectedCreate(db, userId, id, reason);
+        return;
+      }
+      // With a row, the server has the document, whatever it said about the create.
+      if (row !== null) await writeDocument(db, p, id, row);
+      else if (!p.documents.has(id)) await removeDocumentLocally(db, id, userId);
+      await settleOwnerGrant(db, userId, p, id);
       return;
     }
 
-    case 'document.create':
     case 'document.update':
     case 'document.trash':
     case 'document.restore': {
       const id = entry.payload.id;
       const row = result.row as DocumentRow | null;
-      // Gone for the user (spec §2), except a rejected create, which the server never had.
-      const gone = row === null && !(entry.op === 'document.create' && reason !== undefined);
-      if (!gone) await writeDocument(db, p, id, row, reason);
-      // A protected document, or a rejected create kept for "Retry" and "Discard", stays.
-      else if (p.documents.has(id) || isRejectedCreate(await db.documents.get(id))) {
-        if (reason !== undefined) await markConflict(db, { documentId: id }, reason);
-      } else await removeDocumentLocally(db, id, userId);
-      if (entry.op === 'document.create') await settleOwnerGrant(db, userId, p, id, reason);
-      return;
+      if (row !== null) await writeDocument(db, p, id, row);
+      // With no row it is gone for the user (spec §2). A protected document stays, and so
+      // does a rejected create, which the server never had.
+      else if (!p.documents.has(id) && !isRejectedCreate(await db.documents.get(id))) {
+        await removeDocumentLocally(db, id, userId);
+      }
+      break;
     }
 
     case 'grant.set':
@@ -181,18 +192,29 @@ async function applyResult(
           : entry.op === 'grant.transferOwnership'
             ? [entry.payload.resourceId, entry.payload.toPrincipalId]
             : [entry.payload.resourceId, entry.payload.principalId];
-      await writeGrant(db, p, resourceId, principalId, row, reason);
+      await writeGrant(db, p, resourceId, principalId, row);
       // A rejected transfer leaves the user's own grant demoted locally, and its server row
-      // didn't change, so only a full pull brings it back.
+      // didn't change, so only a full pull brings it back. The server has no grant on a
+      // rejected create.
       if (entry.op === 'grant.transferOwnership' && reason !== undefined) {
         await db.syncMeta.put({ key: 'cursor', value: 0 });
+        if (isRejectedCreate(await db.documents.get(resourceId))) {
+          await restoreOwnerGrant(db, userId, resourceId);
+        }
       }
-      return;
+      break;
     }
 
     case 'userState.set':
     case 'userState.touch':
-      return writeUserState(db, userId, p, entry.payload.documentId, result, reason);
+      await writeUserState(
+        db,
+        userId,
+        p,
+        entry.payload.documentId,
+        result.row as DocumentUserStateRow | null,
+      );
+      break;
 
     default: {
       // A new op fails to compile here until its result has a rule.
@@ -200,143 +222,102 @@ async function applyResult(
       throw new Error(`Unknown outbox op: ${(unhandled as OutboxEntry).op}`);
     }
   }
+
+  if (reason !== undefined) await recordRejection(db, entry, reason, result.row);
 }
 
-/**
- * The sync fields of a row a result writes: `'conflict'` with the rejection's reason, else
- * `'synced'` unless the row is already in `'conflict'`, which it keeps with its reason.
- * Internal to the package: pulls write rows the same way.
- */
-export function settled(
-  local: SyncFields | undefined,
-  reason: RejectionReason | undefined,
-): SyncFields {
-  if (reason !== undefined) return { syncState: 'conflict', conflictReason: reason };
-  if (local?.syncState === 'conflict') {
-    return local.conflictReason === undefined
-      ? { syncState: 'conflict' }
-      : { syncState: 'conflict', conflictReason: local.conflictReason };
-  }
-  return { syncState: 'synced' };
-}
-
-/** A document whose create the server rejected: it never had it, so it has no `changeSeq`. */
-function isRejectedCreate(local: DocumentRecord | undefined): boolean {
-  return local?.syncState === 'conflict' && local.changeSeq === null;
-}
-
-type RowRef =
-  | { documentId: Uuid }
-  | { grant: AccessGrantKey }
-  | { userState: [userId: Uuid, documentId: Uuid] };
-
-/** Marks a local row `conflict` with the reason, keeping its values. */
-async function markConflict(db: LocalDatabase, ref: RowRef, reason: RejectionReason) {
-  const fields: SyncFields = { syncState: 'conflict', conflictReason: reason };
-  if ('documentId' in ref) await db.documents.update(ref.documentId, fields);
-  else if ('grant' in ref) await db.accessGrants.update(ref.grant, fields);
-  else await db.documentUserState.update(ref.userState, fields);
-}
-
+/** Writes a document's server row, unless a newer change protects the local one. */
 async function writeDocument(
   db: LocalDatabase,
   p: ProtectedRows,
   id: Uuid,
-  row: DocumentRow | null,
-  reason: RejectionReason | undefined,
+  row: DocumentRow,
 ): Promise<void> {
+  if (p.documents.has(id)) return;
   const local = await db.documents.get(id);
-  // No row (a rejected create, kept with its content) or a protected row: keep the local row.
-  if (row === null || p.documents.has(id)) {
-    if (reason !== undefined) await markConflict(db, { documentId: id }, reason);
-    return;
-  }
   // A stale row (a replayed result older than the local copy): keep the local values.
-  const values = local !== undefined && row.version < local.version ? local : toCamelKeys(row);
-  await db.documents.put({ ...values, ...settled(local, reason) });
+  await db.documents.put(
+    local !== undefined && row.version < local.version
+      ? withSync(local, { syncState: 'synced' })
+      : { ...toCamelKeys(row), syncState: 'synced' },
+  );
 }
 
+/** The same for a grant. With no row, the server has none, so the local one goes. */
 async function writeGrant(
   db: LocalDatabase,
   p: ProtectedRows,
   resourceId: Uuid,
   principalId: Uuid,
   row: AccessGrantRow | null,
-  reason: RejectionReason | undefined,
 ): Promise<void> {
+  if (isGrantProtected(p, resourceId, principalId)) return;
   const key: AccessGrantKey = ['document', resourceId, 'user', principalId];
-  const local = await db.accessGrants.get(key);
-  if (isGrantProtected(p, resourceId, principalId)) {
-    if (reason !== undefined) await markConflict(db, { grant: key }, reason);
-    return;
-  }
   if (row === null) {
     await db.accessGrants.delete(key);
     return;
   }
-  // A stale row (a replayed result older than the local copy): keep the local values.
-  // Otherwise the put is keyed by (resource, principal), so it adopts the server's `id`
-  // (spec §5).
-  const values = local !== undefined && row.version < local.version ? local : toCamelKeys(row);
-  await db.accessGrants.put({ ...values, ...settled(local, reason) });
+  const local = await db.accessGrants.get(key);
+  // A stale row: keep the local values. Otherwise the put is keyed by (resource,
+  // principal), so it adopts the server's `id` (spec §5).
+  await db.accessGrants.put(
+    local !== undefined && row.version < local.version
+      ? withSync(local, { syncState: 'synced' })
+      : { ...toCamelKeys(row), syncState: 'synced' },
+  );
 }
 
+/** The same for the user's state row. A rejected create keeps its own, for Retry to send. */
 async function writeUserState(
   db: LocalDatabase,
   userId: Uuid,
   p: ProtectedRows,
   documentId: Uuid,
-  result: PushResult,
-  reason: RejectionReason | undefined,
+  row: DocumentUserStateRow | null,
 ): Promise<void> {
-  const key: [Uuid, Uuid] = [userId, documentId];
-  if (p.userStates.has(documentId)) {
-    if (reason !== undefined) await markConflict(db, { userState: key }, reason);
-    return;
+  if (p.userStates.has(documentId)) return;
+  if (row !== null) {
+    await db.documentUserState.put({ ...toCamelKeys(row), syncState: 'synced' });
+  } else if (!isRejectedCreate(await db.documents.get(documentId))) {
+    await db.documentUserState.delete([userId, documentId]);
   }
-  const row = result.row as DocumentUserStateRow | null;
-  if (row === null) {
-    await db.documentUserState.delete(key);
-    return;
-  }
-  const local = await db.documentUserState.get(key);
-  await db.documentUserState.put({ ...toCamelKeys(row), ...settled(local, reason) });
 }
 
-/** A create's owner grant follows the document (1.4's design, "For later tasks"). */
+/** An applied create's owner grant follows the document (1.4's design, "For later tasks"). */
 async function settleOwnerGrant(
   db: LocalDatabase,
   userId: Uuid,
   p: ProtectedRows,
   id: Uuid,
-  reason: RejectionReason | undefined,
 ): Promise<void> {
-  const key: AccessGrantKey = ['document', id, 'user', userId];
-  if (reason !== undefined) {
-    await markConflict(db, { grant: key }, reason);
-    return;
-  }
-  const local = await db.accessGrants.get(key);
+  const local = await db.accessGrants.get(['document', id, 'user', userId]);
   if (local === undefined || isGrantProtected(p, id, userId)) return;
-  await db.accessGrants.put({ ...local, ...settled(local, undefined) });
+  await db.accessGrants.put(withSync(local, { syncState: 'synced' }));
 }
 
 /**
- * A rejected purge or leave: no ordinary pull brings the document back, since its server
- * row didn't change. So the cursor drops to 0, and the next (full) pull marks the document
- * `conflict` from `restoreConflicts`.
+ * A rejected create stays on this device with its content, for Retry and Discard, whatever
+ * newer changes wait. Out of Trash, so the lists show it. Does nothing if it is gone.
  */
-async function restoreLater(
+async function keepRejectedCreate(
   db: LocalDatabase,
-  documentId: Uuid,
+  userId: Uuid,
+  id: Uuid,
   reason: RejectionReason,
 ): Promise<void> {
-  const stored = await db.syncMeta.get('restoreConflicts');
-  const others = stored?.key === 'restoreConflicts' ? stored.value : [];
-  const value: RestoreConflict[] = [
-    ...others.filter((r) => r.documentId !== documentId),
-    { documentId, reason },
-  ];
-  await db.syncMeta.put({ key: 'restoreConflicts', value });
-  await db.syncMeta.put({ key: 'cursor', value: 0 });
+  await db.documents.update(id, {
+    syncState: 'conflict',
+    conflictReason: reason,
+    deletedAt: null,
+    deletedBy: null,
+  });
+  await restoreOwnerGrant(db, userId, id);
+}
+
+/** Makes the user the owner of their rejected create. The server doesn't have the grant. */
+async function restoreOwnerGrant(db: LocalDatabase, userId: Uuid, id: Uuid): Promise<void> {
+  await db.accessGrants.update(['document', id, 'user', userId], {
+    role: 'owner',
+    syncState: 'pending',
+  });
 }

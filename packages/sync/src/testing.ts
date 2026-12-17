@@ -8,6 +8,10 @@ import {
   type ProfileRow,
   type PullPage,
   type PushBatch,
+  type PushEntry,
+  type PushResult,
+  type PushResults,
+  type RejectionReason,
   type Uuid,
 } from '@coauthor/shared';
 import type { LocalDatabase } from './database';
@@ -16,6 +20,7 @@ import type {
   DocumentRecord,
   DocumentUserStateRecord,
   OutboxEntry,
+  RejectedChange,
 } from './records';
 import type { SyncTransport } from './transport';
 
@@ -92,6 +97,23 @@ export async function seedUserState(
   };
   await db.documentUserState.put(row);
   return row;
+}
+
+/** A rejected rename of the document. Returns its `mutationId`. */
+export function seedRejectedChange(
+  db: LocalDatabase,
+  documentId: Uuid,
+  overrides: Partial<Pick<RejectedChange, 'reason' | 'changedAt'>> = {},
+): Promise<Uuid> {
+  return db.rejectedChanges.put({
+    mutationId: uuidv7(),
+    documentId,
+    op: 'document.update',
+    payload: { id: documentId, patch: { title: 'Mine' } },
+    reason: 'forbidden',
+    changedAt: SEEDED_AT,
+    ...overrides,
+  });
 }
 
 /** Every outbox entry, oldest first. */
@@ -203,6 +225,37 @@ export function fakeTransport(
       return handlers.pull(cursor, limit);
     },
   };
+}
+
+/** The server's answer that it applied the entry. */
+export const appliedResult = (entry: PushEntry, row: PushResult['row']): PushResult => ({
+  mutation_id: entry.mutation_id,
+  status: 'applied',
+  row,
+});
+
+/** The server's answer that it rejected the entry. */
+export const rejectedResult = (
+  entry: PushEntry,
+  reason: RejectionReason,
+  row: PushResult['row'],
+): PushResult => ({
+  mutation_id: entry.mutation_id,
+  status: 'rejected',
+  reason,
+  row,
+});
+
+/** A transport whose n-th push answers with the n-th handler; pushes beyond them fail. */
+export function respond(...handlers: ((batch: PushBatch) => PushResults | Promise<PushResults>)[]) {
+  let calls = 0;
+  return fakeTransport({
+    push: async (batch) => {
+      const handler = handlers[calls++];
+      if (handler === undefined) throw new Error('offline');
+      return handler(batch);
+    },
+  });
 }
 
 /** An in-memory FIFO lock shaped like `navigator.locks.request`; honors `options.signal`. */

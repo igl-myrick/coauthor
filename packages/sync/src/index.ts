@@ -11,6 +11,7 @@ export {
 } from './documents';
 export { shareDocument, revokeAccess, leaveDocument, transferOwnership } from './grants';
 export { setStarred, setArchived, recordOpened } from './userState';
+export { dismissRejectedChanges, retryCreate, discardRejectedCreate } from './rejected';
 export { NotSignedInError, DocumentNotFoundError, UnsyncedChangesError } from './errors';
 export { bindUser, clearLocalData, type BindResult, type ClearOptions } from './session';
 export { signedInUserId } from './context';

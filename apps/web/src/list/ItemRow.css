@@ -93,8 +93,11 @@
   grid-row: 1 / span 2;
 }
 
-.item-row[data-layout='phone'] .item-row-meta,
 .item-row[data-layout='phone'] .item-row-badge {
+  grid-column: 2;
+}
+
+.item-row[data-layout='phone'] .item-row-meta {
   grid-column: 2;
   min-width: 0;
   overflow: hidden;
@@ -128,6 +131,9 @@
 }
 
 .item-row-badge {
+  /* Above the link that covers the row, as the menu is. */
+  position: relative;
+  z-index: 1;
   order: 4;
 }
 

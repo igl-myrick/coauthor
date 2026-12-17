@@ -196,3 +196,12 @@ test.each([
   // The same object each time, so the shown status doesn't re-render forever.
   expect(statusFor(state, online, false)).toBe(status);
 });
+
+test.each([true, false])('statusFor: a rejected create is never syncing (online: %s)', (online) => {
+  expect(statusFor({ kind: 'waiting' }, online, true, true)).toEqual({
+    text: NOT_SYNCING,
+    tone: 'warning',
+  });
+  // Nor does it claim a save that failed.
+  expect(statusFor({ kind: 'waiting' }, online, false, true)?.text).toBe('Not syncing');
+});

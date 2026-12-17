@@ -6,6 +6,7 @@ import { AvatarStack } from '../people/AvatarStack';
 import { formatLastEdited } from '../list/last-edited';
 import { ListEmpty } from '../list/ListEmpty';
 import { ListSkeleton } from '../list/ListSkeleton';
+import { NotSavedBadge } from '../rejected/NotSavedBadge';
 import { useLayout } from '../shell/layout';
 import { displayTitle } from './display-title';
 import { matchDocuments, type DocumentListItem, type DocumentListResult } from './document-list';
@@ -31,6 +32,7 @@ export function DocumentList({
   query,
   emptyAction,
   onAction,
+  onNotSaved,
   listRef,
 }: {
   list: ListName;
@@ -39,6 +41,8 @@ export function DocumentList({
   emptyAction?: ReactNode;
   /** Something a row's menu offers was chosen. */
   onAction: (action: RowAction, item: DocumentListItem) => void;
+  /** A row's "Not saved" badge was pressed. */
+  onNotSaved: (item: DocumentListItem) => void;
   /** The list of rows, while there are any. */
   listRef?: Ref<HTMLUListElement>;
 }) {
@@ -115,6 +119,16 @@ export function DocumentList({
                 }}
                 collaborators={<AvatarStack people={item.collaborators} />}
                 menu={<DocumentRowMenu list={list} item={item} onAction={onAction} />}
+                badge={
+                  item.notSaved === null ? undefined : (
+                    <NotSavedBadge
+                      title={item.title}
+                      onOpen={() => {
+                        onNotSaved(item);
+                      }}
+                    />
+                  )
+                }
               />
             ))}
           </ul>

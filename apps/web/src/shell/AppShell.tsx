@@ -3,6 +3,7 @@ import { SignInProblemAlert } from '../auth/SignInProblemAlert';
 import { usePreferences } from '../preferences-store';
 import { NewDocumentButton } from '../documents/NewDocumentButton';
 import { AccountMenu } from './AccountMenu';
+import { AppAnnouncement } from './AppAnnouncement';
 import { useLayout } from './layout';
 import { PhoneNavigation } from './PhoneNavigation';
 import { ShareDialog } from '../sharing/ShareDialog';
@@ -45,6 +46,7 @@ export function AppShell() {
         </main>
       </PhoneNavigation>
       <ShareDialog />
+      <AppAnnouncement />
     </div>
   );
 }

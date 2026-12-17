@@ -7,7 +7,7 @@ import { createDocument } from './documents';
 import { UnsyncedChangesError } from './errors';
 import { signedInUserId } from './context';
 import { bindUser, clearLocalData } from './session';
-import { seedDocument, seedGrant, seedUserState, signIn } from './testing';
+import { seedDocument, seedGrant, seedRejectedChange, seedUserState, signIn } from './testing';
 import { recordOpened, setStarred } from './userState';
 
 let db: LocalDatabase;
@@ -59,6 +59,7 @@ const seedUserData = async (userId: string) => {
     deletedAt: null,
     changeSeq: 1,
   });
+  await seedRejectedChange(db, doc.id);
   await db.syncMeta.put({ key: 'cursor', value: 42 });
   await writeContent(doc.id);
   await writeContent(`${doc.id}:comments`);
@@ -71,6 +72,7 @@ const expectEmpty = async () => {
   expect(await db.documentUserState.count()).toBe(0);
   expect(await db.profiles.count()).toBe(0);
   expect(await db.outbox.count()).toBe(0);
+  expect(await db.rejectedChanges.count()).toBe(0);
   expect(await db.contents.count()).toBe(0);
   expect(await updateRows()).toBe(0);
   expect(await db.syncMeta.get('cursor')).toBeUndefined();

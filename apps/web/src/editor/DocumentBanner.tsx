@@ -6,6 +6,8 @@ export type BannerKind =
   | 'not-saved-offline'
   | 'not-saved-online'
   | 'outdated'
+  | 'changes-rejected'
+  | 'create-rejected'
   | 'no-access'
   | 'trashed'
   | 'viewer'
@@ -21,6 +23,8 @@ const BANNERS = {
     Icon: TriangleAlert,
   },
   outdated: { text: 'Update coauthor to keep editing', Icon: TriangleAlert },
+  'changes-rejected': { text: "Some of your changes weren't saved", Icon: TriangleAlert },
+  'create-rejected': { text: 'This document is only on this device', Icon: TriangleAlert },
   'no-access': { text: "You don't have access to this document", Icon: Lock },
   trashed: { text: 'This document is in Trash', Icon: Trash2 },
   viewer: { text: 'You can view this document', Icon: Eye },
@@ -30,7 +34,8 @@ const BANNERS = {
 /**
  * A banner for something that changes what the user can do here (design system §5). The
  * outdated banner carries the Update action when `onUpdate` is given, and the Trash banner
- * Restore when `onRestore` is. A failed save on this device is an alert: it is unexpected, and
+ * Restore when `onRestore` is. The two for rejected changes carry Details when `onDetails` is.
+ * A failed save on this device is an alert: it is unexpected, and
  * changes can be lost if the document is closed.
  */
 export function DocumentBanner({
@@ -38,11 +43,13 @@ export function DocumentBanner({
   onUpdate,
   onRestore,
   restoreRef,
+  onDetails,
 }: {
   kind: BannerKind;
   onUpdate?: (() => void) | undefined;
   onRestore?: (() => void) | undefined;
   restoreRef?: Ref<HTMLButtonElement>;
+  onDetails?: (() => void) | undefined;
 }) {
   const { text, Icon } = BANNERS[kind];
   return (
@@ -61,6 +68,11 @@ export function DocumentBanner({
       {kind === 'trashed' && onRestore !== undefined && (
         <button ref={restoreRef} type="button" className="btn btn-sm" onClick={onRestore}>
           Restore
+        </button>
+      )}
+      {(kind === 'changes-rejected' || kind === 'create-rejected') && onDetails !== undefined && (
+        <button type="button" className="btn btn-sm" onClick={onDetails}>
+          Details
         </button>
       )}
     </div>

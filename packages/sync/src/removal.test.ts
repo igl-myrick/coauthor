@@ -6,7 +6,14 @@ import { createLocalDatabase, type LocalDatabase } from './database';
 import { purgeDocument } from './documents';
 import { DocumentNotFoundError } from './errors';
 import { leaveDocument } from './grants';
-import { outboxEntries, seedDocument, seedGrant, seedUserState, signIn } from './testing';
+import {
+  outboxEntries,
+  seedDocument,
+  seedGrant,
+  seedRejectedChange,
+  seedUserState,
+  signIn,
+} from './testing';
 
 const NOW = '2026-12-06T10:00:00.000Z';
 
@@ -134,6 +141,17 @@ describe('purge and leave', () => {
 
     await expectRemoved(doc.id);
     await expectPresent(other.id);
+  });
+
+  it('removing a document deletes its rejected changes', async () => {
+    const doc = await seedFull();
+    const other = await seedFull();
+    await seedRejectedChange(db, doc.id);
+    const kept = await seedRejectedChange(db, other.id);
+
+    await purgeDocument(db, doc.id);
+
+    expect(await db.rejectedChanges.toCollection().primaryKeys()).toEqual([kept]);
   });
 
   it('rolls back purge entirely', async () => {
