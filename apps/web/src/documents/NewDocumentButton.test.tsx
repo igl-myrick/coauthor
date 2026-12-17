@@ -163,7 +163,10 @@ test('while one New document is creating, every New document is disabled', async
   await waitFor(() => {
     expect(router.state.location.pathname).toMatch(/^\/documents\//);
   });
-  expect(button.getAttribute('aria-disabled')).toBe('false');
+  // Just after the document opens, not with it.
+  await waitFor(() => {
+    expect(button.getAttribute('aria-disabled')).toBe('false');
+  });
 });
 
 test('a create without a signed-in user goes to sign-in', async () => {
