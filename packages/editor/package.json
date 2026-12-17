@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./comments": "./src/comments.ts",
     "./persistence": "./src/persistence.ts",
     "./version": "./src/version.ts"
   },

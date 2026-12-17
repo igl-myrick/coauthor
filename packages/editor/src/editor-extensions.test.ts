@@ -55,3 +55,15 @@ test('presence cursors add no node, mark or attribute', () => {
     );
   }
 });
+
+test('comment tracking adds no node, mark or attribute', () => {
+  const tracked = getSchema(
+    editorExtensions(new Y.Doc(), undefined, { comments: new Y.Doc(), mayRepair: () => true }),
+  );
+  const attributes = (schema: typeof tracked) =>
+    Object.entries({ ...schema.nodes, ...schema.marks }).map(([name, type]) => [
+      name,
+      Object.keys(type.spec.attrs ?? {}),
+    ]);
+  expect(attributes(tracked)).toEqual(attributes(editorSchema()));
+});

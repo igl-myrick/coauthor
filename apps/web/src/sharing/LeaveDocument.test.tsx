@@ -110,6 +110,20 @@ test("warns an editor when the connection can't be seen", async () => {
   expect((await askToLeave()).textContent).toContain(WARNING);
 });
 
+test('warns a commenter about a comment that may not have reached the server', async () => {
+  await sharedAs('commenter');
+  const app = await openFromDocument({ ...SETTLED, readOnly: true });
+  act(() => {
+    app.content.setCommentsState(documentId, SETTLED);
+  });
+  const confirmation = await askToLeave();
+  expect(confirmation.textContent).not.toContain(WARNING);
+  act(() => {
+    app.content.setCommentsState(documentId, { ...SETTLED, unsyncedChanges: 1 });
+  });
+  expect(confirmation.textContent).toContain(WARNING);
+});
+
 test('no warning for a viewer', async () => {
   await sharedAs('viewer');
   await openFromDocument({ kind: 'offline' });

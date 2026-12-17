@@ -1,6 +1,7 @@
 import type { Extensions } from '@tiptap/core';
 import { Collaboration } from '@tiptap/extension-collaboration';
 import type * as Y from 'yjs';
+import { CommentTracking, type CommentTrackingOptions } from './comment-tracking';
 import { CONTENT_FIELD, contentExtensions } from './content-extensions';
 import { PresenceCursors, type PresenceCursorsOptions } from './presence-cursors';
 import { ReadOnlySelection } from './read-only-selection';
@@ -12,12 +13,19 @@ import { ReadOnlySelection } from './read-only-selection';
  * binding (Yjs undo, which only undoes this editor's own changes); the schema turns Tiptap's own
  * history off.
  */
-export function editorExtensions(doc: Y.Doc, presence?: PresenceCursorsOptions): Extensions {
-  const extensions = [
+export function editorExtensions(
+  doc: Y.Doc,
+  presence?: PresenceCursorsOptions,
+  comments?: CommentTrackingOptions,
+): Extensions {
+  const extensions: Extensions = [
     ...contentExtensions,
     Collaboration.configure({ document: doc, field: CONTENT_FIELD }),
     ReadOnlySelection,
   ];
-  // Other people's carets, when there is presence to draw them from; also no schema change.
-  return presence === undefined ? extensions : [...extensions, PresenceCursors.configure(presence)];
+  // Other people's carets, when there is presence to draw them from, and comment threads, when
+  // there are comments; also no schema change.
+  if (presence !== undefined) extensions.push(PresenceCursors.configure(presence));
+  if (comments !== undefined) extensions.push(CommentTracking.configure(comments));
+  return extensions;
 }

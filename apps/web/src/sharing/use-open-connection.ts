@@ -7,17 +7,18 @@ const noSubscription = () => () => undefined;
 const nothing = () => null;
 
 /**
- * The connection state of a document already open on this device for `userId`, kept live;
- * `null` while it isn't open (it is never opened for this).
+ * The connection states of a document already open on this device for `userId`, its content's
+ * and its comments', kept live; `null` while it isn't open (it is never opened for this).
  */
-export function useOpenConnectionState(
+export function useOpenConnections(
   content: ContentManager,
   documentId: Uuid,
   userId: Uuid,
-): ConnectionState | null {
+): { content: ConnectionState | null; comments: ConnectionState | null } {
   const watch = useMemo(() => content.observe(documentId, userId), [content, documentId, userId]);
-  return useSyncExternalStore(
-    watch === null ? noSubscription : watch.subscribe,
-    watch === null ? nothing : watch.getState,
-  );
+  const subscribe = watch === null ? noSubscription : watch.subscribe;
+  return {
+    content: useSyncExternalStore(subscribe, watch === null ? nothing : watch.getState),
+    comments: useSyncExternalStore(subscribe, watch === null ? nothing : watch.getCommentsState),
+  };
 }

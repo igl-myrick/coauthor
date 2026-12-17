@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto';
 import { CONTENT_FIELD } from '@coauthor/editor';
 import { uuidv7 } from '@coauthor/shared';
+import { clearPersistence } from '@coauthor/editor/persistence';
 import type { LocalDatabase } from '@coauthor/sync';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as Y from 'yjs';
@@ -74,4 +75,27 @@ test('close destroys the doc and keeps what was written', async () => {
   await next.loaded;
   expect(next.doc.getXmlFragment(CONTENT_FIELD).toJSON()).toContain('Kept');
   next.close();
+});
+
+test("keeps a document's comments apart from its content, and clears them with it", async () => {
+  const documentId = uuidv7();
+  const content = openContentSession(db, documentId);
+  const comments = openContentSession(db, documentId, 'comments');
+  await Promise.all([content.loaded, comments.loaded]);
+  writeParagraph(content.doc, 'Content');
+  comments.doc.getMap('threads').set('a', 'comment');
+  content.close();
+  comments.close();
+
+  const reopened = openContentSession(db, documentId, 'comments');
+  await reopened.loaded;
+  expect(reopened.doc.getMap('threads').toJSON()).toEqual({ a: 'comment' });
+  expect(fragmentJson(reopened.doc)).toBe('');
+  reopened.close();
+
+  await db.transaction('rw', db.tables, () => clearPersistence(db, documentId));
+  const cleared = openContentSession(db, documentId, 'comments');
+  await cleared.loaded;
+  expect(cleared.doc.getMap('threads').size).toBe(0);
+  cleared.close();
 });

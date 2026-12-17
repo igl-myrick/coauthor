@@ -1,10 +1,10 @@
 // The app's open documents (editor live design, "The content manager"): one entry per
-// document, holding its content session and its live connection, shared by every lease on
-// it, and one socket to the collab server for all of them. Plain TypeScript; `main.tsx`
-// creates one and wires the session to `pause` and `resume`.
+// document, holding its two Yjs docs (content and comments), each with its session and its
+// live connection, shared by every lease on it, and one socket to the collab server for all of
+// them. Plain TypeScript; `main.tsx` creates one and wires the session to `pause` and `resume`.
 
 import { CONTENT_SCHEMA_VERSION } from '@coauthor/editor';
-import type { Uuid } from '@coauthor/shared';
+import type { DocumentKind, Uuid } from '@coauthor/shared';
 import type { LocalDatabase } from '@coauthor/sync';
 import { HocuspocusProviderWebsocket, WebSocketStatus } from '@hocuspocus/provider';
 import { openContentSession, type ContentSession } from '../editor/content-session';
@@ -41,17 +41,27 @@ export type ContentManager = {
 /** An open document's connection, for useSyncExternalStore; `null` once it has closed. */
 export type ConnectionWatch = {
   subscribe: (listener: () => void) => () => void;
+  /** The content's. */
   getState: () => ConnectionState | null;
+  /** The comments'. */
+  getCommentsState: () => ConnectionState | null;
 };
 
 export type ContentLease = {
+  /** The content. */
   readonly session: ContentSession;
+  /**
+   * The comments, which connect once both docs have loaded. Their connection is its own: a
+   * commenter's is writable while their content's is read-only.
+   */
+  readonly comments: { readonly session: ContentSession; getState(): ConnectionState };
   /** Who else has the document open, and where; outlives every reconnect. */
   readonly presence: PresenceHandle;
   /** The server has the document (its row has a `changeSeq`); connecting may start. Sticky. */
   setOnServer(): void;
-  /** The connection's state, for useSyncExternalStore. */
+  /** Called when either connection's state changes, for useSyncExternalStore. */
   subscribe(listener: () => void): () => void;
+  /** The content connection's state. */
   getState(): ConnectionState;
   /** Gives the document back. Idempotent. */
   release(): void;
@@ -59,16 +69,22 @@ export type ContentLease = {
 
 export const DEFAULT_RELEASE_GRACE_MS = 30_000;
 
+/** One of a document's two docs. */
+type Channel = {
+  readonly session: ContentSession;
+  readonly connection: ContentConnection;
+  loaded: boolean;
+};
+
 type Entry = {
   readonly documentId: Uuid;
   /** The user it was opened for; only their token ever connects it. */
   readonly userId: Uuid;
-  readonly session: ContentSession;
-  readonly connection: ContentConnection;
+  readonly content: Channel;
+  readonly comments: Channel;
   readonly presence: PresenceHandle;
   readonly listeners: Set<() => void>;
   leases: number;
-  loaded: boolean;
   onServer: boolean;
   closed: boolean;
   closeTimer: ReturnType<typeof setTimeout> | null;
@@ -146,25 +162,30 @@ export function createContentManager(options: {
   }
 
   function eligible(entry: Entry): boolean {
+    return !paused && entry.userId === userId && !entry.closed && mayConnect(entry, entry.content);
+  }
+
+  /**
+   * Whether a doc of the entry can connect, once the manager is resumed for its user. The
+   * comments only connect beside the content, and stop with it: a content refusal is about the
+   * whole document.
+   */
+  function mayConnect(entry: Entry, channel: Channel): boolean {
     return (
-      !paused &&
-      entry.userId === userId &&
-      !entry.closed &&
-      entry.loaded &&
-      entry.onServer &&
-      !isRefused(entry)
+      entry.onServer && [entry.content, channel].every((each) => each.loaded && !isRefused(each))
     );
   }
 
   /** Refused for good: not retried while the entry lives, whatever pauses and resumes. */
-  function isRefused(entry: Entry): boolean {
-    return entry.connection.getState().kind === 'refused';
+  function isRefused(channel: Channel): boolean {
+    return channel.connection.getState().kind === 'refused';
   }
 
   function startIfEligible(entry: Entry): void {
     if (!eligible(entry)) return;
     connectSocket();
-    entry.connection.start();
+    entry.content.connection.start();
+    if (mayConnect(entry, entry.comments)) entry.comments.connection.start();
   }
 
   function closeEntry(entry: Entry): void {
@@ -173,17 +194,21 @@ export function createContentManager(options: {
     if (entry.closeTimer !== null) clearTimeout(entry.closeTimer);
     entries.delete(entry.documentId);
     entry.listeners.clear();
-    // The provider first (it detaches from the socket), then persistence and the doc.
-    entry.connection.close();
+    // The providers first (they detach from the socket), then persistence and the docs.
+    entry.comments.connection.close();
+    entry.content.connection.close();
     entry.presence.destroy();
-    entry.session.close();
+    entry.comments.session.close();
+    entry.content.session.close();
     if (entries.size === 0) disconnectSocket();
   }
 
-  /** Whether a released entry still has edits to hand to the server. */
+  /** Whether a released entry still has edits to hand to the server, in either doc. */
   function hasEditsInFlight(entry: Entry): boolean {
-    const state = entry.connection.getState();
-    return state.kind === 'connected' && !state.readOnly && state.unsyncedChanges > 0;
+    return [entry.content, entry.comments].some(({ connection }) => {
+      const state = connection.getState();
+      return state.kind === 'connected' && !state.readOnly && state.unsyncedChanges > 0;
+    });
   }
 
   function release(entry: Entry): void {
@@ -200,61 +225,78 @@ export function createContentManager(options: {
     }, releaseGraceMs);
   }
 
+  function openChannel(
+    documentId: Uuid,
+    kind: DocumentKind,
+    session: ContentSession,
+    presence?: PresenceHandle,
+  ): Channel {
+    const connection = createContentConnection({
+      documentId,
+      kind,
+      doc: session.doc,
+      socket: openSocket(),
+      // Without a session there is nothing to send: pause rather than authenticate with
+      // an empty token and retry it. The provider is gone before it could send anything;
+      // `resume` starts the connection again.
+      getToken: async () => {
+        const token = await getToken();
+        if (token === null) connection.pause();
+        return token;
+      },
+      onOutdated: (serverVersion) => {
+        outdated.report(serverVersion);
+      },
+      ...(presence === undefined ? {} : { presence }),
+      ...(retryDelays === undefined ? {} : { retryDelays }),
+    });
+    return { session, connection, loaded: false };
+  }
+
   function openEntry(documentId: Uuid, owner: Uuid): Entry {
     const session = openContentSession(db, documentId);
     const presence = createPresenceHandle({ doc: session.doc, graceMs: presenceGraceMs });
     const entry: Entry = {
       documentId,
       userId: owner,
-      session,
+      content: openChannel(documentId, 'content', session, presence),
+      comments: openChannel(documentId, 'comments', openContentSession(db, documentId, 'comments')),
       presence,
-      connection: createContentConnection({
-        documentId,
-        doc: session.doc,
-        socket: openSocket(),
-        presence,
-        // Without a session there is nothing to send: pause rather than authenticate with
-        // an empty token and retry it. The provider is gone before it could send anything;
-        // `resume` starts the connection again.
-        getToken: async () => {
-          const token = await getToken();
-          if (token === null) entry.connection.pause();
-          return token;
-        },
-        onOutdated: (serverVersion) => {
-          outdated.report(serverVersion);
-        },
-        ...(retryDelays === undefined ? {} : { retryDelays }),
-      }),
       listeners: new Set(),
       leases: 0,
-      loaded: false,
       onServer: false,
       closed: false,
       closeTimer: null,
     };
-    entry.connection.subscribe(() => {
-      // A released entry closes once its edits are in, or it can no longer send them.
-      if (entry.leases === 0 && !hasEditsInFlight(entry)) closeEntry(entry);
-      else notify(entry);
-    });
-    // A session that fails to load never connects; the screen shows the failure.
-    session.loaded.then(
-      () => {
-        entry.loaded = true;
-        startIfEligible(entry);
-      },
-      () => {},
-    );
+    for (const channel of [entry.content, entry.comments]) {
+      channel.connection.subscribe(() => {
+        // A refusal of the comments' own stays as it is, and is shown.
+        if (channel === entry.content && isRefused(channel) && !isRefused(entry.comments)) {
+          entry.comments.connection.pause();
+        }
+        // A released entry closes once its edits are in, or it can no longer send them.
+        if (entry.leases === 0 && !hasEditsInFlight(entry)) closeEntry(entry);
+        else notify(entry);
+      });
+      // Content that fails to load never connects, and the screen shows the failure. Comments
+      // that fail to load leave the content working.
+      channel.session.loaded.then(
+        () => {
+          channel.loaded = true;
+          startIfEligible(entry);
+        },
+        () => {},
+      );
+    }
     entries.set(documentId, entry);
     return entry;
   }
 
   /** What a lease on the entry shows. */
-  function shownState(entry: Entry): ConnectionState {
+  function shownState(entry: Entry, channel: Channel): ConnectionState {
     // A closed entry's session ended (closeAll, another user): its last state is stale.
     if (entry.closed) return PAUSED;
-    const state = entry.connection.getState();
+    const state = channel.connection.getState();
     const waits = paused || entry.userId !== userId;
     if (!waits || state.kind === 'refused') return state;
     // Starting, before any session is known: waiting, not "Not syncing".
@@ -280,7 +322,11 @@ export function createContentManager(options: {
       if (entry.presence.getLocalState() === null) entry.presence.setLocalState({});
       let released = false;
       return {
-        session: entry.session,
+        session: entry.content.session,
+        comments: {
+          session: entry.comments.session,
+          getState: () => shownState(entry, entry.comments),
+        },
         presence: entry.presence,
         setOnServer() {
           if (entry.onServer) return;
@@ -294,7 +340,7 @@ export function createContentManager(options: {
           };
         },
         getState() {
-          return shownState(entry);
+          return shownState(entry, entry.content);
         },
         release() {
           if (released || entry.closed) return;
@@ -314,7 +360,9 @@ export function createContentManager(options: {
       paused = true;
       for (const entry of [...entries.values()]) {
         // An entry that never started keeps `waiting` for when the pause ends.
-        if (entry.loaded && entry.onServer && !isRefused(entry)) entry.connection.pause();
+        for (const channel of [entry.comments, entry.content]) {
+          if (mayConnect(entry, channel)) channel.connection.pause();
+        }
         notify(entry);
       }
     },
@@ -353,7 +401,10 @@ export function createContentManager(options: {
           };
         },
         getState() {
-          return entry.closed ? null : shownState(entry);
+          return entry.closed ? null : shownState(entry, entry.content);
+        },
+        getCommentsState() {
+          return entry.closed ? null : shownState(entry, entry.comments);
         },
       };
     },

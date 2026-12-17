@@ -13,9 +13,11 @@ import { openContentSession, type ContentSession } from '../editor/content-sessi
 type Entry = {
   readonly userId: Uuid;
   readonly session: ContentSession;
+  readonly comments: ContentSession;
   readonly presence: PresenceHandle;
   readonly listeners: Set<() => void>;
   state: ConnectionState;
+  commentsState: ConnectionState | null;
   leases: number;
 };
 
@@ -23,8 +25,10 @@ const WAITING: ConnectionState = { kind: 'waiting' };
 
 export function fakeContentManager(db: LocalDatabase): {
   manager: ContentManager;
-  /** Sets a held document's connection state and tells its subscribers. */
+  /** Sets a held document's content connection state and tells its subscribers. */
   setState(documentId: Uuid, state: ConnectionState): void;
+  /** The same for its comments'. Until then they follow the content's, as they mostly do. */
+  setCommentsState(documentId: Uuid, state: ConnectionState): void;
   /** The document of every `setOnServer` call, in order. */
   onServerCalls: Uuid[];
   /** `acquire:<id>`, `release:<id>`, `discard:<id>`, `pause`, `resume:<userId>`, `closeAll`, in order. */
@@ -38,6 +42,7 @@ export function fakeContentManager(db: LocalDatabase): {
     entries.delete(documentId);
     entry.listeners.clear();
     entry.presence.destroy();
+    entry.comments.close();
     entry.session.close();
   }
 
@@ -55,9 +60,11 @@ export function fakeContentManager(db: LocalDatabase): {
         entry = {
           userId,
           session,
+          comments: openContentSession(db, documentId, 'comments'),
           presence: createPresenceHandle({ doc: session.doc }),
           listeners: new Set(),
           state: WAITING,
+          commentsState: null,
           leases: 0,
         };
         entries.set(documentId, entry);
@@ -67,6 +74,10 @@ export function fakeContentManager(db: LocalDatabase): {
       let released = false;
       return {
         session: held.session,
+        comments: {
+          session: held.comments,
+          getState: () => held.commentsState ?? held.state,
+        },
         presence: held.presence,
         setOnServer() {
           onServerCalls.push(documentId);
@@ -117,6 +128,9 @@ export function fakeContentManager(db: LocalDatabase): {
         getState() {
           return entries.get(documentId) === entry ? entry.state : null;
         },
+        getCommentsState() {
+          return entries.get(documentId) === entry ? (entry.commentsState ?? entry.state) : null;
+        },
       };
     },
     discard(documentId) {
@@ -135,6 +149,12 @@ export function fakeContentManager(db: LocalDatabase): {
       const entry = entries.get(documentId);
       if (entry === undefined) throw new Error(`${documentId} is not held`);
       entry.state = state;
+      for (const listener of entry.listeners) listener();
+    },
+    setCommentsState(documentId, state) {
+      const entry = entries.get(documentId);
+      if (entry === undefined) throw new Error(`${documentId} is not held`);
+      entry.commentsState = state;
       for (const listener of entry.listeners) listener();
     },
     onServerCalls,

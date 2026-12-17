@@ -20,18 +20,21 @@ const UNREACHABLE: Status = {
 /** How long unsynced changes last before the line says "Syncing…" (no flicker while typing). */
 const SYNCING_DELAY_MS = 1000;
 
+/** Where a document's two docs stand. The comments are `null` when they couldn't be loaded. */
+export type Connections = { content: ConnectionState; comments: ConnectionState | null };
+
 /**
- * The status line's words for a connection state (editor live design, "The status line").
+ * The status line's words for a document's connections (editor live design, "The status line").
  * `null` when the line says nothing: a refusal the banner explains.
  */
 export function statusFor(
-  connection: ConnectionState,
+  connections: Connections,
   online: boolean,
   savedOnDevice = true,
   createRejected = false,
 ): Status | null {
   // It waits for a create that was rejected, so "Syncing…" would never end.
-  const status = createRejected ? NOT_SYNCING : connectionStatus(connection, online);
+  const status = createRejected ? NOT_SYNCING : documentStatus(connections, online);
   // After a failed save on this device (the banner says so), the line doesn't claim one.
   if (status === null || savedOnDevice) return status;
   let unsaved = NOT_SAVED_ON_DEVICE.get(status);
@@ -45,6 +48,18 @@ export function statusFor(
 const SAVED_ON_DEVICE = ' · changes saved on this device';
 // One object per status, so the shown status stays stable from render to render.
 const NOT_SAVED_ON_DEVICE = new WeakMap<Status, Status>();
+
+/**
+ * The content's status until that is in, then the comments' (comments design, "Syncing"). A
+ * problem with the comments alone that never ends doesn't hold the line back.
+ */
+function documentStatus({ content, comments }: Connections, online: boolean): Status | null {
+  const status = connectionStatus(content, online);
+  if (status?.tone !== 'success' || comments === null || comments.kind === 'refused') return status;
+  const commentsStatus = connectionStatus(comments, online);
+  // "Saved" for whoever can write either, so for a commenter too.
+  return commentsStatus === UP_TO_DATE ? status : commentsStatus;
+}
 
 function connectionStatus(connection: ConnectionState, online: boolean): Status | null {
   switch (connection.kind) {
@@ -109,12 +124,12 @@ const ICONS = { success: Check, syncing: RefreshCw, warning: CloudOff } as const
  * words stay in the status region for screen readers. Always mounted, so a screen reader hears what appears in it.
  */
 export function DocumentStatus({
-  connection,
+  connections,
   loaded,
   savedOnDevice = true,
   createRejected = false,
 }: {
-  connection: ConnectionState;
+  connections: Connections;
   loaded: boolean;
   /** False after a failed save on this device: the line stops saying changes are saved there. */
   savedOnDevice?: boolean;
@@ -123,7 +138,7 @@ export function DocumentStatus({
 }) {
   const online = useOnline();
   const shown = useShownStatus(
-    loaded ? statusFor(connection, online, savedOnDevice, createRejected) : null,
+    loaded ? statusFor(connections, online, savedOnDevice, createRejected) : null,
   );
   const [expanded, setExpanded] = useState(false);
 

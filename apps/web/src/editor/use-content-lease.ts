@@ -15,6 +15,9 @@ const noSubscription = () => () => undefined;
 const waiting = () => WAITING;
 const notFailed = () => false;
 
+/** The comments doc, from the moment the content is loaded; empty until its own status says so. */
+export type CommentsState = { status: ContentState['status']; doc: Y.Doc | null };
+
 /** A lease whose content has settled, with what it was acquired for. */
 type Settled = {
   manager: ContentManager;
@@ -39,13 +42,19 @@ export function useContentLease(
 ): {
   content: ContentState;
   connection: ConnectionState;
-  /** Saving an edit on this device has failed (content persistence); the edit is kept. */
+  /** Comments that fail to load leave the content working. */
+  comments: CommentsState & { connection: ConnectionState };
+  /** Saving an edit or a comment on this device has failed (content persistence); it is kept. */
   saveFailed: boolean;
   setOnServer: () => void;
   /** Who else has the document open, once the content is loaded. */
   presence: PresenceHandle | null;
 } {
   const [settled, setSettled] = useState<Settled | null>(null);
+  const [commentsSettled, setCommentsSettled] = useState<{
+    lease: ContentLease;
+    status: 'loaded' | 'failed';
+  } | null>(null);
 
   useEffect(() => {
     const lease = manager.acquire(documentId, userId);
@@ -59,6 +68,16 @@ export function useContentLease(
         if (!current) return;
         console.warn('Opening document content failed', error);
         setSettled({ ...held, value: { status: 'failed' } });
+      },
+    );
+    lease.comments.session.loaded.then(
+      () => {
+        if (current) setCommentsSettled({ lease, status: 'loaded' });
+      },
+      (error: unknown) => {
+        if (!current) return;
+        console.warn('Opening document comments failed', error);
+        setCommentsSettled({ lease, status: 'failed' });
       },
     );
     return () => {
@@ -87,14 +106,25 @@ export function useContentLease(
   );
   const getState = useCallback(() => (lease === null ? waiting() : lease.getState()), [lease]);
   const connection = useSyncExternalStore(subscribe, getState);
+  const getCommentsState = useCallback(
+    () => (lease === null ? waiting() : lease.comments.getState()),
+    [lease],
+  );
+  const commentsConnection = useSyncExternalStore(subscribe, getCommentsState);
 
   const subscribeSaveFailed = useCallback(
-    (listener: () => void) =>
-      lease === null ? noSubscription() : lease.session.onSaveFailed(listener),
+    (listener: () => void) => {
+      if (lease === null) return noSubscription();
+      const stops = [lease.session, lease.comments.session].map((s) => s.onSaveFailed(listener));
+      return () => {
+        for (const stop of stops) stop();
+      };
+    },
     [lease],
   );
   const getSaveFailed = useCallback(
-    () => (lease === null ? notFailed() : lease.session.saveFailed),
+    () =>
+      lease === null ? notFailed() : lease.session.saveFailed || lease.comments.session.saveFailed,
     [lease],
   );
   const saveFailed = useSyncExternalStore(subscribeSaveFailed, getSaveFailed);
@@ -106,6 +136,12 @@ export function useContentLease(
   return {
     content: own?.value ?? LOADING,
     connection,
+    comments: {
+      status:
+        lease !== null && commentsSettled?.lease === lease ? commentsSettled.status : 'loading',
+      doc: lease?.comments.session.doc ?? null,
+      connection: commentsConnection,
+    },
     saveFailed,
     setOnServer,
     presence: lease?.presence ?? null,

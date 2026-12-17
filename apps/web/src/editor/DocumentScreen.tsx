@@ -3,6 +3,7 @@ import type { DocumentRecord, LocalDatabase } from '@coauthor/sync';
 import { useNavigate } from '@tanstack/react-router';
 import type { Editor } from '@tiptap/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { mayWriteComments } from '../content/comment-access';
 import type { ConnectionState } from '../content/connection-state';
 import type { ContentManager } from '../content/content-manager';
 import { useIsOutdated, type OutdatedStore } from '../content/outdated-store';
@@ -60,7 +61,7 @@ export function DocumentScreen({
   syncNow: () => void;
 }) {
   const lease = useContentLease(content, document.id, userId);
-  const { connection, setOnServer } = lease;
+  const { comments, connection, setOnServer } = lease;
   useRecordOpened(db, document.id);
   const appOutdated = useIsOutdated(outdatedStore);
   const online = useOnline();
@@ -129,7 +130,10 @@ export function DocumentScreen({
           onEnter={() => editor?.commands.focus('start')}
         />
         <DocumentStatus
-          connection={connection}
+          connections={{
+            content: connection,
+            comments: comments.status === 'failed' ? null : comments.connection,
+          }}
           loaded={lease.content.status === 'loaded'}
           savedOnDevice={!lease.saveFailed}
           createRejected={createRejected}
@@ -191,6 +195,13 @@ export function DocumentScreen({
               onReady={setEditor}
               {...(lease.presence === null ? {} : { presence: lease.presence })}
               describe={describe}
+              {...(comments.doc === null ? {} : { comments: comments.doc })}
+              mayRepairComments={mayWriteComments({
+                role,
+                trashed,
+                loaded: comments.status === 'loaded',
+                connection: comments.connection,
+              })}
             />
           )}
         </article>
@@ -238,7 +249,7 @@ function screenRules({
   /** Changes the server rejected. They never block editing. */
   notSaved: NotSaved;
   connection: ConnectionState;
-  /** Saving an edit on this device failed. It never blocks editing. */
+  /** Saving an edit or a comment on this device failed. It never blocks editing. */
   saveFailed: boolean;
   offline: boolean;
 }): { contentEditable: boolean; titleEditable: boolean; banners: BannerKind[] } {

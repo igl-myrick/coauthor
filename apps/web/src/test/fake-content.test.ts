@@ -24,11 +24,16 @@ test('the fake observes and discards held documents', () => {
   const offline = { kind: 'offline' } as const;
   content.setState(documentId, offline);
   expect(watch.getState()).toEqual(offline);
+  expect(watch.getCommentsState()).toEqual(offline);
+  content.setCommentsState(documentId, { kind: 'paused' });
+  expect(watch.getCommentsState()).toEqual({ kind: 'paused' });
+  expect(watch.getState()).toEqual(offline);
   expect(content.manager.observe(documentId, uuidv7())).toBeNull();
 
   content.manager.discard(documentId);
   expect(content.manager.observe(documentId, userId)).toBeNull();
   expect(watch.getState()).toBeNull();
+  expect(watch.getCommentsState()).toBeNull();
   expect(seen.at(-1)).toBeNull();
   expect(content.calls).toContain(`discard:${documentId}`);
 });

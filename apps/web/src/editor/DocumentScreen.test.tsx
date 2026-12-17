@@ -3,10 +3,11 @@ import { CONTENT_FIELD, CONTENT_SCHEMA_VERSION } from '@coauthor/editor';
 import { uuidv7, type Role, type Uuid } from '@coauthor/shared';
 import { bindUser, type DocumentRecord, type LocalDatabase } from '@coauthor/sync';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import * as Y from 'yjs';
 import type { ConnectionState } from '../content/connection-state';
 import { createOutdatedStore, type OutdatedStore } from '../content/outdated-store';
+import { device } from '../test/comment-devices';
 import { fakeContentManager } from '../test/fake-content';
 import { memoryStorage, testDatabase } from '../test/render-app';
 import { putDocument, putRejectedRename } from '../test/seed';
@@ -460,4 +461,127 @@ test('a conflict an old version of the app left has no banner', async () => {
   await openEditable(await putDocument(db, { ...REJECTED_CREATE, version: 3 }));
   expect(bannerTexts()).toEqual([]);
   expect(screen.getByRole('button', { name: 'Share' })).toBeDefined();
+});
+
+describe('comments', () => {
+  const READ_WRITE: ConnectionState = { ...READ_ONLY, readOnly: false };
+
+  /** Opens a document with a thread on "brave new", and what breaks its anchor from elsewhere. */
+  async function openCommented(
+    role: Role,
+    { trashed = false, before }: { trashed?: boolean; before?: () => void } = {},
+  ) {
+    const document = await putDocument(db, trashed ? { deletedAt: new Date().toISOString() } : {});
+    const other = device({ content: '<p>Hello brave new world</p>', mayRepair: () => false });
+    other.comment('brave new');
+    for (const kind of ['content', 'comments'] as const) {
+      const session = openContentSession(db, document.id, kind);
+      await session.loaded;
+      Y.applyUpdate(session.doc, Y.encodeStateAsUpdate(other[kind]));
+      session.close();
+    }
+    before?.();
+    renderScreen(document, role);
+    const area = await screen.findByRole('textbox', { name: document.title });
+    await waitFor(() => {
+      expect(area.textContent).toBe('Hello brave new world');
+    });
+    const lease = fake.manager.acquire(document.id, userId);
+    await lease.comments.session.loaded;
+    // Let the screen hear that they loaded.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    let repairs = 0;
+    lease.comments.session.doc.on('update', () => (repairs += 1));
+    return {
+      document,
+      lease,
+      area,
+      breakAnchor: () => {
+        other.editor.chain().setTextSelection(other.find('brave').from).splitBlock().run();
+        act(() => {
+          Y.applyUpdate(lease.session.doc, Y.encodeStateAsUpdate(other.content), 'remote');
+        });
+      },
+      repairs: () => repairs,
+    };
+  }
+
+  test.each(['owner', 'editor', 'commenter'] as const)(
+    'a broken highlight is repaired for an %s',
+    async (role) => {
+      const { breakAnchor, repairs } = await openCommented(role);
+      breakAnchor();
+      expect(repairs()).toBe(1);
+    },
+  );
+
+  test('an outdated app without a content error still repairs', async () => {
+    const { document, breakAnchor, repairs } = await openCommented('editor', {
+      before: () => {
+        outdated.report(CONTENT_SCHEMA_VERSION + 1);
+      },
+    });
+    setState(document.id, READ_ONLY);
+    act(() => {
+      fake.setCommentsState(document.id, READ_WRITE);
+    });
+    expect(bannerTexts()[0]).toContain(OUTDATED);
+    breakAnchor();
+    expect(repairs()).toBe(1);
+  });
+
+  test('nothing is repaired for a viewer', async () => {
+    const { breakAnchor, repairs } = await openCommented('viewer');
+    breakAnchor();
+    expect(repairs()).toBe(0);
+  });
+
+  test('nothing is repaired in Trash', async () => {
+    const { breakAnchor, repairs } = await openCommented('owner', { trashed: true });
+    breakAnchor();
+    expect(repairs()).toBe(0);
+  });
+
+  test('nothing is repaired once the server says read-only', async () => {
+    const { document, breakAnchor, repairs } = await openCommented('commenter');
+    act(() => {
+      fake.setCommentsState(document.id, READ_ONLY);
+    });
+    breakAnchor();
+    expect(repairs()).toBe(0);
+  });
+
+  test('a failed save of comments shows the same banner', async () => {
+    const { document, lease } = await openCommented('commenter');
+    setState(document.id, { ...READ_ONLY });
+    const full = new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+    const add = vi.spyOn(db.table('$contents.doc_updates'), 'add').mockRejectedValue(full);
+    act(() => {
+      lease.comments.session.doc.getMap('threads').set('new', 'comment');
+    });
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      "Couldn't save changes on this device.",
+    );
+    add.mockRestore();
+  });
+
+  test('comments that cannot load leave the document working, and its status true', async () => {
+    const document = await putDocument(db);
+    const acquire = fake.manager.acquire.bind(fake.manager);
+    vi.spyOn(fake.manager, 'acquire').mockImplementation((...args) => {
+      const lease = acquire(...args);
+      const loaded = Promise.reject(new Error('unreadable'));
+      loaded.catch(() => {});
+      Object.defineProperty(lease.comments.session, 'loaded', { value: loaded });
+      return lease;
+    });
+    const area = await openEditable(document);
+    act(() => {
+      fake.setCommentsState(document.id, { kind: 'waiting' });
+    });
+    setState(document.id, READ_WRITE);
+    expect(await screen.findByText('Saved')).toBeDefined();
+    expect(area.getAttribute('contenteditable')).toBe('true');
+    expect(bannerTexts()).toEqual([]);
+  });
 });
