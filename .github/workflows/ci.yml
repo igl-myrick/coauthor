@@ -46,7 +46,7 @@ jobs:
       # applies the migrations, so no `db reset` is needed.
       - name: Start local Supabase
         run: >-
-          pnpm supabase start
+          bash scripts/ci-supabase-start.sh
           -x realtime,storage-api,imgproxy,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
 
       - run: pnpm format:check
@@ -78,7 +78,7 @@ jobs:
       # Like `check`, but PostgREST stays: the app's metadata sync and profile search use it.
       - name: Start local Supabase
         run: >-
-          pnpm supabase start
+          bash scripts/ci-supabase-start.sh
           -x realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
 
       # The installed Playwright version keys the browser cache, so an upgrade fetches new browsers.
