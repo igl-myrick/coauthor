@@ -204,7 +204,7 @@ Matches the canvas's two "Editor" frames.
 - **Rail:** the home level in V1. When a document opens, the rail keeps whatever state the user last chose **(call)**.
 - **Header (glass):** the document title (editable for editors and owners, writes `document.update`), the status line (§5), presence avatars, a Share button (owner only in 2.4; everyone in 4.4 for Leave and viewing collaborators), and a "⋯" document menu.
 - **Toolbar (solid, centered above the page):** paragraph style, bold, italic, underline, text color, highlight, lists, link, comment. Less-used formats (strikethrough, inline code, code block, blockquote, checklist, horizontal rule) sit in a "More" menu at the end, so the bar stays one row **(call)**. Hidden for viewers; commenters see only Comment.
-- **Page:** §3.3. **Comments:** cards in a right margin beside their highlight (4.10); smaller screens follow §4.5.
+- **Page:** §3.3. **Comments:** cards in a right margin beside their highlight (4.10c); where the margin doesn't fit, and on smaller screens, §4.5. A **Comments** button in the header opens the panel or sheet at every size (maintainer, 2026-12-16).
 - **Banners** (read-only, trashed, outdated app) sit between the header and the toolbar, full width of the page (§5).
 
 ### 4.5 Phones and narrow windows
@@ -213,18 +213,18 @@ Phones are a supported V1 target, not just narrow windows **(maintainer)**. The 
 
 **Breakpoints** **(call)**: phone below 768 px (ply's `phone-*` range), tablet 768–1099 px, desktop 1100 px and up.
 
-| Part                       | Desktop                              | Tablet                              | Phone                                                                                                                                                                                     |
-| -------------------------- | ------------------------------------ | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Rail                       | Expanded or collapsed, user's choice | Collapsed by default                | Hidden; a drawer opened from a menu button in the header, closed by choosing a link, Escape, or tapping outside                                                                           |
-| New document               | Rail button                          | Rail button                         | "+" icon button in the list header                                                                                                                                                        |
-| Search                     | Field in the list header             | Field                               | Search icon that opens the field across the header                                                                                                                                        |
-| Item row                   | One line, all columns                | Collaborators column hidden         | Two lines: title, then "Owner · last edited"; badge under them; avatars hidden; "⋯" stays                                                                                                 |
-| Document header            | Title, status, avatars, Share, "⋯"   | Same                                | Menu button, title (truncated), status as an icon whose label stays readable by screen readers and appears on tap, Share as an icon button, "⋯". Presence becomes one avatar with a count |
-| Toolbar                    | Centered above the page              | Same                                | Pinned to the bottom of the screen, above the on-screen keyboard, shown while editing; one row that scrolls sideways; "More" stays at the end                                             |
-| Page                       | 680 px                               | Fills the width minus 32 px margins | Fills the width; 20 px padding; no border or shadow                                                                                                                                       |
-| Comments                   | Right margin                         | Side panel from the header          | Bottom sheet, opened from a highlight or from the "⋯" menu                                                                                                                                |
-| Menus                      | Popover                              | Popover                             | Bottom sheet                                                                                                                                                                              |
-| Dialogs (share and others) | Centered `<dialog>`                  | Centered                            | Full-screen `<dialog>` with a close button in its header                                                                                                                                  |
+| Part                       | Desktop                                                                   | Tablet                              | Phone                                                                                                                                                                                     |
+| -------------------------- | ------------------------------------------------------------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rail                       | Expanded or collapsed, user's choice                                      | Collapsed by default                | Hidden; a drawer opened from a menu button in the header, closed by choosing a link, Escape, or tapping outside                                                                           |
+| New document               | Rail button                                                               | Rail button                         | "+" icon button in the list header                                                                                                                                                        |
+| Search                     | Field in the list header                                                  | Field                               | Search icon that opens the field across the header                                                                                                                                        |
+| Item row                   | One line, all columns                                                     | Collaborators column hidden         | Two lines: title, then "Owner · last edited"; badge under them; avatars hidden; "⋯" stays                                                                                                 |
+| Document header            | Title, status, avatars, Share, "⋯"                                        | Same                                | Menu button, title (truncated), status as an icon whose label stays readable by screen readers and appears on tap, Share as an icon button, "⋯". Presence becomes one avatar with a count |
+| Toolbar                    | Centered above the page                                                   | Same                                | Pinned to the bottom of the screen, above the on-screen keyboard, shown while editing; one row that scrolls sideways; "More" stays at the end                                             |
+| Page                       | 680 px                                                                    | Fills the width minus 32 px margins | Fills the width; 20 px padding; no border or shadow                                                                                                                                       |
+| Comments                   | Right margin when the page area has room for it, otherwise the side panel | Side panel from the header          | Bottom sheet, opened from a highlight or from the header                                                                                                                                  |
+| Menus                      | Popover                                                                   | Popover                             | Bottom sheet                                                                                                                                                                              |
+| Dialogs (share and others) | Centered `<dialog>`                                                       | Centered                            | Full-screen `<dialog>` with a close button in its header                                                                                                                                  |
 
 - Touch targets stay at least 44 × 44 px everywhere (§3.6); on phones, rows are at least 56 px tall.
 - The bottom toolbar follows the on-screen keyboard through the `visualViewport` API; the builder of 4.2 handles the details.
@@ -278,7 +278,7 @@ Each is built in the first task that needs it, as its own file with its own CSS 
 | Avatar and avatar stack                                | custom                                                                | 2.4                            |
 | Toolbar and color pickers                              | `.btn-group joined`, `btn-ghost btn-icon`                             | 4.2                            |
 | Presence cursors                                       | Tiptap's cursor extension, styled with avatar colors                  | 4.1                            |
-| Comment card and thread                                | custom, solid surface                                                 | 4.10                           |
+| Comment card and thread                                | custom, solid surface                                                 | 4.10c                          |
 | Toast (update available, transient confirmations)      | custom, `aria-live="polite"`                                          | 5.5                            |
 | Full-page state (access lost, trashed for others)      | custom                                                                | 4.8, 5.3                       |
 
@@ -306,7 +306,7 @@ Each is built in the first task that needs it, as its own file with its own CSS 
 | 4         | Recent, Starred, Shared with you, Archived lists; star and archive actions | 4.7     |
 | 4         | Trash list; read-only trashed view; "Moved to trash by {name}"             | 4.8     |
 | 4         | Rejected changes: row badges, reason and actions                           | 4.9     |
-| 4         | Comments margin and threads                                                | 4.10    |
+| 4         | Comments margin and threads                                                | 4.10c   |
 | 4         | Make a copy; the owner's allow-copies toggle in the share dialog           | 4.11    |
 | 4         | Import (home, beside New document) and Export (document menu)              | 4.12    |
 | 5         | Sync status in the rail and header                                         | 5.2     |

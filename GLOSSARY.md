@@ -110,5 +110,9 @@ _Avoid_: deleted user, former user
 **Thread**:
 A conversation attached to a span of a document's content; it can be resolved.
 
+**Detached thread**:
+An open thread whose text is no longer in the document.
+_Avoid_: orphaned
+
 **Comment**:
 One message in a thread. Deleting a comment and account deletion are the only senses in which "delete" is used; documents are trashed or purged.
