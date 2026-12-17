@@ -148,24 +148,27 @@ Resolving an anchor against the open document gives one of:
 
 A plugin in the content editor tracks each thread's placed range and, after every document change, works out where it should be:
 
-| Change                     | Where the range should be                                                                                                                                                                                              |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| This device's own edit     | ProseMirror's mapping of the old range through the edit                                                                                                                                                                |
-| This device's undo or redo | The anchor resolved **with** undone deletions followed; if that fails, as for an incoming change                                                                                                                       |
-| An incoming change         | Compare the document's text before and after, ignoring block boundaries. With the longest common start and end set aside, a range end inside either is moved exactly; an end inside the changed middle gives no answer |
+| Change                     | Where the range should be                                                                                                                                                                                                                       |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| This device's own edit     | ProseMirror's mapping of the old range through the edit. An end whose own character was deleted or typed over moves in, past any text that replaced it                                                                                          |
+| This device's undo or redo | The longest range given by the stored anchor or an earlier one this device remembers, resolved **with** undone deletions followed. Only an anchor whose own first and last characters are there counts; if none does, as for an incoming change |
+| An incoming change         | Compare the document's text before and after, ignoring block boundaries. With the longest common start and end set aside, a range end inside either is moved exactly; an end inside the changed middle gives no answer                          |
 
-If the stored anchor now resolves to less than that, the device writes a fresh one. Rules that keep this safe:
+If the stored anchor now resolves to less than that, or after this device's own edit to anything else, the device writes a fresh one. Rules that keep this safe:
 
 1. **Never guess.** No answer means no repair.
 2. **Check before writing:** the new anchor must resolve, as others will resolve it, to exactly the intended range. Otherwise nothing is written.
-3. **Only widen.** A range that shrank because text was really deleted is not a break.
+3. **Only widen,** except to leave out text this device typed or pasted over an end of the phrase. A range that shrank because text was really deleted is not a break.
 4. **Only devices that may write comments now repair:** role, trash state and the comments connection's answer, the same test as the UI's.
 5. **Never after a `contentError`** (below).
 6. A repair touches only `anchor`, and is not undoable by the user.
+7. **Earlier anchors are for undo only.** Each open editor remembers up to 50 for each thread: those it replaced, and those for what was left when a phrase lost an end. They are never written to the comments, and are forgotten when the editor closes.
 
 Several devices may repair the same break at once. They write the same place, and the last write wins. The comparison is only run when a highlight has broken, so ordinary typing costs one anchor check per thread.
 
 **Known limits, accepted:** cut and paste; delete and retype; an offline edit combined with other changes on both sides of the phrase; and a break that arrives when no device that had the thread placed opens the document again with write access. In each, the thread becomes detached, which the UI handles. If identical words sit side by side and one is deleted, the highlight may stay on the other.
+
+In rare cases the highlight ends up only on text someone typed inside the phrase while others' offline edits replaced the rest of it (7 of 2,735 random runs). Accepted too (maintainer, 2026-12-17). **Left for 4.10c:** typing over a phrase with text that shares its first or last letter ("brave new" → "bold") leaves that letter highlighted, because the Yjs binding keeps it.
 
 ### Outdated apps and content errors
 

@@ -1,6 +1,7 @@
 // The live connection of one of a document's two Yjs docs, its content or its comments: a
-// Hocuspocus provider on the app's shared socket, its state, and what to do with each of the server's answers
-// (editor live design, "Refusals"). Plain TypeScript; the content manager owns it.
+// Hocuspocus provider on the app's shared socket, its state, and what to do with each of the
+// server's answers (editor live design, "Refusals"). Plain TypeScript; the content manager owns
+// it.
 
 import { documentName, isFinalRefusal, type DocumentKind, type Uuid } from '@coauthor/shared';
 import {

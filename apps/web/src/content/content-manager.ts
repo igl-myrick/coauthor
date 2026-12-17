@@ -1,7 +1,7 @@
 // The app's open documents (editor live design, "The content manager"): one entry per
 // document, holding its two Yjs docs (content and comments), each with its session and its
-// live connection, shared by every lease on it, and one socket to the collab server for all of them. Plain TypeScript; `main.tsx`
-// creates one and wires the session to `pause` and `resume`.
+// live connection, shared by every lease on it, and one socket to the collab server for all of
+// them. Plain TypeScript; `main.tsx` creates one and wires the session to `pause` and `resume`.
 
 import { CONTENT_SCHEMA_VERSION } from '@coauthor/editor';
 import type { DocumentKind, Uuid } from '@coauthor/shared';

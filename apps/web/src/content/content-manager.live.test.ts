@@ -25,11 +25,17 @@ type User = { id: string; token: string };
 
 /** The docs whose stored content can't be loaded, in this test. */
 const unloadable = vi.hoisted(() => new Set<string>());
+/** Holds back a doc's load until it resolves, in this test. */
+const heldBack = vi.hoisted(() => new Map<string, Promise<void>>());
 
 vi.mock('../editor/content-session', async (importActual) => {
   const actual = await importActual<typeof import('../editor/content-session')>();
   const open: typeof actual.openContentSession = (db, documentId, kind = 'content') => {
     const session = actual.openContentSession(db, documentId, kind);
+    const held = heldBack.get(kind);
+    if (held !== undefined) {
+      return Object.defineProperty(session, 'loaded', { value: session.loaded.then(() => held) });
+    }
     if (!unloadable.has(kind)) return session;
     const loaded = session.loaded.then(() => Promise.reject(new Error('unreadable')));
     loaded.catch(() => {});
@@ -51,6 +57,7 @@ beforeAll(async () => {
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
   unloadable.clear();
+  heldBack.clear();
 });
 
 /** What the server saw: sockets open now, documents asked for, and who was admitted. */
@@ -964,6 +971,25 @@ test('comments never connect when the content cannot load', async () => {
   await lease.comments.session.loaded;
   await sleep(300);
   expect(server.asked).toEqual([]);
+});
+
+test('comments that load first wait for the content', async () => {
+  const server = await startServer();
+  const documentId = await seedDocument(owner.id);
+  let letContentLoad = () => {};
+  heldBack.set('content', new Promise((resolve) => (letContentLoad = resolve)));
+  const manager = managerFor(server.port, tokenOf(owner));
+  const lease = manager.acquire(documentId, owner.id);
+  lease.setOnServer();
+  manager.resume(owner.id);
+  await lease.comments.session.loaded;
+  await sleep(300);
+  expect(server.asked).toEqual([]);
+
+  letContentLoad();
+  await until(lease, isSettled);
+  await until(lease.comments, isSettled);
+  expect(admittedTo(server)).toEqual(bothDocs(documentId, owner));
 });
 
 test('losing access stops both, for good', async () => {
