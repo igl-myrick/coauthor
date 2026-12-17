@@ -551,7 +551,7 @@ The JSON→`Y.Doc` conversion must use packages already in the approved stack. I
 ```
 Y.Map 'threads': threadId → Y.Map {
   id, createdBy, createdAt,
-  anchor: { from: Uint8Array, to: Uint8Array },  // Y.encodeRelativePosition, relative to doc:{id}'s fragment; always replaced whole
+  anchor: number[],         // the letters it is about, in doc:{id}: client, clock, length, for each run
   quote: string,            // text at creation, shown if its text is gone
   quoteLength?: number,     // the text's full length, when quote was cut short
   resolvedAt?: string, resolvedBy?: string,
@@ -561,7 +561,7 @@ Y.Map 'threads': threadId → Y.Map {
 
 - IDs are UUIDv7. `body` is plain text in V1 **(call)**.
 - A deleted account's comments, threads and `resolvedBy` stay as they are, and the UI shows their author from the profile tombstone as "Unknown user" (maintainer decision, 2026-12-02; label changed 2026-12-03, §4.2). Erasing their text would mean rewriting the comments `Y.Doc`, which `CLAUDE.md` forbids, so it is not offered.
-- Anchors are Yjs relative positions, not a Tiptap mark, so the content schema is unchanged. The editor renders highlights as decorations. Ordinary edits break such anchors, so devices rewrite them to keep them on their text (maintainer, 2026-12-16; `2026-12-16-comments-design.md`, "Repair").
+- Anchors are Yjs IDs, not a Tiptap mark, so commenters need no write access to content. The editor renders highlights as decorations. Ordinary edits give text new IDs, so every editor records where text moves, in the content doc's `textMoves` (`docs/adr/0006-recording-where-text-moves.md`).
 - **Known limitation:** the server enforces _who may write_ the comments doc, but not _which threads_ a writer changes. A modified client with commenter rights could edit or delete other people's comments. The UI only allows editing or deleting your own comments, and resolving is allowed for editor+ and the thread author. Server-side validation of comment updates is a possible later hardening.
 
 ---

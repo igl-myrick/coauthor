@@ -3,9 +3,13 @@
 // trusts nothing: whatever is malformed is skipped.
 
 import * as Y from 'yjs';
+import { isRun, type LetterRun } from './text-moves';
 
-/** Yjs relative positions into the content doc, encoded; always replaced whole (spec §7.4). */
-export type Anchor = { from: Uint8Array; to: Uint8Array };
+/**
+ * The letters of the content doc a thread is about, as Yjs IDs: a client, a clock and a length
+ * for each run of them, in order (spec §7.4). Never rewritten.
+ */
+export type Anchor = readonly number[];
 
 export type Comment = {
   id: string;
@@ -32,6 +36,8 @@ export type Thread = {
 
 export const MAX_BODY = 10_000;
 export const MAX_QUOTE = 500;
+/** The most runs an anchor names; of a longer phrase, those at its start and end. */
+export const MAX_ANCHOR_RUNS = 500;
 
 /** The threads in a comments doc, by ID. */
 export function threadsMap(comments: Y.Doc): Y.Map<unknown> {
@@ -167,17 +173,14 @@ export function reopenThread(comments: Y.Doc, threadId: string): boolean {
   return true;
 }
 
-/** Points a thread at its text again, with `origin` as the transaction's. */
-export function replaceAnchor(
-  comments: Y.Doc,
-  threadId: string,
-  anchor: Anchor,
-  origin: unknown,
-): boolean {
-  const thread = threadAt(comments, threadId);
-  if (thread === null) return false;
-  comments.transact(() => thread.set('anchor', anchor), origin);
-  return true;
+/** The letters an anchor names. */
+export function lettersOf(anchor: Anchor): LetterRun[] {
+  const runs: LetterRun[] = [];
+  for (let index = 0; index + 2 < anchor.length; index += 3) {
+    const [client = 0, clock = 0, length = 0] = anchor.slice(index, index + 3);
+    runs.push({ client, clock, length });
+  }
+  return runs;
 }
 
 /** Whether this person may edit or delete a comment: their own, not already deleted. */
@@ -291,19 +294,11 @@ function isDate(value: unknown): value is string {
 }
 
 function isAnchor(value: unknown): value is Anchor {
-  if (typeof value !== 'object' || value === null) return false;
-  const { from, to } = value as Partial<Record<keyof Anchor, unknown>>;
-  return pointsAtText(from) && pointsAtText(to);
-}
-
-/** Whether these bytes are a relative position that names a character. */
-function pointsAtText(value: unknown): boolean {
-  if (!(value instanceof Uint8Array)) return false;
-  try {
-    return Y.decodeRelativePosition(value).item !== null;
-  } catch {
-    return false;
-  }
+  if (!Array.isArray(value) || value.length === 0 || value.length % 3 !== 0) return false;
+  if (value.length > 3 * MAX_ANCHOR_RUNS) return false;
+  return lettersOf(value as number[]).every(({ client, clock, length }) =>
+    isRun(client, clock, length),
+  );
 }
 
 function compare(a: string, b: string): number {

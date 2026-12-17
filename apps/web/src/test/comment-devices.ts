@@ -23,8 +23,6 @@ export type Device = {
   comment(phrase: string, threadId?: string): string;
   /** The highlighted text, or `detached` or `waiting`. */
   shows(threadId?: string): string;
-  /** How often this device has rewritten anchors. */
-  readonly repairs: number;
   destroy(): void;
 };
 
@@ -33,7 +31,6 @@ export function device(
     content?: JSONContent | string;
     /** Both docs' Yjs client ID, for runs that must repeat exactly. */
     clientId?: number;
-    mayRepair?: () => boolean;
   } = {},
 ): Device {
   const content = new Y.Doc();
@@ -44,23 +41,11 @@ export function device(
   }
   const editor = new Editor({
     element: document.createElement('div'),
-    extensions: editorExtensions(content, undefined, {
-      comments,
-      mayRepair: options.mayRepair ?? (() => true),
-    }),
+    extensions: editorExtensions(content, undefined, { comments }),
   });
   if (options.content !== undefined) editor.commands.setContent(options.content);
 
-  let repairs = 0;
-  // The tests' own writes have no origin, and what they exchange has 'remote'.
-  comments.on('afterTransaction', ({ origin, changed }: Y.Transaction) => {
-    if (origin !== null && origin !== 'remote' && changed.size > 0) repairs += 1;
-  });
-
   const self: Device = {
-    get repairs() {
-      return repairs;
-    },
     content,
     comments,
     editor,
@@ -95,7 +80,7 @@ export function device(
       const thread = readThreads(comments).find(({ id }) => id === threadId);
       if (thread === undefined) throw new Error(`no thread ${threadId} on this device`);
       const place = placeThread(editor.state, thread);
-      // What the plugin keeps is what the stored anchor says.
+      // What the plugin keeps is what the two docs say.
       const kept = threadPlacements(editor.state).get(threadId);
       if (JSON.stringify(kept) !== JSON.stringify(place)) {
         throw new Error(`tracking has ${JSON.stringify(kept)}, not ${JSON.stringify(place)}`);
@@ -147,12 +132,22 @@ export function syncAll(devices: Device[]): void {
 }
 
 /** Ends the current undo step, so the next edit is undone on its own. */
-export function newUndoStep({ editor }: Device): void {
+export function newUndoStep(on: Device): void {
+  undoManagerOf(on)?.stopCapturing?.();
+}
+
+/** Leaves nothing to undo, so that undo can't take back what made the document. */
+export function forgetUndo(on: Device): void {
+  undoManagerOf(on)?.clear?.();
+}
+
+function undoManagerOf({ editor }: Device) {
   for (const plugin of editor.state.plugins) {
     const state = plugin.getState(editor.state) as
-      { undoManager?: { stopCapturing?: () => void } } | undefined;
-    state?.undoManager?.stopCapturing?.();
+      { undoManager?: { stopCapturing?: () => void; clear?: () => void } } | undefined;
+    if (state?.undoManager !== undefined) return state.undoManager;
   }
+  return undefined;
 }
 
 /** The document the named edits are made to, with a thread on "brave new". */
@@ -160,7 +155,7 @@ export const THREE_LINES = '<p>First line</p><p>Hello brave new world</p><p>Last
 
 const at = (on: Device, phrase: string) => on.editor.chain().setTextSelection(on.find(phrase).from);
 
-/** Edits that break an anchor unless it is repaired, and what is highlighted afterwards. */
+/** Edits, most of which the binding saves as a copy, and what is highlighted afterwards. */
 export const EDITS: [name: string, edit: (on: Device) => void, shows: string][] = [
   ['Enter before it', (on) => at(on, 'brave').splitBlock().run(), 'brave new'],
   ['Enter inside it', (on) => at(on, 'new').splitBlock().run(), 'brave \nnew'],

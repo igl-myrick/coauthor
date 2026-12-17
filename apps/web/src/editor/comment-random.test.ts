@@ -2,12 +2,16 @@
 // undo and exchange now and then, in runs that fixed seeds and client IDs repeat exactly.
 import { readThreads } from '@coauthor/editor/comments';
 import { expect, test } from 'vitest';
-import { device, exchange, newUndoStep, syncAll, type Device } from '../test/comment-devices';
+import {
+  device,
+  exchange,
+  forgetUndo,
+  newUndoStep,
+  syncAll,
+  type Device,
+} from '../test/comment-devices';
 
 const SEEDS = 200;
-/** The most runs that may lose a highlight whose phrase is still there. Found: 27 of 182 (15%). */
-const LOST_LIMIT = 0.25;
-
 const CONTENT = [0, 1, 2, 3]
   .map((block) => `<p>${[0, 1, 2, 3, 4, 5].map((word) => `w${block}${word}`).join(' ')}</p>`)
   .join('');
@@ -42,6 +46,9 @@ const EDITS: Record<string, (on: Device, at: number, random: Random) => void> = 
       .setTextSelection({ from: at, to: Math.min(end(on), at + 6) })
       .toggleBold()
       .run(),
+  task: (on, at) => on.editor.chain().setTextSelection(at).toggleTaskList().run(),
+  numbered: (on, at) => on.editor.chain().setTextSelection(at).toggleOrderedList().run(),
+  quote: (on, at) => on.editor.chain().setTextSelection(at).toggleBlockquote().run(),
   undo: (on) => on.editor.commands.undo(),
 };
 const end = (on: Device) => on.editor.state.doc.content.size - 1;
@@ -59,7 +66,7 @@ function edit(name: string, on: Device, random: Random): void {
 }
 
 /** One run. Null when it ended early: the phrase was gone before the comment, or a join failed. */
-function run(seed: number): { shows: string; phraseThere: boolean } | null {
+function run(seed: number): { shows: string; phrase: string; phraseThere: boolean } | null {
   const random = randomFrom(seed);
   const devices = [1, 2, 3].map((clientId) => device({ clientId }));
   const [first] = devices;
@@ -68,6 +75,7 @@ function run(seed: number): { shows: string; phraseThere: boolean } | null {
   const where = () => `seed ${seed}: ${steps.join(', ')}`;
   try {
     first.editor.commands.setContent(CONTENT);
+    forgetUndo(first);
     syncAll(devices);
     const block = random.below(4);
     const phrase = `w${block}2 w${block}3`;
@@ -93,12 +101,6 @@ function run(seed: number): { shows: string; phraseThere: boolean } | null {
     }
     syncAll(devices);
 
-    const repairs = devices.map((each) => each.repairs);
-    syncAll(devices);
-    expect(
-      devices.map((each) => each.repairs),
-      `keeps repairing, ${where()}`,
-    ).toEqual(repairs);
     const shows = devices.map((each) => each.shows());
     expect(new Set(shows).size, `devices disagree, ${where()}: ${shows.join(' / ')}`).toBe(1);
     for (const each of devices) {
@@ -108,9 +110,10 @@ function run(seed: number): { shows: string; phraseThere: boolean } | null {
     }
     const shown = shows[0] ?? '';
     expect(shown, `text never arrived, ${where()}`).not.toBe('waiting');
-    expect(shown.length, `too long, ${where()}`).toBeLessThanOrEqual(2 * phrase.length + 200);
+    // As far as a phrase may stretch, and its line breaks.
+    expect(shown.length, `too long, ${where()}`).toBeLessThanOrEqual(2 * phrase.length + 250);
     const text = first.editor.getText({ blockSeparator: '\n' });
-    return { shows: shown, phraseThere: text.includes(phrase) };
+    return { shows: shown, phrase, phraseThere: text.includes(phrase) };
   } catch (error) {
     if (error instanceof ImpossibleEdit) return null;
     if (error instanceof Error && !error.message.includes('seed')) {
@@ -124,13 +127,18 @@ function run(seed: number): { shows: string; phraseThere: boolean } | null {
 
 test('random offline edits never confuse, lose or spread a thread', { timeout: 120_000 }, () => {
   let finished = 0;
-  let lost = 0;
+  const lost: number[] = [];
+  const partial: string[] = [];
   for (let seed = 1; seed <= SEEDS; seed++) {
     const result = run(seed);
     if (result === null) continue;
     finished += 1;
-    if (result.shows === 'detached' && result.phraseThere) lost += 1;
+    if (!result.phraseThere) continue;
+    if (result.shows === 'detached') lost.push(seed);
+    else if (!result.shows.includes(result.phrase)) partial.push(`${seed}: ${result.shows}`);
   }
   expect(finished).toBeGreaterThanOrEqual(0.9 * SEEDS);
-  expect(lost / finished, `${lost} of ${finished} lost`).toBeLessThanOrEqual(LOST_LIMIT);
+  expect(lost).toEqual([]);
+  // Found: 44 of 2,956 runs (1.5%), on another copy with text typed inside it, or a letter off.
+  expect(partial.length, partial.join(', ')).toBeLessThanOrEqual(0.03 * finished);
 });

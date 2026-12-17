@@ -6,8 +6,8 @@ import { EVERY_FEATURE_DOC } from './test-fixtures';
 // The inventory tests below pin version 1 of the schema. Adding a node, mark or attribute means
 // updating them AND incrementing CONTENT_SCHEMA_VERSION here and in content-extensions.ts, so
 // outdated clients become read-only instead of destroying the addition (docs/adr/0004).
-it('is schema version 1', () => {
-  expect(CONTENT_SCHEMA_VERSION).toBe(1);
+it('is schema version 2', () => {
+  expect(CONTENT_SCHEMA_VERSION).toBe(2);
 });
 
 /** The configured heading levels, read from the StarterKit inside `contentExtensions`. */

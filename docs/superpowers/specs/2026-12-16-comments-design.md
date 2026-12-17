@@ -48,7 +48,9 @@ Throwaway tests on 2026-12-16 with the installed versions (Tiptap 3.35.1, `@tipt
 
 **Without repair,** the highlight is lost for everyone when someone, earlier in the same paragraph, presses Enter, or joins the paragraph to the one above, or turns it into a heading or list. It is also lost when its text is deleted and the deletion undone: only the device that undid it can still resolve the anchor, and only until it reloads.
 
-**With the repair designed below,** every one of those cases keeps its highlight, including undo after the text was edited, after someone else edited around it, and when the text was deleted in two steps.
+_What follows in this section was measured with the repair 4.10b first had; 2026-12-17's change replaced it (see "Where a highlight is")._
+
+**With that repair,** every one of those cases keeps its highlight, including undo after the text was edited, after someone else edited around it, and when the text was deleted in two steps.
 
 **The offline case** (maintainer asked for it to be tested): a device makes one of those edits before it has received the comment. It can't repair a thread it doesn't know about. Repairing only a device's own edits lost the highlight in all of these; having devices that do know the thread also repair when the edit arrives fixed Enter, joining, headings, lists, and typing elsewhere or inside the phrase, whichever of the two docs arrived first. Cut and paste still loses it.
 
@@ -79,11 +81,12 @@ Two or three runs in each set also stopped with `Cannot join bulletList onto par
 
 **Keeping highlights on their text, 4.10b** (maintainer, 2026-12-16):
 
-|            | Approach                                                                | Trade-off                                                                              |
-| ---------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| **Chosen** | **Follow each highlight through edits and rewrite anchors that break.** | Handles ordinary edits exactly, without guessing. Needs care so devices agree (below). |
-| Rejected   | **Repair after undo only.**                                             | Simpler, but Enter or a heading change still loses the highlight.                      |
-| Rejected   | **Search for the saved words.**                                         | Also survives cut and paste, but a short phrase can match somewhere unrelated.         |
+|                        | Approach                                                                | Trade-off                                                                                                    |
+| ---------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| **Chosen, 2026-12-17** | **Record in the document where text moves** (ADR 0006).                 | Exact on every device, whoever has the comment. Every editor must record, so outdated apps become read-only. |
+| Built first            | **Follow each highlight through edits and rewrite anchors that break.** | Handles ordinary edits exactly. Offline edits arriving together made it guess, and it lost some.             |
+| Rejected               | **Repair after undo only.**                                             | Simpler, but Enter or a heading change still loses the highlight.                                            |
+| Rejected               | **Search for the saved words.**                                         | Also survives cut and paste, but a short phrase can match somewhere unrelated.                               |
 
 **Layout on desktop, 4.10c** (maintainer, 2026-12-16): **the margin when there is room, otherwise the tablet side panel.** Shrinking the page to always fit a margin was rejected: lines get shorter and rewrap.
 
@@ -111,14 +114,14 @@ As spec §7.4, with one change:
 ```
 Y.Map 'threads': threadId → Y.Map {
   id, createdBy, createdAt,
-  anchor: { from: Uint8Array, to: Uint8Array },  // was anchorFrom and anchorTo
+  anchor: number[],  // the letters it is about: client, clock, length, for each run
   quote: string,
   resolvedAt?: string, resolvedBy?: string,
   comments: Y.Array<Y.Map { id, authorId, body, createdAt, editedAt?, deletedAt? }>
 }
 ```
 
-**Why one `anchor` value (changes spec §7.4):** anchors are now rewritten. As two keys, two devices repairing at once could leave one's start with the other's end. One value is replaced whole. No stored comments exist, so nothing migrates.
+**`anchor` (changed 2026-12-17, ADR 0006)** names every letter of the phrase by its Yjs ID, not only its ends, and is never rewritten. Past 500 runs it keeps the first and last 250. No stored comments exist, so nothing migrates.
 
 All reads and writes go through functions in a new entry point, `@coauthor/editor/comments` **(call)**:
 
@@ -132,50 +135,28 @@ All reads and writes go through functions in a new entry point, `@coauthor/edito
 
 ### Where a highlight is
 
-An anchor starts at the first character (it doesn't grow when text is typed just before it) and ends at the last (nor just after). Text typed inside is included.
+Changed 2026-12-17 (maintainer; `docs/adr/0006-recording-where-text-moves.md`). It replaces the repair that 4.10b first built, which lost a highlight in 7.8% of harsh random runs.
 
-Resolving an anchor against the open document gives one of:
+**Every editor records where its edits move text.** The binding saves many edits by deleting text and writing a copy. When this device's own edit, undo or redo does that, the editor appends which letters became which to `textMoves`, in the content doc. Text an edit deletes or types over is not recorded, and neither is typing: only letters that are still in the document and whose own Yjs ID is not. That includes text a single edit takes out and puts back elsewhere, as Tab after a list does, and text the binding joins when two people start typing in the same empty line.
 
-- **Placed:** a range with at least one character.
-- **Detached:** the text is gone: no character is left between the ends, the block holding an end is deleted, or the range breaks the stretch limit. Deleting only part of the phrase, its first or last word included, **shrinks** the highlight to what is left; Yjs resolves a deleted end to the nearest surviving text beside it.
+A thread is about the letters in its anchor, and any letter a chain of records joins to one of them, in either direction. From those that are in the document now:
+
+- **Placed:** from the first to the last. Text typed between them is included; text typed just outside is not. Deleting part of the phrase shrinks the highlight to what is left.
+- **Detached:** none is left.
 - **Waiting:** the anchor names text this device hasn't received. Decided from the content doc's state vector, never by a timer. A waiting thread is not called detached.
 
-**Anchors are resolved as everyone else resolves them:** without following Yjs's local record of undone deletions (`createAbsolutePositionFromRelativePosition(…, false)`). Otherwise the device that undid a deletion sees a highlight that nobody else does.
+**One highlight when there are several copies (call).** Edits made at the same time can leave the phrase twice. Going through its letters in document order, a new group starts where the phrase goes back, or where the group would become longer than twice the quote's length plus 200 characters. The group with the most letters is shown, the first of equals. A quote that was cut stores its full length as `quoteLength` for this. Every device works it out from the same data, so they agree.
 
-**The stretch limit:** a range holding more than twice the quote's length plus 200 characters is detached **(call)**. The full length of the selected text is needed for this, so a quote that was cut also stores it as `quoteLength`. Every device computes it from the same values, so they agree.
+**Reading trusts nothing:** malformed records are skipped, and following them stops at a limit shared by all threads, so a modified client can't hang the editor.
 
-### Repair
-
-A plugin in the content editor tracks each thread's placed range and, after every document change, works out where it should be:
-
-| Change                     | Where the range should be                                                                                                                                                                                                                       |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| This device's own edit     | ProseMirror's mapping of the old range through the edit. An end whose own character was deleted or typed over moves in, past any text that replaced it                                                                                          |
-| This device's undo or redo | The longest range given by the stored anchor or an earlier one this device remembers, resolved **with** undone deletions followed. Only an anchor whose own first and last characters are there counts; if none does, as for an incoming change |
-| An incoming change         | Compare the document's text before and after, ignoring block boundaries. With the longest common start and end set aside, a range end inside either is moved exactly; an end inside the changed middle gives no answer                          |
-
-If the stored anchor now resolves to less than that, or after this device's own edit to anything else, the device writes a fresh one. Rules that keep this safe:
-
-1. **Never guess.** No answer means no repair.
-2. **Check before writing:** the new anchor must resolve, as others will resolve it, to exactly the intended range. Otherwise nothing is written.
-3. **Only widen,** except to leave out text this device typed or pasted over an end of the phrase. A range that shrank because text was really deleted is not a break.
-4. **Only devices that may write comments now repair:** role, trash state and the comments connection's answer, the same test as the UI's.
-5. **Never after a `contentError`** (below).
-6. A repair touches only `anchor`, and is not undoable by the user.
-7. **Earlier anchors are for undo only.** Each open editor remembers up to 50 for each thread: those it replaced, and those for what was left when a phrase lost an end. They are never written to the comments, and are forgotten when the editor closes.
-
-Several devices may repair the same break at once. They write the same place, and the last write wins. The comparison is only run when a highlight has broken, so ordinary typing costs one anchor check per thread.
-
-**Known limits, accepted:** cut and paste; delete and retype; an offline edit combined with other changes on both sides of the phrase; and a break that arrives when no device that had the thread placed opens the document again with write access. In each, the thread becomes detached, which the UI handles. If identical words sit side by side and one is deleted, the highlight may stay on the other.
-
-In rare cases the highlight ends up only on text someone typed inside the phrase while others' offline edits replaced the rest of it (7 of 2,735 random runs). Accepted too (maintainer, 2026-12-17). **Left for 4.10c:** typing over a phrase with text that shares its first or last letter ("brave new" → "bold") leaves that letter highlighted, because the Yjs binding keeps it.
+**Known limits, accepted:** cut and paste, and delete and retype, detach the thread. If identical letters sit side by side and one is deleted, Yjs can't tell which, so the highlight may be a letter off, or on the other of two identical words. **Left for 4.10c:** typing over a phrase with text that shares its first or last letter ("brave new" → "bold") leaves that letter highlighted, because the Yjs binding keeps it.
 
 ### Outdated apps and content errors
 
 An outdated app may still comment; the server allows it. What matters is whether the editor shows the same text as the `Y.Doc` **(call)**:
 
-- **Outdated, without a `contentError`:** everything works, new threads, highlights and repair included. What such an app may not know about is an attribute, which doesn't move any text; an unknown node raises a `contentError`.
-- **After a `contentError`:** positions can't be trusted, so no highlights are drawn, no thread can be started and nothing is repaired. Threads still list, oldest first and not called detached, and replying, editing, deleting and resolving work.
+- **Outdated, without a `contentError`:** everything works, new threads and highlights included. What such an app may not know about is an attribute, which doesn't move any text; an unknown node raises a `contentError`.
+- **After a `contentError`:** positions can't be trusted, so no highlights are drawn, and no thread can be started. Threads still list, oldest first and not called detached, and replying, editing, deleting and resolving work.
 
 ### Syncing
 
@@ -191,10 +172,10 @@ An outdated app may still comment; the server allows it. What matters is whether
 ### Tests
 
 - **Convergence** (`CLAUDE.md`'s Yjs layer): two docs with threads, replies, edits, deletions and resolves applied in different orders; anchors under concurrent content edits.
-- **Repair, named cases:** every edit under "What was tested", as the device's own edit, as an undo, and as an incoming edit.
-- **The offline case (maintainer, 2026-12-16):** for every edit, the editing device doesn't have the comment yet. In three arrival orders: content first, comments first, and by way of a third device while the commenter is away. Each asserts the exact highlighted words, or detached for cut and paste. On every device, not only the one that repairs.
-- **Random offline edits:** the three-device test above, kept as a permanent test with fixed seeds, about 200 runs **(call)**. It asserts that no comment code throws, every device shows the same highlight, writes stop once synced, no comment is lost, and no highlight passes the stretch limit. It also records how often highlights are lost, and fails if that rises well above the rate found when it is written.
-- Waiting versus detached when comments arrive before their text. Trimming the first or last word shrinks the highlight, and undoing that restores it. No repair for viewers or after a `contentError`; an outdated app without one can start a thread and repair. Malformed data is skipped.
+- **Following text, named cases:** every edit under "What was tested", as the device's own edit, as an undo, and as an incoming edit.
+- **The offline case (maintainer, 2026-12-16):** for every edit, the editing device doesn't have the comment yet. In three arrival orders: content first, comments first, and by way of a third device while the commenter is away. Each asserts the exact highlighted words, or detached for cut and paste. On every device.
+- **Random offline edits:** the three-device test above, kept as a permanent test with fixed seeds, about 200 runs **(call)**. It asserts that no comment code throws, every device shows the same highlight, no comment is lost, no highlight is too long, and **no highlight is lost while its phrase is there**.
+- Waiting versus detached when comments arrive before their text. Trimming the first or last word shrinks the highlight, and undoing that restores it. Viewers see highlights move though they may not write. Malformed data is skipped.
 - **Against the real server** (as `content-manager.live.test.ts`): a comment reaches another device and survives a reload; a commenter's comment sent just before closing the document arrives; a role change moves each connection correctly.
 
 ## 4.10c: comments on screen

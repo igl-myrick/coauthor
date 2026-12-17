@@ -466,13 +466,10 @@ test('a conflict an old version of the app left has no banner', async () => {
 describe('comments', () => {
   const READ_WRITE: ConnectionState = { ...READ_ONLY, readOnly: false };
 
-  /** Opens a document with a thread on "brave new", and what breaks its anchor from elsewhere. */
-  async function openCommented(
-    role: Role,
-    { trashed = false, before }: { trashed?: boolean; before?: () => void } = {},
-  ) {
-    const document = await putDocument(db, trashed ? { deletedAt: new Date().toISOString() } : {});
-    const other = device({ content: '<p>Hello brave new world</p>', mayRepair: () => false });
+  /** Opens a document with a thread on "brave new". */
+  async function openCommented(role: Role) {
+    const document = await putDocument(db);
+    const other = device({ content: '<p>Hello brave new world</p>' });
     other.comment('brave new');
     for (const kind of ['content', 'comments'] as const) {
       const session = openContentSession(db, document.id, kind);
@@ -480,7 +477,6 @@ describe('comments', () => {
       Y.applyUpdate(session.doc, Y.encodeStateAsUpdate(other[kind]));
       session.close();
     }
-    before?.();
     renderScreen(document, role);
     const area = await screen.findByRole('textbox', { name: document.title });
     await waitFor(() => {
@@ -490,66 +486,8 @@ describe('comments', () => {
     await lease.comments.session.loaded;
     // Let the screen hear that they loaded.
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
-    let repairs = 0;
-    lease.comments.session.doc.on('update', () => (repairs += 1));
-    return {
-      document,
-      lease,
-      area,
-      breakAnchor: () => {
-        other.editor.chain().setTextSelection(other.find('brave').from).splitBlock().run();
-        act(() => {
-          Y.applyUpdate(lease.session.doc, Y.encodeStateAsUpdate(other.content), 'remote');
-        });
-      },
-      repairs: () => repairs,
-    };
+    return { document, lease };
   }
-
-  test.each(['owner', 'editor', 'commenter'] as const)(
-    'a broken highlight is repaired for an %s',
-    async (role) => {
-      const { breakAnchor, repairs } = await openCommented(role);
-      breakAnchor();
-      expect(repairs()).toBe(1);
-    },
-  );
-
-  test('an outdated app without a content error still repairs', async () => {
-    const { document, breakAnchor, repairs } = await openCommented('editor', {
-      before: () => {
-        outdated.report(CONTENT_SCHEMA_VERSION + 1);
-      },
-    });
-    setState(document.id, READ_ONLY);
-    act(() => {
-      fake.setCommentsState(document.id, READ_WRITE);
-    });
-    expect(bannerTexts()[0]).toContain(OUTDATED);
-    breakAnchor();
-    expect(repairs()).toBe(1);
-  });
-
-  test('nothing is repaired for a viewer', async () => {
-    const { breakAnchor, repairs } = await openCommented('viewer');
-    breakAnchor();
-    expect(repairs()).toBe(0);
-  });
-
-  test('nothing is repaired in Trash', async () => {
-    const { breakAnchor, repairs } = await openCommented('owner', { trashed: true });
-    breakAnchor();
-    expect(repairs()).toBe(0);
-  });
-
-  test('nothing is repaired once the server says read-only', async () => {
-    const { document, breakAnchor, repairs } = await openCommented('commenter');
-    act(() => {
-      fake.setCommentsState(document.id, READ_ONLY);
-    });
-    breakAnchor();
-    expect(repairs()).toBe(0);
-  });
 
   test('a failed save of comments shows the same banner', async () => {
     const { document, lease } = await openCommented('commenter');
