@@ -23,6 +23,22 @@ function latestPeople() {
   };
 }
 
+/** Whether comment threads may be repaired, asked by the editor before each repair. */
+function repairRule() {
+  let allowed = false;
+  let unreadable = false;
+  return {
+    may: () => allowed && !unreadable,
+    allow(next: boolean) {
+      allowed = next;
+    },
+    /** Positions in content the schema can't parse can't be trusted. */
+    stop() {
+      unreadable = true;
+    },
+  };
+}
+
 /**
  * The rich-text editor, bound to a document's content `Y.Doc`. Content the schema can't parse
  * (written by a newer app version) locks it for as long as it is mounted, and the content is
@@ -37,6 +53,8 @@ export function ContentEditor({
   onReady,
   presence,
   describe,
+  comments,
+  mayRepairComments = false,
 }: {
   doc: Y.Doc;
   editable: boolean;
@@ -48,6 +66,10 @@ export function ContentEditor({
   presence?: PresenceSource;
   /** The person behind a user ID, for caret labels. */
   describe?: (userId: string) => CursorPerson;
+  /** The document's comments, whose threads are kept on their text. */
+  comments?: Y.Doc;
+  /** Whether this person may write comments now, so may repair a thread an edit broke. */
+  mayRepairComments?: boolean;
 }) {
   const [locked, setLocked] = useState(false);
   // The latest callback, for the editor's handler, which is created once per doc.
@@ -61,17 +83,24 @@ export function ContentEditor({
     people.set(describe ?? unknownPerson);
   }, [people, describe]);
 
+  const [repairs] = useState(repairRule);
+  useEffect(() => {
+    repairs.allow(mayRepairComments);
+  }, [repairs, mayRepairComments]);
+
   const editor = useEditor(
     {
       extensions: editorExtensions(
         doc,
         presence === undefined ? undefined : { source: presence, describe: people.describe },
+        comments === undefined ? undefined : { comments, mayRepair: repairs.may },
       ),
       editable: false,
       // Read-only pages take focus too, for reading and selecting from the keyboard (4.10a).
       coreExtensionOptions: { tabindex: { value: '0' } },
       enableContentCheck: true,
       onContentError: ({ editor: failed }) => {
+        repairs.stop();
         failed.setEditable(false);
         setLocked(true);
         onContentErrorRef.current();
@@ -80,7 +109,7 @@ export function ContentEditor({
         attributes: { role: 'textbox', 'aria-multiline': 'true', 'aria-label': label },
       },
     },
-    [doc, presence],
+    [doc, presence, comments],
   );
 
   // A profile arrived or changed: the carets' names and colors follow.

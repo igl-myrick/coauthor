@@ -18,7 +18,7 @@ import { LeaveSection } from './LeaveSection';
 import { PendingInvites } from './PendingInvites';
 import { isLinkExpired } from './share-links';
 import { ShareLinks } from './ShareLinks';
-import { useOpenConnectionState } from './use-open-connection';
+import { useOpenConnections } from './use-open-connection';
 import { useDocumentCollaborators } from './collaborators';
 import { useAnnouncement } from './use-announcement';
 import { useInvites } from './use-invites';
@@ -39,7 +39,7 @@ type Confirming =
 export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
   const { db, userId, content } = useRouteContext({ from: '/_signed-in' });
   const navigate = useNavigate();
-  const connection = useOpenConnectionState(content, documentId, userId);
+  const connections = useOpenConnections(content, documentId, userId);
   const closeShare = useUiStore((state) => state.closeShare);
   const document = useDocumentRow(db, documentId);
   const role = useOwnRole(db, documentId, userId);
@@ -256,7 +256,7 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
                 You&apos;ll lose access to this document, and it will be removed from this device.
                 The owner can share it with you again.
               </p>
-              {leaveMayLoseEdits(role, connection) && (
+              {leaveMayLoseEdits(role, connections.content, connections.comments) && (
                 <p className="share-dialog-note" data-tone="danger">
                   Some of your changes may not have reached the server yet. If you leave now, they
                   may be lost.

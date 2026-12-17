@@ -3,6 +3,7 @@ import type { Editor } from '@tiptap/react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { expect, test, vi } from 'vitest';
 import * as Y from 'yjs';
+import { device, type Device } from '../test/comment-devices';
 import { fakePresence } from '../test/fake-presence';
 import { ContentEditor } from './ContentEditor';
 
@@ -255,4 +256,81 @@ test('the editor is not recreated when presence or people change', async () => {
     expect(label(container)).toBe('Ada Lovelace');
   });
   expect(new Set(editors)).toEqual(new Set([first]));
+});
+
+/** What another device has, with a thread on "brave new", and this one's copies of it. */
+function commented() {
+  const other: Device = device({ content: '<p>Hello brave new world</p>', mayRepair: () => false });
+  other.comment('brave new');
+  const doc = new Y.Doc();
+  const comments = new Y.Doc();
+  const receive = () => {
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(other.content), 'remote');
+  };
+  receive();
+  Y.applyUpdate(comments, Y.encodeStateAsUpdate(other.comments), 'remote');
+  const breakAnchor = () => {
+    const { from } = other.find('brave');
+    other.editor.chain().setTextSelection(from).splitBlock().run();
+  };
+  let repairs = 0;
+  comments.on('update', () => (repairs += 1));
+  return { doc, comments, receive, breakAnchor, repairs: () => repairs };
+}
+
+test('keeps comment threads on their text, only while that is allowed', () => {
+  const { doc, comments, receive, breakAnchor, repairs } = commented();
+  const editor = (mayRepairComments: boolean) => (
+    <ContentEditor
+      doc={doc}
+      comments={comments}
+      mayRepairComments={mayRepairComments}
+      editable={false}
+      label={LABEL}
+      onContentError={vi.fn()}
+    />
+  );
+  const { rerender } = render(editor(true));
+  const textbox = screen.getByRole('textbox', { name: LABEL });
+  breakAnchor();
+  act(receive);
+  expect(repairs()).toBe(1);
+
+  rerender(editor(false));
+  // The same editor, so nobody loses their place.
+  expect(screen.getByRole('textbox', { name: LABEL })).toBe(textbox);
+  breakAnchor();
+  act(receive);
+  expect(repairs()).toBe(1);
+});
+
+test('repairs nothing once content could not be parsed, even when it can be again', async () => {
+  const { doc, comments, receive, breakAnchor, repairs } = commented();
+  const onContentError = vi.fn();
+  render(
+    <ContentEditor
+      doc={doc}
+      comments={comments}
+      mayRepairComments
+      editable
+      label={LABEL}
+      onContentError={onContentError}
+    />,
+  );
+  act(() => {
+    Y.applyUpdate(doc, unknownNodeUpdate(doc), 'remote');
+  });
+  await waitFor(() => {
+    expect(onContentError).toHaveBeenCalled();
+  });
+  // The newer app takes its block out again, and this editor follows changes once more.
+  act(() => {
+    doc.transact(() => {
+      doc.getXmlFragment(CONTENT_FIELD).delete(0);
+    }, 'remote');
+  });
+  breakAnchor();
+  act(receive);
+  expect(screen.getByRole('textbox', { name: LABEL }).querySelectorAll('p')).toHaveLength(2);
+  expect(repairs()).toBe(0);
 });

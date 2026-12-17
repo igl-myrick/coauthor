@@ -13,6 +13,9 @@ function connected(readOnly: boolean, synced: boolean, unsyncedChanges: number):
   return { kind: 'connected', readOnly, synced, unsyncedChanges };
 }
 
+/** A document whose two docs stand the same. */
+const both = (state: ConnectionState) => ({ content: state, comments: state });
+
 afterEach(() => {
   vi.restoreAllMocks();
 });
@@ -98,29 +101,49 @@ test.each([
     tone: 'warning',
   },
 ] as const)('statusFor: $name → "$text"', ({ state, online, text, tone }) => {
-  expect(statusFor(state, online)).toEqual({ text, tone });
+  expect(statusFor(both(state), online)).toEqual({ text, tone });
 });
 
 test.each(['forbidden', 'not_found', 'trashed'] as const)(
   'statusFor: refused %s says nothing (the banner says it)',
   (reason) => {
-    expect(statusFor({ kind: 'refused', reason }, true)).toBeNull();
+    expect(statusFor(both({ kind: 'refused', reason }), true)).toBeNull();
   },
 );
+
+const IN = connected(false, true, 0);
+const READ_ONLY_IN = connected(true, true, 0);
+
+test.each<[string, ConnectionState, ConnectionState | null, string | null]>([
+  ['content syncing, comments saved', connected(false, true, 1), IN, SYNCING],
+  ['content saved, comments unsent', IN, connected(false, true, 1), SYNCING],
+  ["a commenter's, with a comment unsent", READ_ONLY_IN, connected(false, true, 1), SYNCING],
+  ["a commenter's, both in", READ_ONLY_IN, IN, SAVED],
+  ["a viewer's, both in", READ_ONLY_IN, READ_ONLY_IN, 'Up to date'],
+  ['content saved, comments read-only', IN, READ_ONLY_IN, SAVED],
+  ['content saved, comments offline', IN, { kind: 'offline' }, OFFLINE],
+  ['content offline, comments paused', { kind: 'offline' }, { kind: 'paused' }, OFFLINE],
+  ['content saved, comments unavailable', IN, { kind: 'unavailable' }, UNREACHABLE],
+  ['content saved, comments refused', IN, { kind: 'refused', reason: 'forbidden' }, SAVED],
+  ['content saved, comments not loaded', IN, null, SAVED],
+  ['content refused, comments saved', { kind: 'refused', reason: 'forbidden' }, IN, null],
+])('statusFor: %s', (_, content, comments, text) => {
+  expect(statusFor({ content, comments }, true)?.text ?? null).toBe(text);
+});
 
 function line(): HTMLElement {
   return screen.getByRole('status');
 }
 
 test('the line names the state in words, with the tone for its icon', () => {
-  render(<DocumentStatus connection={connected(false, true, 0)} loaded />);
+  render(<DocumentStatus connections={both(connected(false, true, 0))} loaded />);
   expect(line().textContent).toContain(SAVED);
   expect(line().getAttribute('data-tone')).toBe('success');
 });
 
 test('waiting reads the browser being offline', async () => {
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
-  render(<DocumentStatus connection={{ kind: 'waiting' }} loaded />);
+  render(<DocumentStatus connections={both({ kind: 'waiting' })} loaded />);
   expect(line().textContent).toContain(OFFLINE);
 
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
@@ -133,8 +156,10 @@ test('waiting reads the browser being offline', async () => {
 });
 
 test('unsynced changes show "Syncing…" only after they have lasted a second', async () => {
-  const { rerender } = render(<DocumentStatus connection={connected(false, true, 0)} loaded />);
-  rerender(<DocumentStatus connection={connected(false, true, 1)} loaded />);
+  const { rerender } = render(
+    <DocumentStatus connections={both(connected(false, true, 0))} loaded />,
+  );
+  rerender(<DocumentStatus connections={both(connected(false, true, 1))} loaded />);
 
   await new Promise((resolve) => setTimeout(resolve, 500));
   expect(line().textContent).toContain(SAVED);
@@ -147,32 +172,34 @@ test('unsynced changes show "Syncing…" only after they have lasted a second', 
 });
 
 test('changes that sync within a second never show "Syncing…"', async () => {
-  const { rerender } = render(<DocumentStatus connection={connected(false, true, 0)} loaded />);
-  rerender(<DocumentStatus connection={connected(false, true, 1)} loaded />);
+  const { rerender } = render(
+    <DocumentStatus connections={both(connected(false, true, 0))} loaded />,
+  );
+  rerender(<DocumentStatus connections={both(connected(false, true, 1))} loaded />);
   await new Promise((resolve) => setTimeout(resolve, 400));
   expect(line().textContent).toContain(SAVED);
-  rerender(<DocumentStatus connection={connected(false, true, 0)} loaded />);
+  rerender(<DocumentStatus connections={both(connected(false, true, 0))} loaded />);
 
   await new Promise((resolve) => setTimeout(resolve, 1000));
   expect(line().textContent).toContain(SAVED);
 });
 
 test('a first state that is syncing shows at once', () => {
-  render(<DocumentStatus connection={{ kind: 'connecting' }} loaded />);
+  render(<DocumentStatus connections={both({ kind: 'connecting' })} loaded />);
   expect(line().textContent).toContain(SYNCING);
 });
 
 test('nothing shows for a refusal the banner explains, or while content loads', () => {
   const { rerender } = render(
-    <DocumentStatus connection={{ kind: 'refused', reason: 'trashed' }} loaded />,
+    <DocumentStatus connections={both({ kind: 'refused', reason: 'trashed' })} loaded />,
   );
   expect(line().childNodes).toHaveLength(0);
-  rerender(<DocumentStatus connection={connected(false, true, 0)} loaded={false} />);
+  rerender(<DocumentStatus connections={both(connected(false, true, 0))} loaded={false} />);
   expect(line().childNodes).toHaveLength(0);
 });
 
 test('on phones the icon is a button that shows the words', () => {
-  render(<DocumentStatus connection={{ kind: 'paused' }} loaded />);
+  render(<DocumentStatus connections={both({ kind: 'paused' })} loaded />);
   const toggle = screen.getByRole('button', { name: 'Sync status' });
   expect(toggle.getAttribute('aria-expanded')).toBe('false');
   expect(line().getAttribute('data-expanded')).toBe('false');
@@ -191,17 +218,17 @@ test.each([
   [{ kind: 'waiting' }, false, 'Offline'],
   [{ kind: 'connecting' }, true, 'Syncing…'],
 ] as const)('statusFor after a failed save on this device: %o → "%s"', (state, online, text) => {
-  const status = statusFor(state, online, false);
+  const status = statusFor(both(state), online, false);
   expect(status?.text).toBe(text);
   // The same object each time, so the shown status doesn't re-render forever.
-  expect(statusFor(state, online, false)).toBe(status);
+  expect(statusFor(both(state), online, false)).toBe(status);
 });
 
 test.each([true, false])('statusFor: a rejected create is never syncing (online: %s)', (online) => {
-  expect(statusFor({ kind: 'waiting' }, online, true, true)).toEqual({
+  expect(statusFor(both({ kind: 'waiting' }), online, true, true)).toEqual({
     text: NOT_SYNCING,
     tone: 'warning',
   });
   // Nor does it claim a save that failed.
-  expect(statusFor({ kind: 'waiting' }, online, false, true)?.text).toBe('Not syncing');
+  expect(statusFor(both({ kind: 'waiting' }), online, false, true)?.text).toBe('Not syncing');
 });

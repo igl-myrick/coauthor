@@ -21,35 +21,38 @@ const notConnected: ConnectionState[] = [
   { kind: 'refused', reason: 'forbidden' },
 ];
 
+/** Every state in which something may not have reached the server. */
+const unsure: (ConnectionState | null)[] = [
+  connected({ unsyncedChanges: 2 }),
+  connected({ synced: false }),
+  connected({ readOnly: true, unsyncedChanges: 3 }),
+  // The connection can't be seen.
+  null,
+  ...notConnected,
+];
+
 describe('for an editor', () => {
-  test('nothing at risk when connected, synced and with nothing unsynced', () => {
-    expect(leaveMayLoseEdits('editor', connected())).toBe(false);
+  test('nothing is at risk when both docs are in', () => {
+    expect(leaveMayLoseEdits('editor', connected(), connected())).toBe(false);
   });
 
-  test('at risk with unsynced changes, or before the first sync', () => {
-    expect(leaveMayLoseEdits('editor', connected({ unsyncedChanges: 2 }))).toBe(true);
-    expect(leaveMayLoseEdits('editor', connected({ synced: false }))).toBe(true);
-  });
-
-  test('at risk in every state that is not connected', () => {
-    for (const state of notConnected) expect(leaveMayLoseEdits('editor', state)).toBe(true);
-  });
-
-  test("at risk when the connection can't be seen", () => {
-    expect(leaveMayLoseEdits('editor', null)).toBe(true);
-  });
-
-  test('a read-only connection with unsynced changes is at risk', () => {
-    expect(
-      leaveMayLoseEdits('editor', connected({ readOnly: true, synced: true, unsyncedChanges: 3 })),
-    ).toBe(true);
+  test('something may be while either doc may not be in', () => {
+    for (const state of unsure) {
+      expect(leaveMayLoseEdits('editor', state, connected())).toBe(true);
+      expect(leaveMayLoseEdits('editor', connected(), state)).toBe(true);
+    }
   });
 });
 
-test('viewers and commenters never are', () => {
-  for (const role of ['viewer', 'commenter'] as const) {
-    for (const state of [null, connected({ unsyncedChanges: 5 }), ...notConnected]) {
-      expect(leaveMayLoseEdits(role, state)).toBe(false);
+describe('for a commenter', () => {
+  test('only comments count', () => {
+    for (const state of unsure) {
+      expect(leaveMayLoseEdits('commenter', state, connected())).toBe(false);
+      expect(leaveMayLoseEdits('commenter', connected({ readOnly: true }), state)).toBe(true);
     }
-  }
+  });
+});
+
+test('a viewer never has anything to lose', () => {
+  for (const state of unsure) expect(leaveMayLoseEdits('viewer', state, state)).toBe(false);
 });
