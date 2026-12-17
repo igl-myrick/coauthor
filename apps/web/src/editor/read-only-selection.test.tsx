@@ -80,7 +80,8 @@ const MOVES: [KeyboardEventInit, [string, string, string]][] = [
 test.each(MOVES)('%o moves the selection', (init, call) => {
   const { page } = setUp();
   expect(press(page, init)).toBe(true);
-  expect(modify.mock.calls).toEqual([call]);
+  // A move that goes nowhere is tried again, in the same way.
+  expect(new Set(modify.mock.calls.map(String))).toEqual(new Set([String(call)]));
 });
 
 test.each<[KeyboardEventInit, [string, string, string]]>([
@@ -90,7 +91,8 @@ test.each<[KeyboardEventInit, [string, string, string]]>([
   onMac();
   const { page } = setUp();
   expect(press(page, init)).toBe(true);
-  expect(modify.mock.calls).toEqual([call]);
+  // A move that goes nowhere is tried again, in the same way.
+  expect(new Set(modify.mock.calls.map(String))).toEqual(new Set([String(call)]));
 });
 
 test.each<KeyboardEventInit>([
@@ -175,6 +177,66 @@ test('the editor has the new selection at once', () => {
   expect(editor.state.selection).toMatchObject({ anchor: 1, head: 6 });
 });
 
+test.each<['move' | 'extend', boolean, number]>([
+  ['move', true, 6],
+  ['extend', true, 1],
+  ['move', false, 6],
+])("a %s (by word: %s) isn't stopped by someone's caret", (alter, ctrlKey, anchor) => {
+  const { editor, page } = setUp();
+  const paragraph = page.querySelector('p');
+  const text = paragraph?.firstChild;
+  if (!paragraph || !text) throw new Error('no text');
+  // Someone's caret, drawn before the text: Firefox steps into its label, not past it.
+  const caret = document.createElement('span');
+  caret.textContent = 'Ana';
+  paragraph.prepend(caret);
+  vi.spyOn(editor.view, 'posAtDOM').mockImplementation((node, offset) =>
+    node === text ? offset + 1 : 1,
+  );
+  domSelection().collapse(paragraph, 0);
+  modify.mockImplementation(() => {
+    const selection = domSelection();
+    if (selection.focusNode !== text) return;
+    if (alter === 'move') selection.collapse(text, 5);
+    else selection.extend(text, 5);
+  });
+  press(page, { key: 'ArrowRight', ctrlKey, shiftKey: alter === 'extend' });
+  expect(editor.state.selection).toMatchObject({ anchor, head: 6 });
+});
+
+// "One" ends at 4, the rule is 5 to 6, and "Two" is 7 to 10.
+test.each<[string, number, string, number]>([
+  ['ArrowRight', 4, 'rule', 7],
+  ['ArrowDown', 4, 'nowhere', 7],
+  ['ArrowLeft', 7, 'rule', 4],
+  ['ArrowUp', 7, 'nowhere', 4],
+  ['ArrowLeft', 7, 'nowhere', 4],
+  ['ArrowUp', 1, 'nowhere', 1],
+])('%s at %i passes a rule when the browser lands on %s', (key, from, lands, to) => {
+  for (const shiftKey of [false, true]) {
+    const { editor, page } = setUp('<p>One</p><hr><p>Two</p>');
+    editor.commands.setTextSelection(from);
+    const rule = page.querySelector('hr');
+    if (rule === null) throw new Error('no rule');
+    modify.mockImplementation(() => {
+      const index = [...page.childNodes].indexOf(rule);
+      if (lands !== 'rule') return;
+      if (shiftKey) domSelection().extend(page, index);
+      else domSelection().collapse(page, index);
+    });
+    press(page, { key, shiftKey });
+    expect(editor.state.selection).toMatchObject({ anchor: shiftKey ? from : to, head: to });
+  }
+});
+
+test('a word move at the end of the document stays there', () => {
+  const { editor, page } = setUp();
+  press(page, { key: 'End', ctrlKey: true });
+  press(page, { key: 'ArrowRight', ctrlKey: true, shiftKey: true });
+  const end = editor.state.doc.content.size - 1;
+  expect(editor.state.selection).toMatchObject({ anchor: end, head: end });
+});
+
 test("a key's move is scrolled into view", async () => {
   const { page, scrolled } = setUp();
   // Mounting scrolls too, a moment later.
@@ -255,7 +317,7 @@ test('shows a caret where the reader is, over the page and not in its text', () 
   const [caret, ...more] = carets();
   if (caret === undefined) throw new Error('no caret');
   expect(more).toEqual([]);
-  expect(coords).toHaveBeenLastCalledWith(3);
+  expect(coords).toHaveBeenLastCalledWith(3, 1);
   expect(caret.parentElement).toBe(parent);
   expect(page.contains(caret)).toBe(false);
   expect(caret.getAttribute('aria-hidden')).toBe('true');
@@ -318,4 +380,14 @@ test('a position that cannot be measured draws no caret', () => {
   editor.commands.setTextSelection(3);
   expect(editor.state.selection.head).toBe(3);
   expect(carets()).toEqual([]);
+});
+
+test('End draws the caret at the end of a wrapped line, until it moves again', () => {
+  const { editor, page } = setUp();
+  const { coords } = layOut(editor);
+  press(page, { key: 'End' });
+  // The same position is also the start of the next line, which is where 1 would draw it.
+  expect(coords).toHaveBeenLastCalledWith(1, -1);
+  press(page, { key: 'Home' });
+  expect(coords).toHaveBeenLastCalledWith(1, 1);
 });

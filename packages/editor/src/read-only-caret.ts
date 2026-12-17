@@ -6,7 +6,10 @@ import type { PluginView } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 
 /** Draws the reader's caret over a read-only page: a browser draws none there. */
-export function readOnlyCaret(view: EditorView, isEditable: () => boolean): PluginView {
+export function readOnlyCaret(
+  view: EditorView,
+  { isEditable, side }: { isEditable: () => boolean; side: () => 1 | -1 },
+): PluginView {
   const page = view.dom;
   const caret = page.ownerDocument.createElement('span');
   caret.className = 'read-only-caret';
@@ -20,7 +23,7 @@ export function readOnlyCaret(view: EditorView, isEditable: () => boolean): Plug
     if (isEditable() || !view.hasFocus() || !selection.empty || parent === null) return;
     let at: ReturnType<EditorView['coordsAtPos']>;
     try {
-      at = view.coordsAtPos(selection.head);
+      at = view.coordsAtPos(selection.head, side());
     } catch {
       return; // Not laid out, so there is nowhere to draw it.
     }

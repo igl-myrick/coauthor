@@ -4,15 +4,19 @@
 // result to the editor, so presence publishes it like any other. Never changes the document.
 
 import { Extension, isMacOS } from '@tiptap/core';
+import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey, Selection, TextSelection } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import { readOnlyCaret } from './read-only-caret';
 
+/** Which side of its position the caret is drawn on: they differ where a line wraps. */
+const caretSide = new PluginKey<1 | -1>('readOnlySelection');
+
 type Granularity = 'character' | 'word' | 'line' | 'lineboundary';
 
-type Move =
-  | { to: 'start' | 'end' | 'all' }
-  | { direction: 'left' | 'right' | 'forward' | 'backward'; by: Granularity };
+type Step = { direction: 'left' | 'right' | 'forward' | 'backward'; by: Granularity };
+
+type Move = { to: 'start' | 'end' | 'all' } | Step;
 
 /** What a key does, or null for one the browser keeps. Shift is for the caller. */
 function moveFor(event: KeyboardEvent): Move | null {
@@ -47,6 +51,41 @@ function moveFor(event: KeyboardEvent): Move | null {
   }
 }
 
+/** The place in the text after (1) or before (-1) a position, or null with none there. */
+function textBeside(view: EditorView, pos: number, side: 1 | -1) {
+  const next = pos + side;
+  if (next < 0 || next > view.state.doc.content.size) return null;
+  const { node, offset } = view.domAtPos(next, -side);
+  const at = offset - side;
+  if (node.nodeType !== Node.TEXT_NODE || at < 0 || at > (node.nodeValue ?? '').length) return null;
+  return { node, offset: at };
+}
+
+/**
+ * Where a step from `from` that came to rest at `landed` should end. Browsers stop at anything
+ * between blocks that holds no text, such as a rule, and at someone's caret at a block's end:
+ * from there, go on to the nearest text.
+ */
+function settle(doc: ProseMirrorNode, from: number, landed: number, key: Step): number {
+  const $landed = doc.resolve(landed);
+  if (landed !== from && $landed.parent.inlineContent) return landed;
+
+  const $from = doc.resolve(from);
+  if (!$from.parent.inlineContent) return landed;
+  let ahead: boolean;
+  if (landed !== from) ahead = landed > from;
+  else if (key.by === 'line') ahead = key.direction === 'forward';
+  else if (key.by === 'lineboundary') return landed;
+  else if ($from.parent.content.size === 0) ahead = key.direction === 'right';
+  // Stuck at one end of the block, whichever way its text runs.
+  else if ($from.parentOffset === 0) ahead = false;
+  else if ($from.parentOffset === $from.parent.content.size) ahead = true;
+  else return landed;
+
+  const edge = doc.resolve(ahead ? $from.after() : $from.before());
+  return Selection.findFrom(edge, ahead ? 1 : -1, true)?.head ?? from;
+}
+
 /** Moves the selection and scrolls it into view; false when this browser can't. */
 function move(view: EditorView, { key, extend }: { key: Move; extend: boolean }): boolean {
   const { doc, selection: current } = view.state;
@@ -56,7 +95,9 @@ function move(view: EditorView, { key, extend }: { key: Move; extend: boolean })
     const next = TextSelection.between(doc.resolve(anchor), doc.resolve(head));
     const tr = view.state.tr;
     if (!next.eq(current)) tr.setSelection(next);
-    view.dispatch(tr.scrollIntoView());
+    // The end of a wrapped line is also the start of the next: End means the first.
+    const lineEnd = 'by' in key && key.by === 'lineboundary' && key.direction === 'forward';
+    view.dispatch(tr.setMeta(caretSide, lineEnd ? -1 : 1).scrollIntoView());
   };
 
   const selection = view.dom.ownerDocument.getSelection();
@@ -83,17 +124,36 @@ function move(view: EditorView, { key, extend }: { key: Move; extend: boolean })
     return true;
   }
 
-  const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
-  selection.modify(extend ? 'extend' : 'move', key.direction, key.by);
-  // Past the document's start or end it goes on into the rest of the page: put it back.
-  if (!inside() && anchorNode !== null && focusNode !== null) {
-    selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
+  const step = () => {
+    const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
+    selection.modify(extend ? 'extend' : 'move', key.direction, key.by);
+    // Past the document's start or end it goes on into the rest of the page: put it back.
+    if (!inside() && anchorNode !== null && focusNode !== null) {
+      selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
+    }
+  };
+  const headNow = () =>
+    selection.focusNode === null
+      ? current.head
+      : view.posAtDOM(selection.focusNode, selection.focusOffset, 1);
+
+  const head = headNow();
+  step();
+  // Firefox steps into someone's caret, which is drawn in the text, not past it: start again
+  // from the text on either side. Which side is ahead depends on the text's direction.
+  if (key.by === 'character' || key.by === 'word') {
+    for (const side of [1, -1] as const) {
+      if (headNow() !== head) break;
+      const beside = textBeside(view, head, side);
+      if (beside === null) continue;
+      if (extend) selection.extend(beside.node, beside.offset);
+      else selection.collapse(beside.node, beside.offset);
+      step();
+    }
   }
-  if (selection.anchorNode !== null && selection.focusNode !== null) {
-    commit(
-      view.posAtDOM(selection.anchorNode, selection.anchorOffset, 1),
-      view.posAtDOM(selection.focusNode, selection.focusOffset, 1),
-    );
+  if (selection.anchorNode !== null) {
+    const to = settle(doc, head, headNow(), key);
+    commit(extend ? view.posAtDOM(selection.anchorNode, selection.anchorOffset, 1) : to, to);
   }
   return true;
 }
@@ -105,9 +165,18 @@ export const ReadOnlySelection = Extension.create({
   addProseMirrorPlugins() {
     const { editor } = this;
     return [
-      new Plugin({
-        key: new PluginKey('readOnlySelection'),
-        view: (view) => readOnlyCaret(view, () => editor.isEditable),
+      new Plugin<1 | -1>({
+        key: caretSide,
+        state: {
+          init: () => 1,
+          apply: (tr, side) =>
+            (tr.getMeta(caretSide) as 1 | -1 | undefined) ?? (tr.selectionSet ? 1 : side),
+        },
+        view: (view) =>
+          readOnlyCaret(view, {
+            isEditable: () => editor.isEditable,
+            side: () => caretSide.getState(view.state) ?? 1,
+          }),
         props: {
           attributes: (): Record<string, string> =>
             editor.isEditable ? {} : { 'aria-readonly': 'true' },
