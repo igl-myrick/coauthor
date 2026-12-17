@@ -13,6 +13,7 @@ import * as Y from 'yjs';
 import {
   anchorFor,
   followText,
+  hasItsEnds,
   placeThread,
   quoteOf,
   resolveAnchor,
@@ -54,7 +55,7 @@ type TrackingState = {
   steps: readonly Step[];
 };
 
-/** How many replaced anchors are kept for each thread, for undo. */
+/** How many earlier anchors are kept for each thread, for undo. */
 const KEPT_ANCHORS = 50;
 
 const NONE: Placements = new Map();
@@ -109,10 +110,10 @@ class Tracker {
   private threads: Thread[] | null = null;
   private readonly content: Y.Doc | undefined;
   /**
-   * The anchors replaced here, by thread. A phrase deleted in steps has had its anchor moved to
-   * what was left of it, so when undo brings the rest back only an earlier anchor names it.
+   * Anchors each thread has had here, for undo: those replaced, and those for what was left of a
+   * phrase that lost an end. When undo brings text back, only one of these may name it.
    */
-  private readonly replaced = new Map<string, Anchor[]>();
+  private readonly earlier = new Map<string, Anchor[]>();
 
   constructor(
     private readonly view: EditorView,
@@ -157,17 +158,20 @@ class Tracker {
     const threads = (this.threads ??= readThreads(this.options.comments));
     if (threads.length === 0 && tracked.placements.size === 0) return;
 
+    const ownEdit = tracked.steps.every((step) => step.mapping !== null);
     const placements = new Map<string, Placement>();
     const repairs = new Map<string, Anchor>();
     for (const thread of threads) {
-      const range = whereItShouldBe(state, thread, tracked, this.replaced.get(thread.id) ?? []);
-      const anchor = range === null ? null : repairedAnchor(state, thread, range);
+      const range = whereItShouldBe(state, thread, tracked, this.earlier.get(thread.id) ?? []);
+      const anchor = range === null ? null : repairedAnchor(state, thread, range, ownEdit);
       if (anchor !== null && this.options.mayRepair()) {
         repairs.set(thread.id, anchor);
-        const kept = [...(this.replaced.get(thread.id) ?? []), thread.anchor];
-        this.replaced.set(thread.id, kept.slice(-KEPT_ANCHORS));
+        this.remember(thread.id, thread.anchor);
         placements.set(thread.id, placeThread(state, { ...thread, anchor }));
       } else {
+        if (ownEdit && range !== null && !hasItsEnds(state, thread.anchor)) {
+          this.remember(thread.id, anchorFor(state, range));
+        }
         placements.set(thread.id, placeThread(state, thread));
       }
     }
@@ -181,6 +185,14 @@ class Tracker {
     if (same && tracked.steps.length === 0) return;
     this.view.dispatch(state.tr.setMeta(trackingKey, same ? tracked.placements : placements));
   }
+
+  private remember(id: string, anchor: Anchor | null): void {
+    if (anchor === null) return;
+    const [first, ...rest] = [...(this.earlier.get(id) ?? []), anchor];
+    if (first === undefined) return;
+    // The first is the whole phrase, so it stays.
+    this.earlier.set(id, [first, ...rest.slice(1 - KEPT_ANCHORS)]);
+  }
 }
 
 /**
@@ -191,7 +203,7 @@ function whereItShouldBe(
   state: EditorState,
   thread: Thread,
   { settled, steps }: TrackingState,
-  replaced: readonly Anchor[],
+  earlier: readonly Anchor[],
 ): Range | null {
   const [first] = steps;
   const last = steps.at(-1);
@@ -210,7 +222,7 @@ function whereItShouldBe(
   for (const step of steps) {
     // Undo can bring back text whose thread was already detached.
     if (step.undo && step === last) {
-      const restored = widest(state, [thread.anchor, ...replaced]);
+      const restored = widest(state, [thread.anchor, ...earlier]);
       if (restored !== null) return restored;
     }
     if (range === null) continue;
@@ -222,10 +234,15 @@ function whereItShouldBe(
   return range === null ? null : textRange(state.doc, range);
 }
 
-/** The longest range that any of these anchors gives, following this device's undone deletions. */
+/**
+ * The longest range that any of these anchors gives, following this device's undone deletions.
+ * Only those whose own characters are there: one that lost them gives whatever was typed since
+ * in the gap they left.
+ */
 function widest(state: EditorState, anchors: readonly Anchor[]): Range | null {
   let best: Range | null = null;
   for (const anchor of anchors) {
+    if (!hasItsEnds(state, anchor)) continue;
     const place = resolveAnchor(state, anchor, true);
     if (place.status !== 'placed') continue;
     if (best === null || place.to - place.from > best.to - best.from) best = place;
@@ -234,21 +251,35 @@ function widest(state: EditorState, anchors: readonly Anchor[]): Range | null {
 }
 
 /**
- * A new anchor for a thread, or null when it needs none (its own gives all of `range`, or more)
- * or none can be made that everyone resolves to exactly `range`.
+ * A new anchor for a thread, or null when it needs none or none can be made that everyone
+ * resolves to exactly `range`. It needs none when its own gives `range`, or more: except after
+ * this editor's own edit, where more is text typed over an end of it.
  */
-function repairedAnchor(state: EditorState, thread: Thread, range: Range): Anchor | null {
+function repairedAnchor(
+  state: EditorState,
+  thread: Thread,
+  range: Range,
+  ownEdit: boolean,
+): Anchor | null {
   const now = resolveAnchor(state, thread.anchor);
-  if (now.status === 'placed' && now.from <= range.from && now.to >= range.to) return null;
+  if (now.status === 'placed') {
+    if (now.from === range.from && now.to === range.to) return null;
+    if (!ownEdit && now.from <= range.from && now.to >= range.to) return null;
+  }
   const anchor = anchorFor(state, range);
   if (anchor === null) return null;
   return placeThread(state, { ...thread, anchor }).status === 'placed' ? anchor : null;
 }
 
-/** A range through an edit; text typed just outside it stays outside. */
+/**
+ * A range through an edit. Text typed just outside it stays outside, and so does text that
+ * replaced its first or last character: an end whose character went moves in past that text.
+ */
 function mapRange(range: Range, mapping: Mapping): Range | null {
-  const from = mapping.map(range.from, 1);
-  const to = mapping.map(range.to, -1);
+  const start = mapping.mapResult(range.from, 1);
+  const end = mapping.mapResult(range.to, -1);
+  const from = start.deletedAfter ? mapping.map(range.from + 1, 1) : start.pos;
+  const to = end.deletedBefore ? mapping.map(range.to - 1, -1) : end.pos;
   return from < to ? { from, to } : null;
 }
 

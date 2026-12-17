@@ -150,6 +150,96 @@ describe.each([
   });
 });
 
+describe('a highlight never moves to text it was not on', () => {
+  /** Selects `phrase` and types `text` over it, a letter at a time. */
+  function typeOver(on: Device, phrase: string, text: string) {
+    const { from, to } = on.find(phrase);
+    const { view } = on.editor;
+    [...text].forEach((letter, index) => {
+      view.dispatch(
+        view.state.tr.insertText(letter, from + index, index === 0 ? to : from + index),
+      );
+    });
+  }
+
+  test.each([
+    ['the phrase', 'brave new', 'old', 'detached'],
+    ['the phrase', 'brave new', 'Something else', 'detached'],
+    ['its last word', 'new', 'old', 'brave '],
+    ['its first word', 'brave', 'old', ' new'],
+  ])('typing over %s (%s) with "%s"', (_, phrase, text, shows) => {
+    const [a, b] = pairOf(online(2));
+    typeOver(b, phrase, text);
+    expect(b.editor.getText()).toContain(text);
+    syncAll([a, b]);
+    expect(shown([a, b])).toEqual([shows, shows]);
+  });
+
+  test('pasting over the phrase', () => {
+    const [a, b] = pairOf(online(2));
+    b.editor.commands.insertContentAt(b.find('brave new'), 'Quite different');
+    syncAll([a, b]);
+    expect(shown([a, b])).toEqual(['detached', 'detached']);
+  });
+
+  describe.each([[[1, 2]], [[2, 1]]])('an undo of something else, with client IDs %j', (ids) => {
+    beforeEach(() => {
+      clientIds = ids;
+    });
+
+    /** Edits `on` somewhere else, and undoes that. */
+    function undoElsewhere(on: Device) {
+      newUndoStep(on);
+      on.editor.commands.insertContentAt(on.find('Last line').to, 'X');
+      on.editor.commands.undo();
+    }
+
+    test('leaves a highlight where it is', () => {
+      const [a, b] = pairOf(online(2));
+      a.editor.chain().setTextSelection(a.find('brave').from).splitBlock().run();
+      b.editor.commands.insertContentAt(b.find('new').from, 'and surprisingly bold ');
+      syncAll([a, b]);
+      const before = shown([a, b]);
+      expect(before[0]).toContain('brave');
+      undoElsewhere(a);
+      syncAll([a, b]);
+      expect(shown([a, b])).toEqual(before);
+    });
+
+    test('finds a phrase deleted letter by letter', () => {
+      const [a, b] = pairOf(online(2));
+      newUndoStep(b);
+      for (let length = 'brave new'.length; length > 0; length--) {
+        const { from } = b.find('brave new'.slice(0, length));
+        b.editor.commands.deleteRange({ from: from + length - 1, to: from + length });
+        if (length === 4) newUndoStep(b);
+      }
+      syncAll([a, b]);
+      // Give or take a space: with one on each side, Yjs can't tell which was deleted.
+      for (const left of shown([a, b])) expect(left.replace('detached', '').trim()).toBe('');
+      b.editor.commands.undo();
+      syncAll([a, b]);
+      expect(shown([a, b]).map((text) => text.trim())).toEqual(['bra', 'bra']);
+      b.editor.commands.undo();
+      syncAll([a, b]);
+      expect(shown([a, b]).map((text) => text.trim())).toEqual(['brave new', 'brave new']);
+    });
+
+    test('leaves a detached thread detached', () => {
+      const [a, b] = pairOf(online(2));
+      a.editor.chain().setTextSelection(a.find('brave').from).splitBlock().run();
+      b.editor.commands.insertContentAt(b.find('new').from, 'and surprisingly bold ');
+      syncAll([a, b]);
+      remove(a, 'brave new');
+      syncAll([a, b]);
+      expect(shown([a, b])).toEqual(['detached', 'detached']);
+      undoElsewhere(a);
+      syncAll([a, b]);
+      expect(shown([a, b])).toEqual(['detached', 'detached']);
+    });
+  });
+});
+
 describe('repairs', () => {
   test('stop once everyone has synced', () => {
     const all = online(3);

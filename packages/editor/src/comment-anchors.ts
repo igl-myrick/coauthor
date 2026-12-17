@@ -74,6 +74,23 @@ export function resolveAnchor(state: EditorState, anchor: Anchor, undone = false
   return range === null ? DETACHED : { status: 'placed', ...range };
 }
 
+/** Whether an anchor's own first and last characters are there, following undone deletions. */
+export function hasItsEnds(state: EditorState, anchor: Anchor): boolean {
+  const bound = binding(state);
+  if (bound === null) return false;
+  return [anchor.from, anchor.to].every((encoded) => {
+    let id = Y.decodeRelativePosition(encoded).item;
+    while (id !== null) {
+      if (Y.getState(bound.doc.store, id.client) <= id.clock) return false;
+      const item = Y.getItem(bound.doc.store, id);
+      if (!(item instanceof Y.Item)) return false;
+      if (item.redone === null) return !item.deleted;
+      id = Y.createID(item.redone.client, item.redone.clock + id.clock - item.id.clock);
+    }
+    return false;
+  });
+}
+
 /**
  * Where a thread is. One whose range has grown far past the text it was about is detached:
  * concurrent edits can leave its ends far apart.
