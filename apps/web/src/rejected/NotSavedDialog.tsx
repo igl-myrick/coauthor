@@ -6,7 +6,7 @@ import {
   type LocalDatabase,
 } from '@coauthor/sync';
 import { X } from 'lucide-react';
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { displayTitle } from '../documents/display-title';
 import { useDocumentRow } from '../editor/use-document-row';
 import { ConfirmDialog } from '../sharing/ConfirmDialog';
@@ -96,6 +96,19 @@ export function NotSavedDialog({
     if (active === null || active === window.document.body) dialogRef.current?.focus();
   }, [create]);
 
+  // While the changes don't fit, their area takes focus, so the keyboard can scroll it: not
+  // every browser makes a scrolling area focusable. The observer also reports once at first.
+  const [scrolls, setScrolls] = useState(false);
+  const contentRef = useCallback((element: HTMLDivElement) => {
+    const observer = new ResizeObserver(() => {
+      setScrolls(element.scrollHeight > element.clientHeight);
+    });
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+    };
+  }, []);
+
   if (loading || settled || document === null) return null;
   const title = displayTitle(document.title);
 
@@ -172,7 +185,15 @@ export function NotSavedDialog({
             <X size={18} strokeWidth={1.75} aria-hidden />
           </button>
         </header>
-        <div className="not-saved-dialog-content">
+        <div
+          ref={contentRef}
+          className="not-saved-dialog-content"
+          {...(scrolls && {
+            role: 'region',
+            'aria-label': "Changes that weren't saved",
+            tabIndex: 0,
+          })}
+        >
           {create && (
             <p>
               The server didn&apos;t accept this new document, so it&apos;s only on this device and

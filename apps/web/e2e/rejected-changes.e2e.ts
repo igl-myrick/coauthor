@@ -146,6 +146,8 @@ test('a rename by someone who became a viewer is explained', async ({ browser })
     ).toBeVisible();
     await expect(dialog.getByText('You no longer have permission to edit it.')).toBeVisible();
     await expect(dialog.getByRole('button', { name: 'Dismiss' })).toBeFocused();
+    // Everything fits, so there is nothing to scroll and no extra stop for Tab.
+    await expect(dialog.getByRole('region')).toHaveCount(0);
 
     // Dismissed, it stays away.
     await dialog.getByRole('button', { name: 'Dismiss' }).click();
@@ -191,8 +193,14 @@ test('many long changes fit on a phone', async ({ page }) => {
   const dismiss = dialog.getByRole('button', { name: 'Dismiss' });
   await expect(dismiss).toBeInViewport({ ratio: 1 });
 
-  // The last one can be read, with the buttons still there.
-  await dialog.getByRole('listitem').last().scrollIntoViewIfNeeded();
+  // The last one can be read with the keyboard alone, with the buttons still there. The list
+  // takes focus itself: not every browser makes a scrolling area focusable.
+  const list = dialog.getByRole('region', { name: "Changes that weren't saved" });
+  await expect(list).toHaveAttribute('tabindex', '0');
+  await expect(dismiss).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(list).toBeFocused();
+  await page.keyboard.press('End');
   await expect(dialog.getByRole('listitem').last()).toBeInViewport();
   await expect(dismiss).toBeInViewport({ ratio: 1 });
   await dismiss.click();

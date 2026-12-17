@@ -18,6 +18,13 @@ if (typeof HTMLDialogElement.prototype.showModal !== 'function') {
   };
 }
 
+// jsdom lays nothing out, so it has no ResizeObserver either: one that never reports.
+window.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+
 // jsdom has no matchMedia, and the app shell reads the layout from it: a dark desktop
 // unless a test installs its own.
 beforeEach(() => {
