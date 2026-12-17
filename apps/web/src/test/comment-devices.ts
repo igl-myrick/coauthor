@@ -7,6 +7,7 @@ import {
   placeThread,
   quoteOf,
   readThreads,
+  threadPlacements,
   type Range,
 } from '@coauthor/editor/comments';
 import { Editor, type JSONContent } from '@tiptap/react';
@@ -22,6 +23,8 @@ export type Device = {
   comment(phrase: string, threadId?: string): string;
   /** The highlighted text, or `detached` or `waiting`. */
   shows(threadId?: string): string;
+  /** How often this device has rewritten anchors. */
+  readonly repairs: number;
   destroy(): void;
 };
 
@@ -30,6 +33,7 @@ export function device(
     content?: JSONContent | string;
     /** Both docs' Yjs client ID, for runs that must repeat exactly. */
     clientId?: number;
+    mayRepair?: () => boolean;
   } = {},
 ): Device {
   const content = new Y.Doc();
@@ -40,11 +44,23 @@ export function device(
   }
   const editor = new Editor({
     element: document.createElement('div'),
-    extensions: editorExtensions(content),
+    extensions: editorExtensions(content, undefined, {
+      comments,
+      mayRepair: options.mayRepair ?? (() => true),
+    }),
   });
   if (options.content !== undefined) editor.commands.setContent(options.content);
 
+  let repairs = 0;
+  // The tests' own writes have no origin, and what they exchange has 'remote'.
+  comments.on('afterTransaction', ({ origin, changed }: Y.Transaction) => {
+    if (origin !== null && origin !== 'remote' && changed.size > 0) repairs += 1;
+  });
+
   const self: Device = {
+    get repairs() {
+      return repairs;
+    },
     content,
     comments,
     editor,
@@ -79,6 +95,11 @@ export function device(
       const thread = readThreads(comments).find(({ id }) => id === threadId);
       if (thread === undefined) throw new Error(`no thread ${threadId} on this device`);
       const place = placeThread(editor.state, thread);
+      // What the plugin keeps is what the stored anchor says.
+      const kept = threadPlacements(editor.state).get(threadId);
+      if (JSON.stringify(kept) !== JSON.stringify(place)) {
+        throw new Error(`tracking has ${JSON.stringify(kept)}, not ${JSON.stringify(place)}`);
+      }
       return place.status === 'placed' ? quoteOf(editor.state.doc, place) : place.status;
     },
     destroy() {
@@ -133,6 +154,52 @@ export function newUndoStep({ editor }: Device): void {
     state?.undoManager?.stopCapturing?.();
   }
 }
+
+/** The document the named edits are made to, with a thread on "brave new". */
+export const THREE_LINES = '<p>First line</p><p>Hello brave new world</p><p>Last line</p>';
+
+const at = (on: Device, phrase: string) => on.editor.chain().setTextSelection(on.find(phrase).from);
+
+/** Edits that break an anchor unless it is repaired, and what is highlighted afterwards. */
+export const EDITS: [name: string, edit: (on: Device) => void, shows: string][] = [
+  ['Enter before it', (on) => at(on, 'brave').splitBlock().run(), 'brave new'],
+  ['Enter inside it', (on) => at(on, 'new').splitBlock().run(), 'brave \nnew'],
+  ['Enter after it', (on) => at(on, 'world').splitBlock().run(), 'brave new'],
+  ['joined to the block above', (on) => at(on, 'Hello').joinBackward().run(), 'brave new'],
+  ['made a heading', (on) => at(on, 'Hello').setHeading({ level: 1 }).run(), 'brave new'],
+  ['made a list', (on) => at(on, 'Hello').toggleBulletList().run(), 'brave new'],
+  [
+    'Enter before it, and typing at the top',
+    (on) => {
+      at(on, 'brave').splitBlock().run();
+      on.editor.commands.insertContentAt(1, 'Typed ');
+    },
+    'brave new',
+  ],
+  [
+    'Enter before it, and typing inside it',
+    (on) => {
+      at(on, 'brave').splitBlock().run();
+      on.editor.commands.insertContentAt(on.find('new').from, 'bold ');
+    },
+    'brave bold new',
+  ],
+  [
+    'cut and pasted lower',
+    (on) => {
+      const from = on.find('Hello').from - 1;
+      const paragraph = on.editor.state.doc.nodeAt(from);
+      if (paragraph === null) throw new Error('expected a paragraph');
+      on.editor.commands.deleteRange({ from, to: from + paragraph.nodeSize });
+      on.editor.commands.insertContentAt(
+        on.editor.state.doc.content.size,
+        paragraph.toJSON() as JSONContent,
+      );
+    },
+    'detached',
+  ],
+  ['deleted', (on) => on.editor.commands.deleteRange(on.find('brave new')), 'detached'],
+];
 
 const text = (value: string, ...marks: JSONContent[]): JSONContent => ({
   type: 'text',

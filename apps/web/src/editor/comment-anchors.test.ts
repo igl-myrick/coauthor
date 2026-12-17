@@ -30,7 +30,8 @@ afterEach(() => {
 });
 
 function open(content?: JSONContent | string): Device {
-  const opened = device(content === undefined ? {} : { content });
+  // No repairs: this is about what an anchor says by itself.
+  const opened = device({ mayRepair: () => false, ...(content === undefined ? {} : { content }) });
   devices.push(opened);
   return opened;
 }

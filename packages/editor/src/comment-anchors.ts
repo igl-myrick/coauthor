@@ -133,11 +133,7 @@ function binding(state: EditorState): ProsemirrorBinding | null {
 function encode(state: EditorState, position: number, assoc: number): Uint8Array | null {
   const bound = binding(state);
   if (bound === null) return null;
-  const relative = absolutePositionToRelativePosition(
-    position,
-    bound.type,
-    bound.mapping,
-  );
+  const relative = absolutePositionToRelativePosition(position, bound.type, bound.mapping);
   const place = Y.createAbsolutePositionFromRelativePosition(relative, bound.doc);
   if (!(place?.type instanceof Y.XmlText)) return null;
   return Y.encodeRelativePosition(
