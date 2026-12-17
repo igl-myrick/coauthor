@@ -1,5 +1,5 @@
-.not-saved-badge {
-  /* Through ply's button color: its own `button.btn-ghost` rules outrank a class here. */
+.btn.not-saved-badge {
+  /* Two classes, to outrank ply's `button.btn-sm`; the color goes through ply's own variable. */
   --ply-btn-ghost-color: var(--co-danger);
   display: inline-flex;
   align-items: center;

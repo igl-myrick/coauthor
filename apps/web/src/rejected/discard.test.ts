@@ -27,10 +27,10 @@ afterEach(async () => {
 function go(goHome: () => Promise<void> = () => Promise.resolve()) {
   const { manager } = fakeContentManager(db);
   const remove = db.documents.delete.bind(db.documents);
-  vi.spyOn(db.documents, 'delete').mockImplementation(((id: Uuid) => {
+  vi.spyOn(db.documents, 'delete').mockImplementation((id: Uuid) => {
     order.push('delete');
     return remove(id);
-  }));
+  });
   return discardAndGo({
     db,
     content: {
