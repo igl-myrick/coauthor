@@ -29,8 +29,12 @@ type Link = { clock: number; length: number; toClient: number; toClock: number }
 /** One client's links by clock, and the furthest end of any link up to each. */
 type Links = { sorted: boolean; links: Link[]; ends: number[] };
 
-/** The most runs followed from one place: far more than real edits give. */
-const MAX_TRACED = 50_000;
+/** The most steps taken to follow letters, for one thread and for all: far more than real edits need. */
+const MAX_STEPS = 100_000;
+const MAX_STEPS_FOR_ALL = 400_000;
+
+/** Steps left for following several threads, in the same order on every device. */
+export type Budget = { steps: number };
 
 /** The origin of a record's transaction; undo leaves it alone. */
 const TEXT_MOVES = Symbol('text moves');
@@ -66,7 +70,7 @@ export class TextMoves {
    * The given letters and every other that a chain of moves joins to them, either way: two
    * devices can copy the same text, so the letter that is left may be neither end's own.
    */
-  follow(letters: readonly LetterRun[]): TracedLetters {
+  follow(letters: readonly LetterRun[], budget = this.newBudget()): TracedLetters {
     const traced = new Map<number, TracedRun[]>();
     const queue: (LetterRun & { rank: number })[] = [];
     let rank = 0;
@@ -74,15 +78,18 @@ export class TextMoves {
       queue.push({ ...run, rank });
       rank += run.length;
     }
-    let count = 0;
-    for (let next = 0; next < queue.length && count < MAX_TRACED; next++) {
+    const least = Math.max(0, budget.steps - MAX_STEPS);
+    for (let next = 0; next < queue.length; next++) {
       const run = queue[next];
       if (run === undefined) break;
       let runs = traced.get(run.client);
       if (runs === undefined) traced.set(run.client, (runs = []));
       for (const fresh of addUntraced(runs, run)) {
-        count += 1;
+        budget.steps -= 1;
         this.eachLink(run.client, fresh, (link) => {
+          if (budget.steps <= least) return false;
+          budget.steps -= 1;
+          if (link.clock + link.length <= fresh.clock) return true;
           const from = Math.max(fresh.clock, link.clock);
           const to = Math.min(fresh.clock + fresh.length, link.clock + link.length);
           queue.push({
@@ -91,6 +98,7 @@ export class TextMoves {
             length: to - from,
             rank: fresh.rank + from - fresh.clock,
           });
+          return true;
         });
       }
     }
@@ -126,8 +134,15 @@ export class TextMoves {
     }
   }
 
-  /** Every link that touches a run, always in the same order for the same moves. */
-  private eachLink(client: number, run: TracedRun, visit: (link: Link) => void): void {
+  newBudget(): Budget {
+    return { steps: MAX_STEPS_FOR_ALL };
+  }
+
+  /**
+   * Every link that could touch a run, until `visit` says to stop; always in the same order for
+   * the same moves.
+   */
+  private eachLink(client: number, run: TracedRun, visit: (link: Link) => boolean): void {
     const known = this.byClient.get(client);
     if (known === undefined) return;
     if (!known.sorted) {
@@ -140,7 +155,7 @@ export class TextMoves {
     const last = countBefore(links, run.clock + run.length) - 1;
     for (let index = last; index >= 0 && (ends[index] ?? 0) > run.clock; index--) {
       const link = links[index];
-      if (link !== undefined && link.clock + link.length > run.clock) visit(link);
+      if (link !== undefined && !visit(link)) return;
     }
   }
 }
@@ -190,7 +205,10 @@ function compareLinks(a: Link, b: Link): number {
 function isMove(value: unknown): value is Move {
   if (!Array.isArray(value) || value.length !== 5) return false;
   const [fromClient, fromClock, toClient, toClock, length] = value as unknown[];
-  return isRun(fromClient, fromClock, length) && isRun(toClient, toClock, length);
+  if (!isRun(fromClient, fromClock, length) || !isRun(toClient, toClock, length)) return false;
+  // Letters that went are never among those that came.
+  const apart = Math.abs((fromClock as number) - (toClock as number));
+  return fromClient !== toClient || apart >= (length as number);
 }
 
 /** Whether these could name letters. */

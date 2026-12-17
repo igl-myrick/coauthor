@@ -72,9 +72,8 @@ describe('following letters', () => {
   });
 
   it('keeps the number a letter was given first', () => {
-    // Typing a letter beside one like it can shift a run onto itself.
-    const moves = docWith([1, 0, 1, 1, 3]);
-    expect(letters(moves.follow([run(1, 0, 3)]))).toEqual(['1:0=0', '1:1=1', '1:2=2', '1:3=2']);
+    const moves = docWith([1, 0, 2, 0, 1], [1, 1, 2, 0, 1]);
+    expect(letters(moves.follow([run(1, 0, 2)]))).toEqual(['1:0=0', '1:1=1', '2:0=1']);
   });
 });
 
@@ -129,6 +128,25 @@ describe('reading', () => {
       [1, 0, 2, 0, 1],
     );
     expect(letters(moves.follow([run(1, 0, 1)]))).toEqual(['1:0=0', '2:0=0']);
+  });
+
+  it('skips a move onto its own letters, which no edit makes', () => {
+    const moves = docWith([1, 0, 1, 1, 3]);
+    expect(letters(moves.follow([run(1, 0, 1)]))).toEqual(['1:0=0']);
+  });
+
+  it('does a bounded amount of work, for every thread together', () => {
+    // Pairs that lead one letter on each time round, a thousand times over.
+    const moves = docWith(
+      ...Array.from({ length: 1000 }, (_, index) => [
+        [1, 0, 2, index, 1e9],
+        [2, index, 1, 1, 1e9],
+      ]).flat(),
+    );
+    const started = performance.now();
+    const budget = moves.newBudget();
+    for (let thread = 0; thread < 200; thread++) moves.follow([run(1, thread, 1)], budget);
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 
   it('stops following moves that never end', () => {

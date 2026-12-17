@@ -137,7 +137,7 @@ All reads and writes go through functions in a new entry point, `@coauthor/edito
 
 Changed 2026-12-17 (maintainer; `docs/adr/0006-recording-where-text-moves.md`). It replaces the repair that 4.10b first built, which lost a highlight in 7.8% of harsh random runs.
 
-**Every editor records where its edits move text.** The binding saves many edits by deleting text and writing a copy. When this device's own edit, undo or redo does that, the editor appends which letters became which to `textMoves`, in the content doc. Text an edit deletes or types over is not recorded, and neither is typing: only letters that are still in the document and whose own Yjs ID is not.
+**Every editor records where its edits move text.** The binding saves many edits by deleting text and writing a copy. When this device's own edit, undo or redo does that, the editor appends which letters became which to `textMoves`, in the content doc. Text an edit deletes or types over is not recorded, and neither is typing: only letters that are still in the document and whose own Yjs ID is not. That includes text a single edit takes out and puts back elsewhere, as Tab after a list does, and text the binding joins when two people start typing in the same empty line.
 
 A thread is about the letters in its anchor, and any letter a chain of records joins to one of them, in either direction. From those that are in the document now:
 
@@ -147,9 +147,9 @@ A thread is about the letters in its anchor, and any letter a chain of records j
 
 **One highlight when there are several copies (call).** Edits made at the same time can leave the phrase twice. Going through its letters in document order, a new group starts where the phrase goes back, or where the group would become longer than twice the quote's length plus 200 characters. The group with the most letters is shown, the first of equals. A quote that was cut stores its full length as `quoteLength` for this. Every device works it out from the same data, so they agree.
 
-**Reading trusts nothing:** malformed records are skipped, and following them stops at a limit, so a modified client can't hang the editor.
+**Reading trusts nothing:** malformed records are skipped, and following them stops at a limit shared by all threads, so a modified client can't hang the editor.
 
-**Known limits, accepted:** cut and paste, and delete and retype, detach the thread. If identical letters sit side by side and one is deleted, Yjs can't tell which, so the highlight may be a letter off. **Left for 4.10c:** typing over a phrase with text that shares its first or last letter ("brave new" → "bold") leaves that letter highlighted, because the Yjs binding keeps it.
+**Known limits, accepted:** cut and paste, and delete and retype, detach the thread. If identical letters sit side by side and one is deleted, Yjs can't tell which, so the highlight may be a letter off, or on the other of two identical words. **Left for 4.10c:** typing over a phrase with text that shares its first or last letter ("brave new" → "bold") leaves that letter highlighted, because the Yjs binding keeps it.
 
 ### Outdated apps and content errors
 

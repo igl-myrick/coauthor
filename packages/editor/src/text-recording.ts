@@ -3,6 +3,7 @@
 // lost to every comment on it.
 
 import { Extension } from '@tiptap/core';
+import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state';
 import type { StepMap } from '@tiptap/pm/transform';
 import type { EditorView } from '@tiptap/pm/view';
@@ -124,7 +125,8 @@ class Recorder {
   }
 
   private readonly onContent = (transaction: Y.Transaction): void => {
-    if (this.bound !== null) recordMoves(this.bound.doc, undoneMoves(transaction));
+    if (this.bound === null) return;
+    recordMoves(this.bound.doc, [...undoneMoves(transaction), ...mergedMoves(transaction)]);
   };
 }
 
@@ -148,11 +150,21 @@ function movesBetween(
 ): Move[] {
   const { sameBefore, sameAfter } = after;
   let kept = runsOfBlocks(before, sameBefore, before.blocks.length - sameAfter);
-  for (const { mapping } of transactions) {
-    for (const map of mapping.maps) kept = keptThrough(kept, map);
+  // Some commands take blocks out and put the same ones back elsewhere, as Tab after a list does.
+  const taken: TakenText = new Map();
+  for (const { docs, doc, mapping } of transactions) {
+    for (const [step, map] of mapping.maps.entries()) {
+      kept = keptThrough(kept, map, docs[step], taken);
+      if (taken.size === 0) continue;
+      const returned = putBack(docs[step + 1] ?? doc, map, taken);
+      if (returned.length > 0) kept = [...kept, ...returned].sort((a, b) => a.pos - b.pos);
+    }
   }
-  const now = runsOfBlocks(after, sameBefore, after.blocks.length - sameAfter);
+  return movesByPlace(kept, runsOfBlocks(after, sameBefore, after.blocks.length - sameAfter));
+}
 
+/** The moves that turn letters into those now at the same places. */
+function movesByPlace(kept: readonly PlacedRun[], now: readonly PlacedRun[]): Move[] {
   const moves: Move[] = [];
   let index = 0;
   for (const run of kept) {
@@ -196,8 +208,19 @@ function ofDeleted(content: Y.Doc, [client, clock, toClient, toClock, length]: M
   return parts;
 }
 
-/** Where letters are after a step, without those it deleted. Text typed before one moves it. */
-function keptThrough(runs: readonly PlacedRun[], map: StepMap): PlacedRun[] {
+/** The letters of each text node that an edit took out, by their place in that node. */
+type TakenText = Map<ProseMirrorNode, PlacedRun[]>;
+
+/**
+ * Where letters are after a step, without those it deleted, which go to `taken`. Text typed
+ * before a letter moves it.
+ */
+function keptThrough(
+  runs: readonly PlacedRun[],
+  map: StepMap,
+  before: ProseMirrorNode | undefined,
+  taken: TakenText,
+): PlacedRun[] {
   const ranges: { from: number; to: number; newTo: number }[] = [];
   map.forEach((from, to, _, newTo) => ranges.push({ from, to, newTo }));
   if (ranges.length === 0) return [...runs];
@@ -216,7 +239,11 @@ function keptThrough(runs: readonly PlacedRun[], map: StepMap): PlacedRun[] {
         continue;
       }
       if (range !== undefined && range.from <= pos) {
-        done += range.to - pos;
+        const length = Math.min(run.length - done, range.to - pos);
+        if (before !== undefined) {
+          takeFrom(before, { ...run, clock: run.clock + done, length, pos }, taken);
+        }
+        done += length;
         continue;
       }
       const length = Math.min(run.length - done, (range?.from ?? Infinity) - pos);
@@ -225,6 +252,91 @@ function keptThrough(runs: readonly PlacedRun[], map: StepMap): PlacedRun[] {
     }
   }
   return kept;
+}
+
+function takeFrom(doc: ProseMirrorNode, run: PlacedRun, taken: TakenText): void {
+  let done = 0;
+  while (done < run.length) {
+    const $pos = doc.resolve(run.pos + done);
+    const node = $pos.parent.maybeChild($pos.index());
+    if (node?.isText !== true) return;
+    const length = Math.min(run.length - done, node.nodeSize - $pos.textOffset);
+    const runs = taken.get(node) ?? [];
+    runs.push({ client: run.client, clock: run.clock + done, length, pos: $pos.textOffset });
+    taken.set(node, runs);
+    done += length;
+  }
+}
+
+/**
+ * The taken letters that a step put back, where they are now. Only the very same text node
+ * counts: one that merely reads the same was typed or pasted.
+ */
+function putBack(after: ProseMirrorNode, map: StepMap, taken: TakenText): PlacedRun[] {
+  const returned: PlacedRun[] = [];
+  map.forEach((_, __, from, to) => {
+    if (from === to) return;
+    after.nodesBetween(from, to, (node, pos) => {
+      const runs = taken.get(node);
+      if (runs === undefined) return;
+      taken.delete(node);
+      for (const run of runs) returned.push({ ...run, pos: pos + run.pos });
+    });
+  });
+  return returned;
+}
+
+/**
+ * When two people start typing in the same empty line, each has made its text, and the binding
+ * joins them on the device that made the second: it adds a copy of that to the first, then
+ * deletes it, both in transactions of their own.
+ */
+function mergedMoves({ local, origin, deleteSet, doc }: Y.Transaction): Move[] {
+  if (!local || (origin as unknown) !== null) return [];
+  const moves: Move[] = [];
+  for (const [client, ranges] of deleteSet.clients) {
+    const structs = doc.store.clients.get(client) ?? [];
+    for (const { clock, len } of ranges) {
+      for (let index = Y.findIndexSS(structs, clock); index < structs.length; index++) {
+        const item = structs[index];
+        if (item === undefined || item.id.clock >= clock + len) break;
+        if (!(item instanceof Y.Item)) continue;
+        const from = textOf(item);
+        const to = textOf(item.left);
+        if (from === null || to === null) continue;
+        // Not those deleted earlier, which undo may still keep.
+        const gone = lettersIn(from, ({ id }) => Y.isDeleted(deleteSet, id));
+        const there = lettersIn(to, ({ deleted }) => !deleted);
+        if (!there.text.endsWith(gone.text)) continue;
+        const start = there.text.length - gone.text.length;
+        const copied = gone.runs.map((run) => ({ ...run, pos: start + run.pos }));
+        moves.push(...movesByPlace(copied, there.runs));
+      }
+    }
+  }
+  return moves;
+}
+
+function textOf(item: Y.Item | null): Y.Text | null {
+  const content = item?.content;
+  return content instanceof Y.ContentType && content.type instanceof Y.Text ? content.type : null;
+}
+
+/** A text's letters that `isIn` accepts, each with its place among them. */
+function lettersIn(type: Y.Text, isIn: (item: Y.Item) => boolean) {
+  const runs: PlacedRun[] = [];
+  let text = '';
+  for (let item = type._start; item !== null; item = item.right) {
+    if (!(item.content instanceof Y.ContentString) || !isIn(item)) continue;
+    runs.push({
+      client: item.id.client,
+      clock: item.id.clock,
+      length: item.length,
+      pos: text.length,
+    });
+    text += item.content.str;
+  }
+  return { text, runs };
 }
 
 /** Undo and redo bring deleted text back as new text; Yjs notes which, on this device only. */

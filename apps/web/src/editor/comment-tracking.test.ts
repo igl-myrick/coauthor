@@ -240,6 +240,93 @@ describe('a highlight never moves to text it was not on', () => {
   });
 });
 
+describe('an edit that puts the same text back somewhere else', () => {
+  const key = (on: Device, name: string) =>
+    on.editor.view.someProp('handleKeyDown', (handle) =>
+      handle(on.editor.view, new KeyboardEvent('keydown', { key: name })),
+    );
+  const at = (on: Device, position: number) => on.editor.commands.setTextSelection(position);
+
+  test.each<[string, string, (on: Device) => void]>([
+    [
+      'a bulleted list made a task list',
+      '<ul><li>one</li><li>brave new</li></ul>',
+      (on) => {
+        at(on, on.find('one').from);
+        on.editor.commands.toggleTaskList();
+      },
+    ],
+    [
+      'a task list made a numbered list, in a quote',
+      '<blockquote><ul data-type="taskList"><li data-type="taskItem">one</li><li data-type="taskItem">brave new</li></ul></blockquote>',
+      (on) => {
+        at(on, on.find('one').from);
+        on.editor.commands.toggleOrderedList();
+      },
+    ],
+    [
+      'Backspace after a list',
+      '<ul><li>one</li></ul><p>brave new</p>',
+      (on) => {
+        at(on, on.find('brave').from);
+        key(on, 'Backspace');
+      },
+    ],
+    [
+      'Tab after a list',
+      '<ul><li>one</li></ul><p>brave new</p>',
+      (on) => {
+        at(on, on.find('brave').from);
+        key(on, 'Tab');
+      },
+    ],
+    [
+      'Delete before a nested list',
+      '<ul><li><p>one</p><ul><li><p>brave new</p><ul><li><p>two</p></li></ul></li></ul></li></ul>',
+      (on) => {
+        at(on, on.find('one').to);
+        key(on, 'Delete');
+      },
+    ],
+  ])('%s', (_, content, edit) => {
+    const a = open({ content });
+    const b = open();
+    syncAll([a, b]);
+    a.comment('brave new');
+    newUndoStep(b);
+    const before = b.editor.getHTML();
+    edit(b);
+    expect(b.editor.getHTML()).not.toBe(before);
+    syncAll([a, b]);
+    expect(shown([a, b])).toEqual(['brave new', 'brave new']);
+    b.editor.commands.undo();
+    syncAll([a, b]);
+    expect(b.editor.getHTML()).toBe(before);
+    expect(shown([a, b])).toEqual(['brave new', 'brave new']);
+  });
+});
+
+test.each([
+  [1, 2],
+  [2, 1],
+])('two people who type in one empty line both keep their comments (IDs %i, %i)', (...ids) => {
+  const [a, b] = pairOf(ids.map((clientId) => open({ clientId })));
+  a.editor.commands.setContent('<p>First</p><p></p>');
+  syncAll([a, b]);
+  a.editor.commands.insertContentAt(8, 'Ana wrote');
+  a.comment('Ana wrote', 'of-ana');
+  b.editor.commands.insertContentAt(8, 'Ben says');
+  newUndoStep(b);
+  b.editor.commands.deleteRange({ from: 15, to: 16 });
+  b.editor.commands.deleteRange({ from: 14, to: 15 });
+  b.editor.commands.insertContentAt(14, 'id');
+  b.comment('Ben said', 'of-ben');
+  syncAll([a, b]);
+  for (const each of [a, b]) {
+    expect([each.shows('of-ana'), each.shows('of-ben')]).toEqual(['Ana wrote', 'Ben said']);
+  }
+});
+
 test('following text writes nothing to the comments, and needs no right to', () => {
   const [a, b] = pairOf(online(2));
   a.editor.setEditable(false);

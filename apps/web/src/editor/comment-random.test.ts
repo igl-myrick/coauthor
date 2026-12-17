@@ -46,6 +46,9 @@ const EDITS: Record<string, (on: Device, at: number, random: Random) => void> = 
       .setTextSelection({ from: at, to: Math.min(end(on), at + 6) })
       .toggleBold()
       .run(),
+  task: (on, at) => on.editor.chain().setTextSelection(at).toggleTaskList().run(),
+  numbered: (on, at) => on.editor.chain().setTextSelection(at).toggleOrderedList().run(),
+  quote: (on, at) => on.editor.chain().setTextSelection(at).toggleBlockquote().run(),
   undo: (on) => on.editor.commands.undo(),
 };
 const end = (on: Device) => on.editor.state.doc.content.size - 1;
@@ -136,6 +139,6 @@ test('random offline edits never confuse, lose or spread a thread', { timeout: 1
   }
   expect(finished).toBeGreaterThanOrEqual(0.9 * SEEDS);
   expect(lost).toEqual([]);
-  // Found: 14 of 2,582 runs, on another copy with text typed inside it, or a letter off.
+  // Found: 44 of 2,956 runs (1.5%), on another copy with text typed inside it, or a letter off.
   expect(partial.length, partial.join(', ')).toBeLessThanOrEqual(0.03 * finished);
 });

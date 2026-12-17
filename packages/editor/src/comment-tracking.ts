@@ -101,10 +101,11 @@ class Tracker {
     this.version = version;
 
     const placements = new Map<string, Placement>();
+    const budget = text.moves.newBudget();
     for (const thread of (this.threads ??= readThreads(this.comments))) {
       let traced = this.traced.get(thread.id);
       if (traced === undefined) {
-        traced = text.moves.follow(lettersOf(thread.anchor));
+        traced = text.moves.follow(lettersOf(thread.anchor), budget);
         this.traced.set(thread.id, traced);
       }
       placements.set(thread.id, placeLetters(text, thread, traced));
