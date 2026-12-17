@@ -18,3 +18,16 @@ test('no spacing is tied to the left or right edge', () => {
   expect(css).toMatch(/padding-inline-start/);
   expect(css).toMatch(/border-inline-start/);
 });
+
+test("the reader's caret lies over the page, takes no clicks, and blinks only where motion is welcome", () => {
+  expect(/\n?\.content-editor\s*\{([^}]*)\}/.exec(css)?.[1]).toMatch(/position:\s*relative/);
+  const caret = /\n\.read-only-caret\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+  expect(caret).toMatch(/position:\s*absolute/);
+  expect(caret).toMatch(/pointer-events:\s*none/);
+  expect(caret).toMatch(/var\(--co-page-color\)/);
+  expect(caret).not.toMatch(/animation/);
+  const motion = /@media \(prefers-reduced-motion: no-preference\)\s*\{([\s\S]*?)\n\}/.exec(
+    css,
+  )?.[1];
+  expect(motion).toMatch(/\.read-only-caret\s*\{[^}]*animation/);
+});

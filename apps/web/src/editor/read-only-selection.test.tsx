@@ -234,3 +234,88 @@ test('becoming editable, and back, keeps focus and the selection', () => {
     expect(document.activeElement).toBe(page);
   }
 });
+
+/** Lays the page out: the caret's position, and the page's own place on the screen. */
+function layOut(editor: Editor) {
+  const coords = vi
+    .spyOn(editor.view, 'coordsAtPos')
+    .mockReturnValue({ left: 30, right: 30, top: 50, bottom: 70 });
+  const parent = editor.view.dom.parentElement;
+  if (parent === null) throw new Error('not mounted');
+  vi.spyOn(parent, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 500, 500));
+  return { coords, parent };
+}
+
+const carets = () => [...document.querySelectorAll<HTMLElement>('.read-only-caret')];
+
+test('shows a caret where the reader is, over the page and not in its text', () => {
+  const { editor, page } = setUp();
+  const { coords, parent } = layOut(editor);
+  editor.commands.setTextSelection(3);
+  const [caret, ...more] = carets();
+  if (caret === undefined) throw new Error('no caret');
+  expect(more).toEqual([]);
+  expect(coords).toHaveBeenLastCalledWith(3);
+  expect(caret.parentElement).toBe(parent);
+  expect(page.contains(caret)).toBe(false);
+  expect(caret.getAttribute('aria-hidden')).toBe('true');
+  expect(caret.style).toMatchObject({ left: '20px', top: '30px', height: '20px' });
+});
+
+test.each<[string, (editor: Editor) => void]>([
+  ['text is selected', (editor) => editor.commands.setTextSelection({ from: 2, to: 4 })],
+  ['the page loses focus', (editor) => editor.view.dom.blur()],
+  ['the editor becomes editable', (editor) => editor.setEditable(true)],
+  ['the editor is destroyed', (editor) => editor.destroy()],
+])('no caret once %s', (_, act) => {
+  const { editor } = setUp();
+  layOut(editor);
+  editor.commands.setTextSelection(3);
+  expect(carets()).toHaveLength(1);
+  act(editor);
+  expect(carets()).toEqual([]);
+});
+
+test('the caret comes back with focus', () => {
+  const { editor, page } = setUp();
+  layOut(editor);
+  page.blur();
+  expect(carets()).toEqual([]);
+  page.focus();
+  expect(carets()).toHaveLength(1);
+});
+
+test('the caret moves when the page is laid out again', () => {
+  let resized: () => void = () => {};
+  const disconnect = vi.fn();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: () => void) {
+        resized = callback;
+      }
+      observe() {}
+      disconnect = disconnect;
+    },
+  );
+  const { editor } = setUp();
+  vi.unstubAllGlobals();
+  const { coords } = layOut(editor);
+  editor.commands.setTextSelection(3);
+  coords.mockReturnValue({ left: 40, right: 40, top: 90, bottom: 110 });
+  resized();
+  expect(carets().map((caret) => caret.style.top)).toEqual(['70px']);
+  editor.destroy();
+  expect(disconnect).toHaveBeenCalledOnce();
+});
+
+test('a position that cannot be measured draws no caret', () => {
+  const { editor } = setUp();
+  const { coords } = layOut(editor);
+  coords.mockImplementation(() => {
+    throw new RangeError('not laid out');
+  });
+  editor.commands.setTextSelection(3);
+  expect(editor.state.selection.head).toBe(3);
+  expect(carets()).toEqual([]);
+});

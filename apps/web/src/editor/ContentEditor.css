@@ -1,5 +1,9 @@
 /* The content's own styles, inside the page (DocumentScreen.css). Theme properties only. */
 
+.content-editor {
+  position: relative;
+}
+
 .content-editor .ProseMirror {
   min-height: 60vh;
   outline: none;
@@ -184,4 +188,25 @@
 /* ply's --ply-color-mark would override a text color inside a highlight (PR #15). */
 .content-editor mark {
   color: inherit;
+}
+
+/* The reader's own caret in a read-only page, laid over the text (4.10a). A border, so it
+   still shows in high contrast modes, which drop backgrounds. */
+.read-only-caret {
+  position: absolute;
+  margin-inline: -1px;
+  border-inline-start: 2px solid var(--co-page-color);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .read-only-caret {
+    animation: read-only-caret-blink 1s step-end infinite;
+  }
+}
+
+@keyframes read-only-caret-blink {
+  50% {
+    opacity: 0;
+  }
 }

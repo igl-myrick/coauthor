@@ -6,6 +6,7 @@
 import { Extension, isMacOS } from '@tiptap/core';
 import { Plugin, PluginKey, Selection, TextSelection } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
+import { readOnlyCaret } from './read-only-caret';
 
 type Granularity = 'character' | 'word' | 'line' | 'lineboundary';
 
@@ -106,6 +107,7 @@ export const ReadOnlySelection = Extension.create({
     return [
       new Plugin({
         key: new PluginKey('readOnlySelection'),
+        view: (view) => readOnlyCaret(view, () => editor.isEditable),
         props: {
           attributes: (): Record<string, string> =>
             editor.isEditable ? {} : { 'aria-readonly': 'true' },
