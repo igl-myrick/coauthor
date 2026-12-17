@@ -1,7 +1,7 @@
 // Keeping comment threads on their text (`@coauthor/editor/comments`; comments design,
 // "Repair"). Tested here because it needs an editor, so a DOM.
 import { addReply, deleteComment, threadPlacements } from '@coauthor/editor/comments';
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import * as Y from 'yjs';
 import {
   device,
@@ -18,6 +18,7 @@ const devices: Device[] = [];
 
 afterEach(() => {
   for (const opened of devices.splice(0)) opened.destroy();
+  clientIds = [];
 });
 
 function open(options?: Parameters<typeof device>[0]): Device {
@@ -26,10 +27,14 @@ function open(options?: Parameters<typeof device>[0]): Device {
   return opened;
 }
 
+/** The devices' Yjs client IDs, which decide how edits made at the same place merge. */
+let clientIds: readonly number[] = [];
+
 /** Devices with the same text; the first has a thread on "brave new" that only it knows. */
 function offline(count: number, options?: Parameters<typeof device>[0]): Device[] {
-  const all = [open({ content: THREE_LINES })];
-  while (all.length < count) all.push(open(options));
+  const idOf = (index: number) => ({ clientId: clientIds[index] ?? index + 1 });
+  const all = [open({ content: THREE_LINES, ...idOf(0) })];
+  while (all.length < count) all.push(open({ ...options, ...idOf(all.length) }));
   syncAll(all);
   all[0]?.comment('brave new');
   for (const each of all) newUndoStep(each);
@@ -47,7 +52,14 @@ const shown = (all: Device[]) => all.map((each) => each.shows());
 const pairOf = (all: Device[]) => all as [Device, Device];
 const remove = (on: Device, phrase: string) => on.editor.commands.deleteRange(on.find(phrase));
 
-describe('an edit on a device that has the thread', () => {
+describe.each([
+  { ids: [1, 2, 3], order: 'the commenter has the lowest client ID' },
+  { ids: [3, 2, 1], order: 'the commenter has the highest client ID' },
+])('an edit on a device that has the thread ($order)', ({ ids }) => {
+  beforeEach(() => {
+    clientIds = ids;
+  });
+
   test.each(EDITS)('%s', (_, edit, shows) => {
     const [a, b] = pairOf(online(2));
     edit(b);
@@ -95,7 +107,14 @@ describe('an edit on a device that has the thread', () => {
 });
 
 // The case the maintainer asked to have tested (2026-12-16).
-describe('an edit made before the thread arrived', () => {
+describe.each([
+  { ids: [1, 2, 3], order: 'the commenter has the lowest client ID' },
+  { ids: [3, 2, 1], order: 'the commenter has the highest client ID' },
+])('an edit made before the thread arrived ($order)', ({ ids }) => {
+  beforeEach(() => {
+    clientIds = ids;
+  });
+
   const orders: [string, (a: Device, b: Device, c: Device) => void][] = [
     [
       'content first',

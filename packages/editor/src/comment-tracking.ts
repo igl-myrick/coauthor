@@ -54,6 +54,9 @@ type TrackingState = {
   steps: readonly Step[];
 };
 
+/** How many replaced anchors are kept for each thread, for undo. */
+const KEPT_ANCHORS = 50;
+
 const NONE: Placements = new Map();
 const trackingKey = new PluginKey<TrackingState>('commentTracking');
 /** The origin of a repair's transaction. */
@@ -105,6 +108,11 @@ export const CommentTracking = Extension.create<CommentTrackingOptions>({
 class Tracker {
   private threads: Thread[] | null = null;
   private readonly content: Y.Doc | undefined;
+  /**
+   * The anchors replaced here, by thread. A phrase deleted in steps has had its anchor moved to
+   * what was left of it, so when undo brings the rest back only an earlier anchor names it.
+   */
+  private readonly replaced = new Map<string, Anchor[]>();
 
   constructor(
     private readonly view: EditorView,
@@ -152,10 +160,12 @@ class Tracker {
     const placements = new Map<string, Placement>();
     const repairs = new Map<string, Anchor>();
     for (const thread of threads) {
-      const range = whereItShouldBe(state, thread, tracked);
+      const range = whereItShouldBe(state, thread, tracked, this.replaced.get(thread.id) ?? []);
       const anchor = range === null ? null : repairedAnchor(state, thread, range);
       if (anchor !== null && this.options.mayRepair()) {
         repairs.set(thread.id, anchor);
+        const kept = [...(this.replaced.get(thread.id) ?? []), thread.anchor];
+        this.replaced.set(thread.id, kept.slice(-KEPT_ANCHORS));
         placements.set(thread.id, placeThread(state, { ...thread, anchor }));
       } else {
         placements.set(thread.id, placeThread(state, thread));
@@ -181,13 +191,16 @@ function whereItShouldBe(
   state: EditorState,
   thread: Thread,
   { settled, steps }: TrackingState,
+  replaced: readonly Anchor[],
 ): Range | null {
   const [first] = steps;
   const last = steps.at(-1);
   if (first === undefined || last === undefined) return null;
   const was = settled.get(thread.id);
   const now = placeThread(state, thread);
+  // Undo can bring back text beside the range, which then still reads the same.
   const unchanged =
+    !last.undo &&
     was?.status === 'placed' &&
     now.status === 'placed' &&
     quoteOf(first.before, was) === quoteOf(state.doc, now);
@@ -197,8 +210,8 @@ function whereItShouldBe(
   for (const step of steps) {
     // Undo can bring back text whose thread was already detached.
     if (step.undo && step === last) {
-      const restored = resolveAnchor(state, thread.anchor, true);
-      if (restored.status === 'placed') return restored;
+      const restored = widest(state, [thread.anchor, ...replaced]);
+      if (restored !== null) return restored;
     }
     if (range === null) continue;
     range =
@@ -207,6 +220,17 @@ function whereItShouldBe(
         : mapRange(range, step.mapping);
   }
   return range === null ? null : textRange(state.doc, range);
+}
+
+/** The longest range that any of these anchors gives, following this device's undone deletions. */
+function widest(state: EditorState, anchors: readonly Anchor[]): Range | null {
+  let best: Range | null = null;
+  for (const anchor of anchors) {
+    const place = resolveAnchor(state, anchor, true);
+    if (place.status !== 'placed') continue;
+    if (best === null || place.to - place.from > best.to - best.from) best = place;
+  }
+  return best;
 }
 
 /**
