@@ -68,6 +68,8 @@ export function ContentEditor({
         presence === undefined ? undefined : { source: presence, describe: people.describe },
       ),
       editable: false,
+      // Read-only pages take focus too, for reading and selecting from the keyboard (4.10a).
+      coreExtensionOptions: { tabindex: { value: '0' } },
       enableContentCheck: true,
       onContentError: ({ editor: failed }) => {
         failed.setEditable(false);

@@ -82,6 +82,26 @@ test('read-only when not editable, and follows the prop', async () => {
   expect(textbox()).toBe(before);
 });
 
+test('a read-only editor can take focus and says it is read-only', async () => {
+  const doc = docWithParagraph('Hello');
+  const { textbox, rerender, onContentError } = renderEditor(doc, false);
+  await waitFor(() => {
+    expect(textbox().getAttribute('aria-readonly')).toBe('true');
+  });
+  expect(textbox().getAttribute('tabindex')).toBe('0');
+  expect(textbox().getAttribute('contenteditable')).toBe('false');
+  textbox().focus();
+  expect(document.activeElement).toBe(textbox());
+
+  rerender(<ContentEditor doc={doc} editable label={LABEL} onContentError={onContentError} />);
+  await waitFor(() => {
+    expect(textbox().getAttribute('contenteditable')).toBe('true');
+  });
+  expect(textbox().hasAttribute('aria-readonly')).toBe(false);
+  expect(textbox().getAttribute('tabindex')).toBe('0');
+  expect(document.activeElement).toBe(textbox());
+});
+
 test('content it cannot parse locks the editor and keeps the doc', async () => {
   const doc = docWithParagraph('Hello');
   const { textbox, onContentError } = renderEditor(doc);

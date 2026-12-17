@@ -17,3 +17,4 @@ export {
   type PresenceCursorsOptions,
   type PresenceSource,
 } from './presence-cursors';
+export { ReadOnlySelection } from './read-only-selection';
