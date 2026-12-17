@@ -5,6 +5,7 @@ import { CommentTracking, type CommentTrackingOptions } from './comment-tracking
 import { CONTENT_FIELD, contentExtensions } from './content-extensions';
 import { PresenceCursors, type PresenceCursorsOptions } from './presence-cursors';
 import { ReadOnlySelection } from './read-only-selection';
+import { TextRecording } from './text-recording';
 
 /**
  * The extensions an editor uses: the content schema bound to `doc`'s content fragment. The
@@ -22,6 +23,8 @@ export function editorExtensions(
     ...contentExtensions,
     Collaboration.configure({ document: doc, field: CONTENT_FIELD }),
     ReadOnlySelection,
+    // Never optional: text whose move isn't recorded is lost to its comments (docs/adr/0006).
+    TextRecording,
   ];
   // Other people's carets, when there is presence to draw them from, and comment threads, when
   // there are comments; also no schema change.

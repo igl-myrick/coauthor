@@ -3,7 +3,6 @@ import type { DocumentRecord, LocalDatabase } from '@coauthor/sync';
 import { useNavigate } from '@tanstack/react-router';
 import type { Editor } from '@tiptap/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { mayWriteComments } from '../content/comment-access';
 import type { ConnectionState } from '../content/connection-state';
 import type { ContentManager } from '../content/content-manager';
 import { useIsOutdated, type OutdatedStore } from '../content/outdated-store';
@@ -196,12 +195,6 @@ export function DocumentScreen({
               {...(lease.presence === null ? {} : { presence: lease.presence })}
               describe={describe}
               {...(comments.doc === null ? {} : { comments: comments.doc })}
-              mayRepairComments={mayWriteComments({
-                role,
-                trashed,
-                loaded: comments.status === 'loaded',
-                connection: comments.connection,
-              })}
             />
           )}
         </article>

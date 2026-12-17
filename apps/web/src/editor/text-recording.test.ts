@@ -1,0 +1,172 @@
+// Every editor writes down where its edits move text (docs/adr/0006). Tested here because it
+// needs an editor, so a DOM, which `packages/editor`'s tests don't have.
+import { editorExtensions } from '@coauthor/editor';
+import { Editor } from '@tiptap/react';
+import { afterEach, describe, expect, test } from 'vitest';
+import * as Y from 'yjs';
+import {
+  device,
+  EDITS,
+  newUndoStep,
+  send,
+  THREE_LINES,
+  type Device,
+} from '../test/comment-devices';
+
+const devices: Device[] = [];
+
+afterEach(() => {
+  for (const opened of devices.splice(0)) opened.destroy();
+});
+
+function open(content?: string): Device {
+  const opened = device(content === undefined ? {} : { content });
+  newUndoStep(opened);
+  devices.push(opened);
+  return opened;
+}
+
+const moves = (on: { content: Y.Doc }) => on.content.getArray<number[]>('textMoves').toArray();
+const lengths = (on: Device) => moves(on).map((move) => move[4]);
+
+describe('records', () => {
+  test.each(EDITS.filter(([, , shows]) => shows !== 'detached'))('%s', (_, edit) => {
+    const on = open(THREE_LINES);
+    edit(on);
+    expect(moves(on).length).toBeGreaterThan(0);
+  });
+
+  test('only the text that moved, as few runs as it takes', () => {
+    const on = open(THREE_LINES);
+    on.editor.chain().setTextSelection(on.find('brave').from).splitBlock().run();
+    expect(lengths(on)).toEqual(['brave new world'.length]);
+  });
+
+  test('undo, and redo, of an edit that moved text', () => {
+    const on = open(THREE_LINES);
+    on.editor.chain().setTextSelection(on.find('brave').from).splitBlock().run();
+    on.editor.commands.undo();
+    expect(lengths(on)).toEqual([15, 15]);
+    on.editor.commands.redo();
+    expect(lengths(on)).toEqual([15, 15, 15]);
+  });
+
+  test('a deletion that was undone', () => {
+    const on = open(THREE_LINES);
+    on.editor.commands.deleteRange(on.find('brave new'));
+    expect(moves(on)).toEqual([]);
+    on.editor.commands.undo();
+    expect(lengths(on)).toEqual(['brave new'.length]);
+    on.editor.commands.undo();
+    expect(lengths(on)).toEqual(['brave new'.length]);
+  });
+
+  test('without any comments to follow', () => {
+    const doc = new Y.Doc();
+    const editor = new Editor({
+      element: document.createElement('div'),
+      extensions: editorExtensions(doc),
+    });
+    editor.commands.setContent('<p>Hello world</p>');
+    editor.chain().setTextSelection(7).splitBlock().run();
+    expect(moves({ content: doc }).map((move) => move[4])).toEqual(['world'.length]);
+    editor.destroy();
+  });
+
+  test('when the plugins changed after the editor opened', () => {
+    const on = open(THREE_LINES);
+    // As a toolbar menu does; every plugin's view starts again.
+    on.editor.unregisterPlugin('tabindex');
+    on.editor.chain().setTextSelection(on.find('brave').from).splitBlock().run();
+    on.editor.commands.undo();
+    expect(lengths(on)).toEqual([15, 15]);
+  });
+});
+
+describe('records nothing', () => {
+  test.each<[string, (on: Device) => void]>([
+    [
+      'typing',
+      (on) => {
+        on.editor.commands.insertContentAt(on.find('brave').from, 'very ');
+      },
+    ],
+    [
+      'typing letters like the next one',
+      (on) => {
+        const { from } = on.find('brave');
+        for (const letter of 'bbb') on.editor.commands.insertContentAt(from, letter);
+      },
+    ],
+    [
+      'typing over text',
+      (on) => {
+        on.editor.commands.insertContentAt(on.find('brave new'), 'old');
+      },
+    ],
+    [
+      'a deletion',
+      (on) => {
+        on.editor.commands.deleteRange(on.find('brave '));
+      },
+    ],
+    [
+      'bold',
+      (on) => {
+        on.editor.chain().setTextSelection(on.find('brave')).toggleBold().run();
+      },
+    ],
+    [
+      'a selection',
+      (on) => {
+        on.editor.commands.setTextSelection(on.find('brave'));
+      },
+    ],
+    [
+      'new content in place of the old',
+      (on) => {
+        on.editor.commands.setContent('<p>Something else</p>');
+      },
+    ],
+  ])('for %s', (_, edit) => {
+    const on = open(THREE_LINES);
+    edit(on);
+    expect(moves(on)).toEqual([]);
+  });
+
+  test("for someone else's edit, which they recorded", () => {
+    const a = open(THREE_LINES);
+    const b = open();
+    send('content', a, b);
+    a.editor.chain().setTextSelection(a.find('brave').from).splitBlock().run();
+    send('content', a, b);
+    expect(b.editor.getText()).toBe(a.editor.getText());
+    expect(moves(b)).toEqual(moves(a));
+    expect(moves(b)).toHaveLength(1);
+    a.editor.commands.undo();
+    send('content', a, b);
+    expect(moves(b)).toEqual(moves(a));
+  });
+
+  test('once the editor is gone', () => {
+    const on = open(THREE_LINES);
+    on.editor.destroy();
+    const manager = new Y.UndoManager(on.content.getText('other'));
+    on.content.getText('other').insert(0, 'a');
+    manager.undo();
+    manager.redo();
+    expect(moves(on)).toEqual([]);
+  });
+});
+
+test('a record is not a step to undo', () => {
+  const on = open(THREE_LINES);
+  on.editor.chain().setTextSelection(on.find('brave').from).splitBlock().run();
+  on.editor.commands.undo();
+  expect(on.editor.getText({ blockSeparator: '|' })).toBe(
+    'First line|Hello brave new world|Last line',
+  );
+  expect(on.editor.can().redo()).toBe(true);
+  on.editor.commands.redo();
+  expect(on.editor.getText({ blockSeparator: '|' })).toContain('Hello |brave new world');
+});

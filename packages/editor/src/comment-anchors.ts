@@ -1,16 +1,13 @@
-// Where a comment thread is in the open document (comments design, "Where a highlight is"):
-// an anchor's range and back, and following a range from one document to the next.
+// Where a comment thread is in the open document (comments design, "Where a highlight is"): the
+// letters its anchor names, and any that the document's record of moves says are the same ones.
 
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import type { EditorState } from '@tiptap/pm/state';
-import {
-  absolutePositionToRelativePosition,
-  relativePositionToAbsolutePosition,
-  ySyncPluginKey,
-  type ProsemirrorBinding,
-} from '@tiptap/y-tiptap';
 import * as Y from 'yjs';
-import type { Anchor, Thread } from './comment-threads';
+import { lettersOf, MAX_ANCHOR_RUNS, type Anchor, type Thread } from './comment-threads';
+import { runsOfBlocks, type DocumentLetters } from './document-letters';
+import { countBefore, type LetterRun, type TracedLetters } from './text-moves';
+import { documentText, type DocumentText } from './text-recording';
 
 export type Range = { from: number; to: number };
 
@@ -43,156 +40,165 @@ export function quoteOf(doc: ProseMirrorNode, range: Range): string {
   );
 }
 
-/**
- * An anchor for a range that starts and ends with a character (`textRange`). Null unless it
- * resolves, as everyone else will resolve it, to exactly that range.
- */
+/** An anchor for the characters in a range. Null when there are none, or they can't be named. */
 export function anchorFor(state: EditorState, range: Range): Anchor | null {
-  // The start names its first character and the end its last, so neither grows with text typed
-  // just outside.
-  const from = encode(state, range.from, 0);
-  const to = encode(state, range.to, -1);
-  if (from === null || to === null) return null;
-  const anchor = { from, to };
-  const place = resolveAnchor(state, anchor);
-  return place.status === 'placed' && place.from === range.from && place.to === range.to
-    ? anchor
-    : null;
-}
-
-/**
- * Where an anchor is, as every device resolves it. With `undone`, also follows text this device
- * deleted and then brought back with undo, which only it can.
- */
-export function resolveAnchor(state: EditorState, anchor: Anchor, undone = false): Placement {
-  const from = resolve(state, anchor.from, undone);
-  const to = resolve(state, anchor.to, undone);
-  if (from === 'waiting' || to === 'waiting') return WAITING;
-  if (from === null || to === null || from >= to) return DETACHED;
-  // Between the ends there may be only the gap between two blocks.
-  const range = textRange(state.doc, { from, to });
-  return range === null ? DETACHED : { status: 'placed', ...range };
-}
-
-/** Whether an anchor's own first and last characters are there, following undone deletions. */
-export function hasItsEnds(state: EditorState, anchor: Anchor): boolean {
-  const bound = binding(state);
-  if (bound === null) return false;
-  return [anchor.from, anchor.to].every((encoded) => {
-    let id = Y.decodeRelativePosition(encoded).item;
-    while (id !== null) {
-      if (Y.getState(bound.doc.store, id.client) <= id.clock) return false;
-      const item = Y.getItem(bound.doc.store, id);
-      if (!(item instanceof Y.Item)) return false;
-      if (item.redone === null) return !item.deleted;
-      id = Y.createID(item.redone.client, item.redone.clock + id.clock - item.id.clock);
+  const text = documentText(state);
+  if (text === null) return null;
+  const { blocks, starts } = text.letters;
+  const runs: LetterRun[] = [];
+  for (const [index, block] of blocks.entries()) {
+    const start = starts[index] ?? 0;
+    if (start + block.node.nodeSize <= range.from || start >= range.to) continue;
+    if (block.runs === null) return null;
+    for (const run of runsOfBlocks(text.letters, index, index + 1)) {
+      const from = Math.max(range.from, run.pos);
+      const length = Math.min(range.to, run.pos + run.length) - from;
+      if (length <= 0) continue;
+      const clock = run.clock + from - run.pos;
+      const last = runs.at(-1);
+      if (last?.client === run.client && last.clock + last.length === clock) last.length += length;
+      else runs.push({ client: run.client, clock, length });
     }
-    return false;
-  });
+  }
+  if (runs.length === 0) return null;
+  const half = MAX_ANCHOR_RUNS / 2;
+  const kept =
+    runs.length <= MAX_ANCHOR_RUNS ? runs : [...runs.slice(0, half), ...runs.slice(-half)];
+  return kept.flatMap(({ client, clock, length }) => [client, clock, length]);
 }
 
-/**
- * Where a thread is. One whose range has grown far past the text it was about is detached:
- * concurrent edits can leave its ends far apart.
- */
+/** Where a thread is. Every device with the same content and comments gives the same answer. */
 export function placeThread(
   state: EditorState,
   thread: Pick<Thread, 'anchor' | 'quoteLength'>,
 ): Placement {
-  const place = resolveAnchor(state, thread.anchor);
-  if (place.status !== 'placed') return place;
-  const limit = 2 * thread.quoteLength + 200;
-  return quoteOf(state.doc, place).length > limit ? DETACHED : place;
+  const text = documentText(state);
+  if (text === null) return DETACHED;
+  return placeLetters(text, thread, text.moves.follow(lettersOf(thread.anchor)));
 }
+
+/** As `placeThread`, when its letters have been followed through the record already. */
+export function placeLetters(
+  { content, letters }: Pick<DocumentText, 'content' | 'letters'>,
+  thread: Pick<Thread, 'anchor' | 'quoteLength'>,
+  traced: TracedLetters,
+): Placement {
+  for (const { client, clock, length } of lettersOf(thread.anchor)) {
+    if (Y.getState(content.store, client) < clock + length) return WAITING;
+  }
+  const found = findLetters(letters, blocksWith(content, letters, traced), traced);
+  const best = bestGroup(found, 2 * thread.quoteLength + 200);
+  return best === null ? DETACHED : { status: 'placed', from: best.from, to: best.to };
+}
+
+/** Letters of the phrase in a row in the document. */
+type Found = {
+  /** The place in the phrase of the first, and in the document's letters. */
+  rank: number;
+  index: number;
+  length: number;
+  from: number;
+};
+
+/** The top-level blocks that hold any of these letters, in order. */
+function blocksWith(content: Y.Doc, letters: DocumentLetters, traced: TracedLetters): number[] {
+  const places = placesOf(letters);
+  const held = new Set<number>();
+  for (const [client, runs] of traced) {
+    const structs = content.store.clients.get(client);
+    if (structs === undefined) continue;
+    const received = Y.getState(content.store, client);
+    for (const { clock, length } of runs) {
+      if (clock >= received) continue;
+      for (let index = Y.findIndexSS(structs, clock); index < structs.length; index++) {
+        const item = structs[index];
+        if (item === undefined || item.id.clock >= clock + length) break;
+        if (!(item instanceof Y.Item) || item.deleted) continue;
+        if (!(item.content instanceof Y.ContentString)) continue;
+        const place = blockOf(item, places);
+        if (place !== null) held.add(place);
+      }
+    }
+  }
+  return [...held].sort((a, b) => a - b);
+}
+
+type Places = ReadonlyMap<unknown, number>;
+const placesRead = new WeakMap<DocumentLetters, Places>();
+
+/** Which block each top-level Yjs type is. */
+function placesOf(letters: DocumentLetters): Places {
+  let places = placesRead.get(letters);
+  if (places === undefined) {
+    places = new Map(letters.blocks.map(({ type }, index) => [type, index]));
+    placesRead.set(letters, places);
+  }
+  return places;
+}
+
+function blockOf(item: Y.Item, places: Places): number | null {
+  for (let at: Y.Item | null = item; at !== null;) {
+    const place = places.get(at.parent);
+    if (place !== undefined) return place;
+    at = at.parent instanceof Y.AbstractType ? at.parent._item : null;
+  }
+  return null;
+}
+
+/** The letters of the phrase in these blocks, in document order. */
+function findLetters(
+  letters: DocumentLetters,
+  blocks: readonly number[],
+  traced: TracedLetters,
+): Found[] {
+  const found: Found[] = [];
+  for (const block of blocks) {
+    let index = letters.lettersBefore[block] ?? 0;
+    for (const run of runsOfBlocks(letters, block, block + 1)) {
+      const same = traced.get(run.client) ?? [];
+      const end = run.clock + run.length;
+      for (let at = Math.max(0, countBefore(same, run.clock + 1) - 1); at < same.length; at++) {
+        const part = same[at];
+        if (part === undefined || part.clock >= end) break;
+        const clock = Math.max(run.clock, part.clock);
+        const length = Math.min(end, part.clock + part.length) - clock;
+        if (length <= 0) continue;
+        const skipped = clock - run.clock;
+        found.push({
+          rank: part.rank + clock - part.clock,
+          index: index + skipped,
+          length,
+          from: run.pos + skipped,
+        });
+      }
+      index += run.length;
+    }
+  }
+  return found;
+}
+
+/** Letters that could be the phrase. `start` is its place in the document's letters. */
+type Group = Range & { start: number; lastRank: number; letters: number };
 
 /**
- * Where the text in `range` of `before` is in `after`, comparing only their characters, not how
- * they are split into blocks. Null when that can't be told: it never guesses.
+ * The most complete copy of the phrase, or the first of equals: edits made at the same time can
+ * leave more than one. A copy's letters are in the phrase's own order, and it is no longer than
+ * `limit` with what was typed between them.
  */
-export function followText(
-  before: ProseMirrorNode,
-  after: ProseMirrorNode,
-  range: Range,
-): Range | null {
-  const old = characters(before);
-  const now = characters(after);
-  const shortest = Math.min(old.text.length, now.text.length);
-  let start = 0;
-  while (start < shortest && old.text[start] === now.text[start]) start += 1;
-  let end = 0;
-  while (
-    end < shortest - start &&
-    old.text[old.text.length - 1 - end] === now.text[now.text.length - 1 - end]
-  ) {
-    end += 1;
+function bestGroup(found: readonly Found[], limit: number): Group | null {
+  let best: Group | null = null;
+  let group: Group | null = null;
+  for (const { rank, index, length, from } of found) {
+    if (group === null || rank <= group.lastRank || index + length - group.start > limit) {
+      group = { from, to: from, start: index, lastRank: -1, letters: 0 };
+    }
+    group = {
+      ...group,
+      to: from + length,
+      lastRank: rank + length - 1,
+      letters: group.letters + length,
+    };
+    if (best === null || group.letters > best.letters) best = group;
   }
-
-  const first = old.positions.findIndex((position) => position >= range.from);
-  const last = old.positions.findLastIndex((position) => position < range.to);
-  if (first === -1 || last < first) return null;
-  /** Where a character is now: known in the common start and end, not in between. */
-  const moved = (index: number): number | undefined => {
-    if (index < start) return now.positions[index];
-    if (index < old.text.length - end) return undefined;
-    return now.positions[index + now.text.length - old.text.length];
-  };
-  const from = moved(first);
-  const to = moved(last);
-  return from === undefined || to === undefined || from > to ? null : { from, to: to + 1 };
-}
-
-/** The content doc an editor is bound to, and how its nodes map to the document's. */
-function binding(state: EditorState): ProsemirrorBinding | null {
-  const sync = ySyncPluginKey.getState(state) as { binding?: ProsemirrorBinding } | undefined;
-  return sync?.binding ?? null;
-}
-
-function encode(state: EditorState, position: number, assoc: number): Uint8Array | null {
-  const bound = binding(state);
-  if (bound === null) return null;
-  const relative = absolutePositionToRelativePosition(position, bound.type, bound.mapping);
-  const place = Y.createAbsolutePositionFromRelativePosition(relative, bound.doc);
-  if (!(place?.type instanceof Y.XmlText)) return null;
-  return Y.encodeRelativePosition(
-    Y.createRelativePositionFromTypeIndex(place.type, place.index, assoc),
-  );
-}
-
-function resolve(
-  state: EditorState,
-  encoded: Uint8Array,
-  undone: boolean,
-): number | 'waiting' | null {
-  const bound = binding(state);
-  if (bound === null) return null;
-  const { item, ...rest } = Y.decodeRelativePosition(encoded);
-  if (item === null) return null;
-  if (Y.getState(bound.doc.store, item.client) <= item.clock) return 'waiting';
-  const place = Y.createAbsolutePositionFromRelativePosition({ item, ...rest }, bound.doc, undone);
-  if (!(place?.type instanceof Y.XmlText)) return null;
-  let parent = place.type._item;
-  while (parent !== null) {
-    if (parent.deleted) return null;
-    parent = (parent.parent as Y.AbstractType<unknown>)._item;
-  }
-  // From where it is now, since this helper always follows this device's undone deletions.
-  return relativePositionToAbsolutePosition(
-    bound.doc,
-    bound.type,
-    Y.createRelativePositionFromTypeIndex(place.type, place.index),
-    bound.mapping,
-  );
-}
-
-/** A document as a string, with each character's position; a leaf that isn't text is one. */
-function characters(doc: ProseMirrorNode): { text: string; positions: number[] } {
-  let text = '';
-  const positions: number[] = [];
-  doc.descendants((node, position) => {
-    if (!node.isLeaf) return;
-    const value = node.text ?? '￼';
-    for (let index = 0; index < value.length; index++) positions.push(position + index);
-    text += value;
-  });
-  return { text, positions };
+  return best;
 }

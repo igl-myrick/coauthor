@@ -9,24 +9,15 @@ import {
   mayResolveThread,
   readThreads,
   reopenThread,
-  replaceAnchor,
   resolveThread,
   threadsMap,
-  type Anchor,
 } from './comments';
 
 const T0 = new Date('2026-12-16T10:00:00.000Z');
 const T1 = new Date('2026-12-16T11:00:00.000Z');
 
-/** An anchor on characters `from` to `to` of some text. */
-function anchorOn(from = 0, to = 5): Anchor {
-  const text = new Y.Doc().getText('t');
-  text.insert(0, 'some text to point at');
-  const encode = (index: number, assoc: number) =>
-    Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(text, index, assoc));
-  return { from: encode(from, 0), to: encode(to, -1) };
-}
-const ANCHOR = anchorOn();
+/** Letters 4 to 8 of client 7, and letter 2 of client 9. */
+const ANCHOR = [7, 4, 5, 9, 2, 1];
 
 function start(doc: Y.Doc, id = 't1', overrides: { body?: string; quote?: string } = {}): boolean {
   return createThread(
@@ -133,7 +124,6 @@ describe('writing', () => {
     expect(deleteComment(doc, 't1', 'no')).toBe(false);
     expect(resolveThread(doc, 'no', 'ana')).toBe(false);
     expect(reopenThread(doc, 'no')).toBe(false);
-    expect(replaceAnchor(doc, 'no', ANCHOR, null)).toBe(false);
     expect(Y.encodeStateVector(doc)).toEqual(before);
   });
 
@@ -165,18 +155,6 @@ describe('writing', () => {
     reopenThread(doc, 't1');
     deleteComment(doc, 't1', 'c2');
     expect(updates).toBe(6);
-  });
-
-  it('replaces an anchor whole, with the origin given', () => {
-    const doc = new Y.Doc();
-    start(doc);
-    const origin = Symbol('repair');
-    const origins: unknown[] = [];
-    doc.on('afterTransaction', (tr: Y.Transaction) => origins.push(tr.origin));
-    const next = anchorOn(2, 9);
-    expect(replaceAnchor(doc, 't1', next, origin)).toBe(true);
-    expect(only(doc).anchor).toEqual(next);
-    expect(origins).toContain(origin);
   });
 });
 
@@ -285,7 +263,6 @@ test('devices converge whatever order changes arrive in', () => {
     (doc) => {
       resolveThread(doc, 't1', 'cam', T1);
       reopenThread(doc, 't1');
-      replaceAnchor(doc, 't2', anchorOn(3, 8), null);
       start(doc, 't3');
     },
   ];
@@ -357,10 +334,16 @@ describe('reading', () => {
     broken('author', { createdBy: 7 });
     broken('date', { createdAt: 'soon' });
     broken('quote', { quote: null });
-    broken('numbers', { anchor: { from: 1, to: 2 } });
     broken('no-anchor', { anchor: 'here' });
-    broken('bytes', { anchor: { from: new Uint8Array([255]), to: new Uint8Array([255]) } });
-    broken('no-item', { anchor: { from: new Uint8Array([9, 9]), to: new Uint8Array([9, 9]) } });
+    broken('no-letters', { anchor: [] });
+    broken('half-run', { anchor: [7, 4, 5, 9] });
+    broken('text-run', { anchor: [7, '4', 5] });
+    broken('empty-run', { anchor: [7, 4, 0] });
+    broken('negative', { anchor: [7, -4, 5] });
+    broken('fraction', { anchor: [7, 4.5, 5] });
+    broken('huge', { anchor: [7, Number.MAX_SAFE_INTEGER, 5] });
+    broken('too-many', { anchor: Array.from({ length: 1503 }, () => 1) });
+    broken('old', { anchor: { from: new Uint8Array([1]), to: new Uint8Array([1]) } });
     broken('plain', { comments: ['Hi'] });
 
     const list = (threads.get('good') as Y.Map<unknown>).get('comments') as Y.Array<unknown>;

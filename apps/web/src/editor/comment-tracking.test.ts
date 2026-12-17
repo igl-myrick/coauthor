@@ -1,5 +1,5 @@
 // Keeping comment threads on their text (`@coauthor/editor/comments`; comments design,
-// "Repair"). Tested here because it needs an editor, so a DOM.
+// "Where a highlight is"). Tested here because it needs an editor, so a DOM.
 import { addReply, deleteComment, threadPlacements } from '@coauthor/editor/comments';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import * as Y from 'yjs';
@@ -240,94 +240,15 @@ describe('a highlight never moves to text it was not on', () => {
   });
 });
 
-describe('repairs', () => {
-  test('stop once everyone has synced', () => {
-    const all = online(3);
-    for (const [index, each] of all.entries()) {
-      each.editor
-        .chain()
-        .setTextSelection(each.find(['brave', 'Hello', 'world'][index] ?? '').from)
-        .splitBlock()
-        .run();
-    }
-    syncAll(all);
-    const before = all.map((each) => each.repairs);
-    expect(before.some((count) => count > 0)).toBe(true);
-    syncAll(all);
-    syncAll(all);
-    expect(all.map((each) => each.repairs)).toEqual(before);
-    expect(new Set(shown(all)).size).toBe(1);
-  });
-
-  test('are not made by someone who may not write comments, who still sees others make them', () => {
-    const [a, b] = pairOf(online(2, { mayRepair: () => false }));
-    const before = Y.encodeStateVector(b.comments);
-    b.editor.chain().setTextSelection(b.find('brave').from).splitBlock().run();
-    expect(b.repairs).toBe(0);
-    expect(Y.encodeStateVector(b.comments)).toEqual(before);
-    expect(b.shows()).toBe('detached');
-    send('content', b, a);
-    expect(a.repairs).toBe(1);
-    send('comments', a, b);
-    expect(b.shows()).toBe('brave new');
-  });
-
-  test('ask again each time whether they may be made', () => {
-    let may = true;
-    const [, b] = pairOf(online(2, { mayRepair: () => may }));
-    b.editor.chain().setTextSelection(b.find('brave').from).splitBlock().run();
-    expect(b.repairs).toBe(1);
-    may = false;
-    b.editor.chain().setTextSelection(b.find('new').from).splitBlock().run();
-    expect(b.repairs).toBe(1);
-  });
-
-  test('are made on a read-only editor too, for an edit that arrives', () => {
-    const [a, b] = pairOf(online(2, { mayRepair: () => false }));
-    a.editor.setEditable(false);
-    b.editor.chain().setTextSelection(b.find('brave').from).splitBlock().run();
-    send('content', b, a);
-    expect(a.repairs).toBe(1);
-    expect(a.shows()).toBe('brave new');
-  });
-
-  test('change no content, and are not undone', () => {
-    const [a, b] = pairOf(online(2));
-    b.editor.chain().setTextSelection(b.find('brave').from).splitBlock().run();
-    send('content', b, a);
-    expect(a.repairs).toBe(1);
-    expect(Y.encodeStateVector(a.content)).toEqual(Y.encodeStateVector(b.content));
-    expect(b.repairs).toBe(1);
-    b.editor.commands.undo();
-    expect(b.editor.getText()).toContain('Hello brave new world');
-    expect(b.shows()).toBe('brave new');
-    expect(b.editor.can().undo()).toBe(false);
-  });
-
-  test('are not made for a word that was deleted, until that is undone', () => {
-    const [a, b] = pairOf(online(2));
-    remove(b, 'new');
-    syncAll([a, b]);
-    expect([a.repairs, b.repairs]).toEqual([0, 0]);
-    expect(shown([a, b])).toEqual(['brave ', 'brave ']);
-    b.editor.commands.undo();
-    syncAll([a, b]);
-    expect(shown([a, b])).toEqual(['brave new', 'brave new']);
-  });
-
-  test('leave everything else in the thread alone', () => {
-    const [, b] = pairOf(online(2));
-    const thread = () => {
-      const { anchor, ...rest } = (
-        b.comments.getMap('threads').get('thread') as Y.Map<unknown>
-      ).toJSON() as Record<string, unknown>;
-      return { anchor: JSON.stringify(anchor), rest };
-    };
-    const before = thread();
-    b.editor.chain().setTextSelection(b.find('brave').from).splitBlock().run();
-    expect(thread().anchor).not.toBe(before.anchor);
-    expect(thread().rest).toEqual(before.rest);
-  });
+test('following text writes nothing to the comments, and needs no right to', () => {
+  const [a, b] = pairOf(online(2));
+  a.editor.setEditable(false);
+  const before = Y.encodeStateVector(a.comments);
+  b.editor.chain().setTextSelection(b.find('brave').from).splitBlock().run();
+  syncAll([a, b]);
+  expect(shown([a, b])).toEqual(['brave new', 'brave new']);
+  expect(Y.encodeStateVector(a.comments)).toEqual(before);
+  expect(Y.encodeStateVector(b.comments)).toEqual(before);
 });
 
 describe('placements', () => {
@@ -389,6 +310,6 @@ describe('placements', () => {
     a.comment('Last', 'second');
     send('comments', a, b);
     send('content', a, b);
-    expect(b.repairs).toBe(0);
+    expect(threadPlacements(b.editor.state).has('second')).toBe(false);
   });
 });

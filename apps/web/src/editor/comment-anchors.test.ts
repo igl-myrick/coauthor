@@ -3,13 +3,11 @@
 // `packages/editor`'s tests don't have.
 import {
   anchorFor,
-  createThread,
-  followText,
+  MAX_ANCHOR_RUNS,
   placeThread,
   quoteOf,
-  readThreads,
-  resolveAnchor,
   textRange,
+  threadPlacements,
   type Range,
 } from '@coauthor/editor/comments';
 import type { JSONContent } from '@tiptap/react';
@@ -30,8 +28,7 @@ afterEach(() => {
 });
 
 function open(content?: JSONContent | string): Device {
-  // No repairs: this is about what an anchor says by itself.
-  const opened = device({ mayRepair: () => false, ...(content === undefined ? {} : { content }) });
+  const opened = device(content === undefined ? {} : { content });
   devices.push(opened);
   return opened;
 }
@@ -57,7 +54,7 @@ test('every character of every kind of content comes back exactly', () => {
     for (let index = 0; index < (node.text?.length ?? 0); index++) {
       const range = { from: pos + index, to: pos + index + 1 };
       const anchor = anchorFor(state, range);
-      const place = anchor === null ? null : resolveAnchor(state, anchor);
+      const place = anchor === null ? null : placeThread(state, { anchor, quoteLength: 1 });
       if (JSON.stringify(place) !== JSON.stringify({ status: 'placed', ...range })) {
         wrong.push([range, node.text, place]);
       }
@@ -89,7 +86,10 @@ describe('a selection', () => {
     expect(quoteOf(state.doc, range)).toBe(quote);
     const anchor = anchorFor(state, range);
     if (anchor === null) throw new Error('expected an anchor');
-    expect(resolveAnchor(state, anchor)).toEqual({ status: 'placed', ...range });
+    expect(placeThread(state, { anchor, quoteLength: quote.length })).toEqual({
+      status: 'placed',
+      ...range,
+    });
   });
 
   test.each<[string, (on: Device) => Range]>([
@@ -158,116 +158,63 @@ describe('a highlight', () => {
     expect(b.shows()).toBe('brave new');
   });
 
-  test('resolves after an undo as everyone else resolves it', () => {
+  test('follows text that was deleted and brought back, on every device', () => {
     const [a, b] = shared();
     newUndoStep(b);
     remove(b, 'brave new');
     b.editor.commands.undo();
     exchange('content', a, b);
-    expect(b.editor.getText()).toContain('brave new');
-    expect([a.shows(), b.shows()]).toEqual(['detached', 'detached']);
-    const anchorOn = (on: Device) => {
-      const [thread] = readThreads(on.comments);
-      if (thread === undefined) throw new Error('expected a thread');
-      return thread.anchor;
-    };
-    // Only the device that undid it can follow its text.
-    expect(resolveAnchor(b.editor.state, anchorOn(b), true)).toEqual({
-      status: 'placed',
-      ...b.find('brave new'),
-    });
-    expect(resolveAnchor(a.editor.state, anchorOn(a), true)).toEqual({ status: 'detached' });
+    expect([a.shows(), b.shows()]).toEqual(['brave new', 'brave new']);
   });
 
   test.each([
-    ['of 9 characters', 'x'.repeat(9), 218],
-    ['cut from 600 characters', 'x'.repeat(600), 1400],
-  ])('is detached past the stretch limit of a quote %s', (_, quote, limit) => {
-    const a = open(`<p>${'a'.repeat(limit + 1)}</p>`);
+    ['inside', 'he', 'l', 'hello there'],
+    ['a few letters, inside', 'hel', 'lohel', 'hello there'],
+  ])('is whole when letters like its own are typed %s', (_, before, typed, phrase) => {
+    const a = open(`<p>So ${phrase} again</p>`);
+    a.comment(phrase);
+    a.editor.commands.insertContentAt(a.find(before).to, typed);
+    expect(a.shows()).toBe(before + typed + phrase.slice(before.length));
+  });
+
+  test('is on one copy when two devices made one each, the same on both', () => {
+    for (const [first, second] of [
+      [1, 2],
+      [2, 1],
+    ] as const) {
+      const a = device({ content: '<p>Hello brave new world</p>', clientId: first });
+      const b = device({ clientId: second });
+      devices.push(a, b);
+      exchange('content', a, b);
+      a.comment('brave new');
+      exchange('comments', a, b);
+      a.editor.chain().setTextSelection(a.find('brave').from).splitBlock().run();
+      b.editor.chain().setTextSelection(b.find('Hello').from).setHeading({ level: 1 }).run();
+      exchange('content', a, b);
+      expect(a.editor.getText().split('brave new')).toHaveLength(3);
+      expect([a.shows(), b.shows()]).toEqual(['brave new', 'brave new']);
+      expect(placeOn(a)).toEqual(placeOn(b));
+    }
+  });
+
+  test('covers a phrase of more letters than an anchor can name one by one', () => {
+    const count = MAX_ANCHOR_RUNS + 100;
+    const a = open(
+      Array.from({ length: count }, (__, index) => `<p>line ${index}</p>`).join('') + '<p>end</p>',
+    );
+    const all = a.editor.getText({ blockSeparator: '' });
+    a.comment(all);
+    expect(a.shows().startsWith('line 0\nline 1\n')).toBe(true);
+    expect(a.shows().endsWith(`line ${count - 1}\nend`)).toBe(true);
+  });
+
+  test('is the same in an editor state that has no view', () => {
+    const [a] = shared();
     const { state } = a.editor;
-    const place = (length: number) => {
-      const anchor = anchorFor(state, { from: 1, to: 1 + length });
-      if (anchor === null) throw new Error('expected an anchor');
-      const id = `t${length}`;
-      createThread(a.comments, {
-        id,
-        commentId: 'c',
-        authorId: 'ana',
-        body: 'Hi',
-        anchor,
-        quote,
-      });
-      const thread = readThreads(a.comments).find((each) => each.id === id);
-      return thread && placeThread(state, thread).status;
-    };
-    expect(place(limit)).toBe('placed');
-    expect(place(limit + 1)).toBe('detached');
+    const typed = state.apply(state.tr.insertText('X', 1));
+    // Its text isn't in the Y.Doc, so its letters can't be named.
+    expect(anchorFor(typed, { from: 1, to: 3 })).toBeNull();
   });
 });
 
-describe('following text from one document to the next', () => {
-  const BEFORE = '<p>First line</p><p>Hello brave new world</p><p>Last line</p>';
-
-  /** What "brave new" becomes when the document turns from `before` into `after`. */
-  function follow(after: string, before = BEFORE, phrase = 'brave new'): string | null {
-    const from = open(before);
-    const to = open(after).editor.state.doc;
-    const range = followText(from.editor.state.doc, to, from.find(phrase));
-    return range === null ? null : quoteOf(to, range);
-  }
-
-  test.each([
-    [
-      'Enter before it',
-      '<p>First line</p><p>Hello </p><p>brave new world</p><p>Last line</p>',
-      'brave new',
-    ],
-    [
-      'Enter inside it',
-      '<p>First line</p><p>Hello brave </p><p>new world</p><p>Last line</p>',
-      'brave\nnew',
-    ],
-    [
-      'Enter after it',
-      '<p>First line</p><p>Hello brave new</p><p> world</p><p>Last line</p>',
-      'brave new',
-    ],
-    [
-      'a join to the block above',
-      '<p>First lineHello brave new world</p><p>Last line</p>',
-      'brave new',
-    ],
-    ['a heading', '<p>First line</p><h2>Hello brave new world</h2><p>Last line</p>', 'brave new'],
-    [
-      'a list',
-      '<p>First line</p><ul><li><p>Hello brave new world</p></li></ul><p>Last line</p>',
-      'brave new',
-    ],
-    [
-      'typing above',
-      '<p>So. First line</p><p>Hello brave new world</p><p>Last line</p>',
-      'brave new',
-    ],
-    [
-      'typing inside',
-      '<p>First line</p><p>Hello brave bold new world</p><p>Last line</p>',
-      'brave bold new',
-    ],
-    ['no change', BEFORE, 'brave new'],
-  ])('follows through %s', (_, after, expected) => {
-    expect(follow(after)).toBe(expected);
-  });
-
-  test.each([
-    ['the phrase replaced', '<p>First line</p><p>Hello old world</p><p>Last line</p>'],
-    ['the phrase deleted', '<p>First line</p><p>Hello  world</p><p>Last line</p>'],
-    ['changes on both sides of it', '<p>1st line</p><p>Hello brave new world</p><p>Last one</p>'],
-    ['everything deleted', '<p></p>'],
-  ])('gives no answer for %s', (_, after) => {
-    expect(follow(after)).toBeNull();
-  });
-
-  test('stays on one of two identical words when the other is deleted', () => {
-    expect(follow('<p>go stop</p>', '<p>go go stop</p>', 'go')).toMatch(/^go$/);
-  });
-});
+const placeOn = (on: Device) => threadPlacements(on.editor.state).get('thread');
