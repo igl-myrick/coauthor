@@ -5,8 +5,10 @@ import {
   adminSql,
   createSignedInUser,
   seedDocument,
+  revokeGrant,
   seedGrant,
   serverDatabaseUrl,
+  setGrantRole,
   supabaseUrl,
 } from '@coauthor/server/testing';
 import { uuidv7 } from '@coauthor/shared';
@@ -21,6 +23,21 @@ import type { PresenceAwareness } from './presence-handle';
 
 type User = { id: string; token: string };
 
+/** The docs whose stored content can't be loaded, in this test. */
+const unloadable = vi.hoisted(() => new Set<string>());
+
+vi.mock('../editor/content-session', async (importActual) => {
+  const actual = await importActual<typeof import('../editor/content-session')>();
+  const open: typeof actual.openContentSession = (db, documentId, kind = 'content') => {
+    const session = actual.openContentSession(db, documentId, kind);
+    if (!unloadable.has(kind)) return session;
+    const loaded = session.loaded.then(() => Promise.reject(new Error('unreadable')));
+    loaded.catch(() => {});
+    return Object.defineProperty(session, 'loaded', { value: loaded });
+  };
+  return { ...actual, openContentSession: open };
+});
+
 let owner: User;
 let other: User;
 const cleanups: (() => unknown)[] = [];
@@ -33,6 +50,7 @@ beforeAll(async () => {
 
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  unloadable.clear();
 });
 
 /** What the server saw: sockets open now, documents asked for, and who was admitted. */
@@ -109,9 +127,9 @@ function memoryStorage(): Storage {
 function managerFor(
   port: number,
   getToken: () => Promise<string | null>,
-  options: { releaseGraceMs?: number; presenceGraceMs?: number } = {},
+  options: { releaseGraceMs?: number; presenceGraceMs?: number; schemaVersion?: number } = {},
+  db = createLocalDatabase(`test-${uuidv7()}`),
 ): ContentManager {
-  const db = createLocalDatabase(`test-${uuidv7()}`);
   const manager = createContentManager({
     db,
     url: `ws://127.0.0.1:${port}`,
@@ -131,7 +149,7 @@ const tokenOf = (user: User) => () => Promise.resolve(user.token);
 
 /** Resolves with the first state that matches, or fails after `timeout` ms. */
 function until(
-  lease: ContentLease,
+  lease: Pick<ContentLease, 'getState'>,
   matches: (state: ConnectionState) => boolean,
   timeout = 5000,
 ): Promise<ConnectionState> {
@@ -151,12 +169,22 @@ const isSettled = (state: ConnectionState) =>
 const text = (lease: ContentLease) => lease.session.doc.getText('t').toJSON();
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** Who was admitted to what, in a fixed order. */
+const admittedTo = (server: Pick<Watched, 'admitted'>) =>
+  [...server.admitted].sort((a, b) => a.documentName.localeCompare(b.documentName));
+const bothDocs = (documentId: string, { id: userId }: User) => [
+  { documentName: `doc:${documentId}`, userId },
+  { documentName: `doc:${documentId}:comments`, userId },
+];
+
 /** Opens `documentId` on a fresh device and resolves once it is synced with the server. */
 async function openLive(manager: ContentManager, documentId: string, user: User) {
   const lease = manager.acquire(documentId, user.id);
   lease.setOnServer();
   manager.resume(user.id);
   await until(lease, isSynced);
+  // Both docs are in, so a test that then closes the document finds nothing on its way.
+  await until(lease.comments, isSettled);
   return lease;
 }
 
@@ -361,7 +389,8 @@ test('a document acquired for a user the manager is not resumed for waits for th
   token = owner.token;
   manager.resume(owner.id);
   await until(lease, isSynced);
-  expect(server.admitted).toEqual([{ documentName: `doc:${documentId}`, userId: owner.id }]);
+  await until(lease.comments, isSynced);
+  expect(admittedTo(server)).toEqual(bothDocs(documentId, owner));
 });
 
 test('closeAll closes every doc and the socket', async () => {
@@ -391,12 +420,13 @@ test('a refused document stays refused across pause and resume', async () => {
   lease.setOnServer();
   manager.resume(other.id);
   await until(lease, (s) => s.kind === 'refused');
-  expect(server.asked).toHaveLength(1);
+  await sleep(300);
+  const asked = server.asked.length;
 
   manager.pause();
   manager.resume(other.id);
   await sleep(300);
-  expect(server.asked).toHaveLength(1);
+  expect(server.asked).toHaveLength(asked);
   expect(lease.getState()).toEqual({ kind: 'refused', reason: 'forbidden' });
 });
 
@@ -498,7 +528,7 @@ test('a socket reconnect authenticates with a refreshed token', async () => {
   let token = owner.token;
   const manager = managerFor(first.port, () => Promise.resolve(token));
   const lease = await openLive(manager, documentId, owner);
-  expect(first.admitted).toEqual([{ documentName: `doc:${documentId}`, userId: owner.id }]);
+  expect(admittedTo(first)).toEqual(bothDocs(documentId, owner));
 
   // A second valid token (another user's, so the server shows which one it got), then the
   // server restarts and the socket reconnects by itself. Real refreshes keep the same user.
@@ -507,7 +537,8 @@ test('a socket reconnect authenticates with a refreshed token', async () => {
   await until(lease, (s) => s.kind === 'offline');
   const second = await startServer(first.port);
   await until(lease, isSynced, 10_000);
-  expect(second.admitted).toEqual([{ documentName: `doc:${documentId}`, userId: other.id }]);
+  await until(lease.comments, isSynced, 10_000);
+  expect(admittedTo(second)).toEqual(bothDocs(documentId, other));
 });
 
 // Presence (presence design, 4.1b). The hold is off, so what a lease shows is what is live.
@@ -731,6 +762,7 @@ test('observe follows an open document and ends with it', async () => {
   lease.setOnServer();
   manager.resume(owner.id);
   await until(lease, isSettled);
+  await until(lease.comments, isSettled);
   expect(watch.getState()).toEqual(lease.getState());
   expect(calls).toBeGreaterThan(0);
 
@@ -787,4 +819,191 @@ test('discard leaves other documents connected', async () => {
   await sleep(300);
   expect(bLease.getState().kind).toBe('connected');
   expect(server.openSockets.size).toBe(sockets);
+});
+
+// Comments (comments design, 4.10b): a second doc beside the content, on the same socket.
+
+const comments = (lease: ContentLease) => lease.comments.session.doc.getText('t');
+
+test("a comment reaches another user's device, and survives a reload", async () => {
+  const { port } = await startServer();
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, 'commenter');
+  const db = createLocalDatabase(`test-${uuidv7()}`);
+  const a = await openLive(managerFor(port, tokenOf(owner)), documentId, owner);
+  const manager = managerFor(port, tokenOf(other), {}, db);
+  const b = await openLive(manager, documentId, other);
+
+  comments(b).insert(0, 'from a commenter');
+  await vi.waitFor(() => {
+    expect(comments(a).toJSON()).toBe('from a commenter');
+  });
+  comments(a).insert(0, 'answered ');
+  await vi.waitFor(() => {
+    expect(comments(b).toJSON()).toBe('answered from a commenter');
+  });
+  expect(text(a)).toBe('');
+
+  // Opened again with no server in sight, from what the device stored.
+  await until(b.comments, isSettled);
+  b.release();
+  const reloaded = managerFor(1, tokenOf(other), {}, db).acquire(documentId, other.id);
+  await reloaded.comments.session.loaded;
+  expect(comments(reloaded).toJSON()).toBe('answered from a commenter');
+});
+
+test("a commenter's comment made just before closing still arrives", async () => {
+  const { port } = await startServer();
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, 'commenter');
+  const lease = await openLive(managerFor(port, tokenOf(other)), documentId, other);
+  await until(lease, isSynced);
+
+  comments(lease).insert(0, 'one last thing');
+  lease.release();
+  expect(lease.comments.session.doc.isDestroyed).toBe(false);
+  await vi.waitFor(() => {
+    expect(lease.comments.session.doc.isDestroyed).toBe(true);
+  });
+  expect(lease.session.doc.isDestroyed).toBe(true);
+  const reader = await openLive(managerFor(port, tokenOf(owner)), documentId, owner);
+  expect(comments(reader).toJSON()).toBe('one last thing');
+});
+
+test('each connection has its own answer, and a role change moves each', async () => {
+  const { port } = await startServer();
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, 'commenter');
+  const lease = await openLive(managerFor(port, tokenOf(other)), documentId, other);
+  const answers = (content: boolean, commenting: boolean) =>
+    vi.waitFor(
+      () => {
+        expect([lease.getState(), lease.comments.getState()]).toMatchObject([
+          { kind: 'connected', synced: true, readOnly: content },
+          { kind: 'connected', synced: true, readOnly: commenting },
+        ]);
+      },
+      { timeout: 5000 },
+    );
+  await answers(true, false);
+  await setGrantRole(documentId, other.id, 'viewer');
+  await answers(true, true);
+  await setGrantRole(documentId, other.id, 'editor');
+  await answers(false, false);
+  comments(lease).insert(0, 'as an editor');
+  await until(lease.comments, isSettled);
+});
+
+test('an outdated app may still comment', async () => {
+  const { port } = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const outdated = managerFor(port, tokenOf(owner), { schemaVersion: 0 });
+  const lease = await openLive(outdated, documentId, owner);
+  expect(lease.getState()).toMatchObject({ readOnly: true });
+  expect(lease.comments.getState()).toMatchObject({ readOnly: false });
+  comments(lease).insert(0, 'from an old app');
+  const reader = await openLive(managerFor(port, tokenOf(owner)), documentId, owner);
+  await vi.waitFor(() => {
+    expect(comments(reader).toJSON()).toBe('from an old app');
+  });
+});
+
+test('both docs share one socket, and pause, resume, discard and closeAll act on both', async () => {
+  const server = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const manager = managerFor(server.port, tokenOf(owner));
+  const lease = await openLive(manager, documentId, owner);
+  expect(server.openSockets.size).toBe(1);
+  const watch = manager.observe(documentId, owner.id);
+  expect(watch?.getCommentsState()).toEqual(lease.comments.getState());
+
+  let calls = 0;
+  lease.subscribe(() => (calls += 1));
+  manager.pause();
+  expect(lease.comments.getState()).toEqual({ kind: 'paused' });
+  comments(lease).insert(0, 'while paused');
+  calls = 0;
+  manager.resume(owner.id);
+  await until(lease.comments, isSettled);
+  expect(calls).toBeGreaterThan(0);
+
+  manager.discard(documentId);
+  expect(lease.comments.session.doc.isDestroyed).toBe(true);
+  expect(watch?.getCommentsState()).toBeNull();
+  const again = await openLive(manager, documentId, owner);
+  expect(comments(again).toJSON()).toBe('while paused');
+  manager.closeAll();
+  expect(again.comments.session.doc.isDestroyed).toBe(true);
+  expect(again.comments.getState()).toEqual({ kind: 'paused' });
+});
+
+test('comments that cannot load leave the content working', async () => {
+  const server = await startServer();
+  const documentId = await seedDocument(owner.id);
+  unloadable.add('comments');
+  const manager = managerFor(server.port, tokenOf(owner));
+  const lease = manager.acquire(documentId, owner.id);
+  lease.setOnServer();
+  manager.resume(owner.id);
+  await until(lease, isSettled);
+  await sleep(300);
+  expect(lease.comments.getState()).toEqual({ kind: 'waiting' });
+  expect(server.asked).toEqual([`doc:${documentId}`]);
+  lease.release();
+  expect(lease.session.doc.isDestroyed).toBe(true);
+});
+
+test('comments never connect when the content cannot load', async () => {
+  const server = await startServer();
+  const documentId = await seedDocument(owner.id);
+  unloadable.add('content');
+  const manager = managerFor(server.port, tokenOf(owner));
+  const lease = manager.acquire(documentId, owner.id);
+  lease.setOnServer();
+  manager.resume(owner.id);
+  await lease.comments.session.loaded;
+  await sleep(300);
+  expect(server.asked).toEqual([]);
+});
+
+test('losing access stops both, for good', async () => {
+  const server = await startServer();
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, 'editor');
+  const manager = managerFor(server.port, tokenOf(other));
+  const lease = await openLive(manager, documentId, other);
+  await revokeGrant(documentId, other.id);
+  await until(lease, (state) => state.kind === 'refused');
+  await sleep(300);
+  expect(['refused', 'paused']).toContain(lease.comments.getState().kind);
+  const asked = server.asked.length;
+  manager.pause();
+  manager.resume(other.id);
+  await sleep(300);
+  expect(server.asked).toHaveLength(asked);
+});
+
+test('only the content carries presence', async () => {
+  const { port } = await startServer();
+  const { documentId, b } = await twoPresent(port);
+  // A connection to the comments doc sees nobody, while both are present on the content.
+  const doc = new Y.Doc();
+  const socket = new HocuspocusProviderWebsocket({ url: `ws://127.0.0.1:${port}` });
+  const provider = new HocuspocusProvider({
+    name: `doc:${documentId}:comments`,
+    document: doc,
+    websocketProvider: socket,
+    token: owner.token,
+  });
+  cleanups.push(() => {
+    provider.destroy();
+    socket.destroy();
+  });
+  provider.attach();
+  await vi.waitFor(() => {
+    expect(provider.isSynced).toBe(true);
+  });
+  b.presence.setLocalStateField('cursor', CURSOR);
+  await sleep(300);
+  expect([...(provider.awareness?.getStates().keys() ?? [])]).toEqual([doc.clientID]);
 });

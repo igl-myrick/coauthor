@@ -78,6 +78,7 @@ function connect(
   const doc = options.doc ?? new Y.Doc();
   const connection = createContentConnection({
     documentId,
+    kind: 'content',
     doc,
     socket,
     getToken,

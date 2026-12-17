@@ -1,8 +1,8 @@
-// One document's live connection: a Hocuspocus provider for its content `Y.Doc` on the
-// app's shared socket, its state, and what to do with each of the server's answers
+// The live connection of one of a document's two Yjs docs, its content or its comments: a
+// Hocuspocus provider on the app's shared socket, its state, and what to do with each of the server's answers
 // (editor live design, "Refusals"). Plain TypeScript; the content manager owns it.
 
-import { documentName, isFinalRefusal, type Uuid } from '@coauthor/shared';
+import { documentName, isFinalRefusal, type DocumentKind, type Uuid } from '@coauthor/shared';
 import {
   HocuspocusProvider,
   WebSocketStatus,
@@ -30,16 +30,21 @@ export const DEFAULT_RETRY_DELAYS: readonly number[] = [5000, 10_000, 20_000, 40
 
 export function createContentConnection(options: {
   documentId: Uuid;
+  kind: DocumentKind;
   doc: Y.Doc;
   socket: HocuspocusProviderWebsocket;
   /** The current access token, or `null` without a session. */
   getToken: () => Promise<string | null>;
   onOutdated: (serverVersion: number) => void;
-  /** Takes over each provider's awareness, so presence outlives the provider. */
-  presence: PresenceHandle;
+  /**
+   * Takes over each provider's awareness, so presence outlives the provider. Without one the
+   * connection carries no presence. Presence is also what keeps the socket from looking idle,
+   * so such a connection belongs beside one that has it.
+   */
+  presence?: PresenceHandle;
   retryDelays?: readonly number[];
 }): ContentConnection {
-  const { documentId, doc, socket, getToken, onOutdated, presence } = options;
+  const { documentId, kind, doc, socket, getToken, onOutdated, presence } = options;
   const retryDelays = options.retryDelays ?? DEFAULT_RETRY_DELAYS;
   const listeners = new Set<() => void>();
   let state: ConnectionState = { kind: 'waiting' };
@@ -73,7 +78,7 @@ export function createContentConnection(options: {
   function dropProvider(): void {
     const current = provider;
     provider = null;
-    if (current !== null) presence.detach();
+    if (current !== null) presence?.detach();
     current?.destroy();
   }
 
@@ -91,7 +96,7 @@ export function createContentConnection(options: {
     dropProvider();
     if (isFinalRefusal(reason)) {
       if (reason === 'invalid_name') {
-        console.error('collab: the server refused a document name', { documentId });
+        console.error('collab: the server refused a document name', { documentId, kind });
       }
       setState({ kind: 'refused', reason });
       return;
@@ -125,15 +130,16 @@ export function createContentConnection(options: {
     clearRetry();
     setState({ kind: socket.status === WebSocketStatus.Disconnected ? 'offline' : 'connecting' });
     const created = new HocuspocusProvider({
-      name: documentName(documentId, 'content'),
+      name: documentName(documentId, kind),
       document: doc,
       websocketProvider: socket,
       sessionAwareness: true,
+      ...(presence === undefined ? { awareness: null } : {}),
       // A function, so every authentication (reconnects included) uses a fresh token.
       token: async () => (await getToken()) ?? '',
       onAuthenticated: ({ scope }) => {
         retryIndex = 0;
-        presence.setLive(true);
+        presence?.setLive(true);
         setState({
           kind: 'connected',
           readOnly: scope === 'readonly',
@@ -158,7 +164,7 @@ export function createContentConnection(options: {
       },
       onStatus: ({ status }) => {
         if (status === WebSocketStatus.Disconnected) {
-          presence.setLive(false);
+          presence?.setLive(false);
           setState({ kind: 'offline' });
         }
         // A reconnect stays "offline" until the provider authenticates again.
@@ -177,7 +183,7 @@ export function createContentConnection(options: {
     });
     provider = created;
     // Before it attaches, so its first state already goes out above the last clock.
-    if (created.awareness !== null) presence.adopt(created.awareness);
+    if (created.awareness !== null) presence?.adopt(created.awareness);
     // With a shared socket the provider doesn't attach itself.
     created.attach();
   }

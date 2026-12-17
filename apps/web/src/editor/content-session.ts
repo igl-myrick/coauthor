@@ -1,9 +1,9 @@
-// One open document's content: its `Y.Doc`, saved on the device through content persistence
-// (ADR 0005). Plain TypeScript so its lifecycle is testable without React; task 2.3b adds the
-// Hocuspocus provider here, closed first.
+// One of an open document's two Yjs docs, its content or its comments, saved on the device
+// through content persistence (ADR 0005). Plain TypeScript so its lifecycle is testable
+// without React.
 
 import { attachPersistence } from '@coauthor/editor/persistence';
-import type { Uuid } from '@coauthor/shared';
+import type { DocumentKind, Uuid } from '@coauthor/shared';
 import type { LocalDatabase } from '@coauthor/sync';
 import * as Y from 'yjs';
 
@@ -22,13 +22,18 @@ export type ContentSession = {
   close(): void;
 };
 
-export function openContentSession(db: LocalDatabase, documentId: Uuid): ContentSession {
+export function openContentSession(
+  db: LocalDatabase,
+  documentId: Uuid,
+  kind: DocumentKind = 'content',
+): ContentSession {
   const doc = new Y.Doc();
-  // The content key is the bare document ID (spec §7.1).
-  const persistence = attachPersistence(db, doc, documentId);
+  // The content key is the bare document ID, and the comments' is `{id}:comments` (spec §7.1).
+  const key = kind === 'content' ? documentId : `${documentId}:comments`;
+  const persistence = attachPersistence(db, doc, key);
   let closed = false;
   persistence.onSaveError((error) => {
-    console.warn('Saving document content on this device failed', error);
+    console.warn(`Saving document ${kind} on this device failed`, error);
   });
 
   return {
