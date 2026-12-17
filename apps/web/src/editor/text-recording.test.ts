@@ -1,6 +1,7 @@
 // Every editor writes down where its edits move text (docs/adr/0006). Tested here because it
 // needs an editor, so a DOM, which `packages/editor`'s tests don't have.
 import { editorExtensions } from '@coauthor/editor';
+import { readMoves } from '@coauthor/editor/comments';
 import { Editor } from '@tiptap/react';
 import { afterEach, describe, expect, test } from 'vitest';
 import * as Y from 'yjs';
@@ -26,7 +27,7 @@ function open(content?: string): Device {
   return opened;
 }
 
-const moves = (on: { content: Y.Doc }) => on.content.getArray<number[]>('textMoves').toArray();
+const moves = (on: { content: Y.Doc }) => readMoves(on.content);
 const lengths = (on: Device) => moves(on).map((move) => move[4]);
 
 describe('records', () => {

@@ -2,10 +2,14 @@
 // by deleting text and writing a copy with new Yjs IDs, so the device that makes such an edit
 // writes down, in the content doc, which letters became which. Any client can write anything
 // there, so reading trusts nothing.
+//
+// Each editing session adds to its own list, under its Yjs client ID: one chunk an edit, dated
+// (text-move-codec.ts). Nothing is ever removed.
 
 import * as Y from 'yjs';
+import { dayOf, decodeChunk, encodeChunk } from './text-move-codec';
 
-export const TEXT_MOVES_FIELD = 'textMoves';
+export const TEXT_MOVES_FIELD = 'textMoveSessions';
 
 /** `length` letters went from one Yjs ID to another: from client and clock, to client and clock. */
 export type Move = [
@@ -39,31 +43,58 @@ export type Budget = { steps: number };
 /** The origin of a record's transaction; undo leaves it alone. */
 const TEXT_MOVES = Symbol('text moves');
 
-/** Writes down moves that this device's edit made. */
-export function recordMoves(doc: Y.Doc, moves: readonly Move[]): void {
+/** Writes down moves that this device's edit made, dated by `time`. */
+export function recordMoves(doc: Y.Doc, moves: readonly Move[], time = Date.now()): void {
   if (moves.length === 0) return;
-  doc.transact(() => movesIn(doc).push([...moves]), TEXT_MOVES);
+  doc.transact(() => {
+    const sessions = sessionsIn(doc);
+    const key = String(doc.clientID);
+    const found = sessions.get(key);
+    // Never replace this session's list. Something else in its place holds nothing to read.
+    const own = found instanceof Y.Array ? (found as Y.Array<unknown>) : new Y.Array<unknown>();
+    if (own !== found) sessions.set(key, own);
+    own.push([encodeChunk(moves, dayOf(time))]);
+  }, TEXT_MOVES);
 }
 
-function movesIn(doc: Y.Doc): Y.Array<unknown> {
-  return doc.getArray(TEXT_MOVES_FIELD);
+/** Every move in the record that can be read, session by session in key order. */
+export function readMoves(doc: Y.Doc): Move[] {
+  const moves: Move[] = [];
+  const sessions = sessionsIn(doc);
+  const keys = [...sessions.keys()].sort();
+  for (const key of keys) moves.push(...movesOf(sessions.get(key)));
+  return moves;
+}
+
+function sessionsIn(doc: Y.Doc): Y.Map<unknown> {
+  return doc.getMap(TEXT_MOVES_FIELD);
+}
+
+/** The moves in a session's chunks, or in some of them; nothing from what isn't a chunk. */
+function movesOf(session: unknown, chunks?: Iterable<unknown>): Move[] {
+  if (!(session instanceof Y.Array)) return [];
+  const moves: Move[] = [];
+  for (const chunk of chunks ?? (session.toArray() as unknown[])) {
+    if (chunk instanceof Uint8Array) moves.push(...(decodeChunk(chunk)?.moves ?? []));
+  }
+  return moves;
 }
 
 /** A content doc's record, kept up to date as moves are written and arrive. */
 export class TextMoves {
   /** Goes up with every change to the record. */
   version = 0;
-  private readonly array: Y.Array<unknown>;
+  private readonly sessions: Y.Map<unknown>;
   private byClient = new Map<number, Links>();
 
   constructor(doc: Y.Doc) {
-    this.array = movesIn(doc);
-    this.read(this.array);
-    this.array.observe(this.onChange);
+    this.sessions = sessionsIn(doc);
+    this.read(readMoves(doc));
+    this.sessions.observeDeep(this.onChange);
   }
 
   destroy(): void {
-    this.array.unobserve(this.onChange);
+    this.sessions.unobserveDeep(this.onChange);
   }
 
   /**
@@ -105,20 +136,29 @@ export class TextMoves {
     return traced;
   }
 
-  private readonly onChange = (event: Y.YArrayEvent<unknown>): void => {
+  /** Chunks added to a session are read alone; any other change rereads everything. */
+  private readonly onChange = (events: Y.YEvent<Y.AbstractType<unknown>>[]): void => {
     this.version += 1;
-    if (event.changes.deleted.size > 0) {
+    const onlyAdded = events.every(
+      (event) =>
+        event.target !== this.sessions &&
+        event.target.parent === this.sessions &&
+        event.changes.deleted.size === 0,
+    );
+    if (!onlyAdded) {
       this.byClient = new Map();
-      this.read(this.array);
+      this.read(readMoves(this.sessions.doc as Y.Doc));
       return;
     }
-    for (const item of event.changes.added) this.read(item.content.getContent());
+    for (const event of events) {
+      for (const item of event.changes.added) {
+        this.read(movesOf(event.target, item.content.getContent()));
+      }
+    }
   };
 
-  private read(values: Iterable<unknown>): void {
-    for (const value of values) {
-      if (!isMove(value)) continue;
-      const [fromClient, fromClock, toClient, toClock, length] = value;
+  private read(moves: readonly Move[]): void {
+    for (const [fromClient, fromClock, toClient, toClock, length] of moves) {
       this.link(fromClient, { clock: fromClock, length, toClient, toClock });
       this.link(toClient, { clock: toClock, length, toClient: fromClient, toClock: fromClock });
     }
@@ -200,24 +240,4 @@ function compareLinks(a: Link, b: Link): number {
   return (
     a.clock - b.clock || a.length - b.length || a.toClient - b.toClient || a.toClock - b.toClock
   );
-}
-
-function isMove(value: unknown): value is Move {
-  if (!Array.isArray(value) || value.length !== 5) return false;
-  const [fromClient, fromClock, toClient, toClock, length] = value as unknown[];
-  if (!isRun(fromClient, fromClock, length) || !isRun(toClient, toClock, length)) return false;
-  // Letters that went are never among those that came.
-  const apart = Math.abs((fromClock as number) - (toClock as number));
-  return fromClient !== toClient || apart >= (length as number);
-}
-
-/** Whether these could name letters. */
-export function isRun(client: unknown, clock: unknown, length: unknown): boolean {
-  return (
-    isCount(client) && isCount(clock) && isCount(length) && length > 0 && isCount(clock + length)
-  );
-}
-
-function isCount(value: unknown): value is number {
-  return Number.isSafeInteger(value) && (value as number) >= 0;
 }
