@@ -2,7 +2,7 @@
 
 Short design. Slice plan row 4.10d; follows the comments-on-screen plan's Task 2 and decision Q1 (`docs/superpowers/plans/2026-12-17-comments-on-screen.md`).
 
-**Outcome (maintainer, 2026-12-18): the behaviour stays as it is.** One copy per letter was built and measured, and was far too slow on large pastes. A letter typed inside text that someone else is typing over goes to an edge of what replaced it, as in any editor that merges edits. The task adds tests that pin this behaviour in both client-ID orders. The first design, kept below under "Rejected", is what was built and measured.
+**Outcome (maintainer, 2026-12-18): the behaviour stays as it is.** One copy per letter was built and measured, and was far too slow on large pastes. A letter typed inside text that someone else is typing over goes to the edge of the letters retyped there, much as Yjs puts a letter typed into replaced text at an edge of the replacement. The task adds tests that pin this behaviour in both client-ID orders. The first design, kept below under "Rejected", is what was built and measured.
 
 ## Why
 
@@ -14,11 +14,11 @@ When someone types over a commented phrase, the Yjs binding keeps letters the ne
 
 ## Why that is acceptable
 
-Where the letter was typed no longer exists: the other person replaced that text. Every editor that merges edits puts such a letter at an edge of the replacement.
+Where the letter was typed no longer exists: the other person replaced that text. Yjs itself, with no kept letters, puts such a letter at an edge of the replacement; here it goes to the edge of the retyped letters, inside the replacement.
 
 - In Yjs, replacing "brave new" with "brand new" with no kept letters gives "Zbrand new" (delete, then insert) or "brand newZ" (insert, then delete), in both client-ID orders (two-doc script, 2026-12-18). Today's "braZnd new" is no further from where it was typed.
-- Peritext-style engines (Automerge, Loro, Notion) handle comments as marks with rules for their edges; ADR 0006 rejected comments as marks, and replacing Yjs is out of scope.
-- LibreOffice Writer and Collabora Online never merge: one server process holds each document and applies edits in turn, which rules out offline editing.
+- Peritext and engines built on it (Automerge, Loro) handle comments as marks with rules for their edges; ADR 0006 rejected comments as marks, and replacing Yjs is out of scope. Not checked here: where they put a letter typed into replaced text.
+- Collabora Online, LibreOffice's online editor, has no concurrent edits to merge: one server process holds each document and applies everyone's edits in turn, which rules out offline editing. Desktop LibreOffice Writer has no live co-editing.
 
 ## Measurements (Chromium, `vite dev`, 2026-12-18)
 

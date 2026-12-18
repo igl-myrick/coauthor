@@ -521,7 +521,7 @@ describe('typed over', () => {
 
   // a, typing "brand new" over "brave new", types the kept "bra" again in one copy; b, apart,
   // types "Z" inside it. Where b typed is gone, so "Z" goes to the edge of the copy, as a letter
-  // typed into replaced text goes to an edge of the replacement in Yjs, or any editor that merges
+  // typed into replaced text goes to an edge of the replacement in Yjs
   // (4.10d, maintainer 2026-12-18: copying each letter on its own was too slow for large pastes).
   test.each(
     [
