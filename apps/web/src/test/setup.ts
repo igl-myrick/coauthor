@@ -2,6 +2,41 @@ import { cleanup } from '@testing-library/react';
 import { afterEach, beforeEach } from 'vitest';
 import { installMatchMedia } from './match-media';
 
+// fake-indexeddb copies what it stores with Node's structuredClone, whose typed arrays belong to
+// Node's realm, not jsdom's. Dexie's cache then fails to recognize them and copies each into an
+// object that only looks like a Uint8Array, which Yjs can't read: y-dexie loading a saved update
+// threw. Clones come back in this realm's typed arrays, as in a browser.
+const nodeClone = globalThis.structuredClone;
+globalThis.structuredClone = <T>(value: T, options?: StructuredSerializeOptions): T =>
+  inThisRealm(nodeClone(value, options));
+
+function inThisRealm<T>(value: T): T {
+  if (ArrayBuffer.isView(value) && !(value instanceof DataView)) {
+    const name = Object.prototype.toString.call(value).slice(8, -1);
+    const Here = (globalThis as unknown as Record<string, unknown>)[name];
+    if (typeof Here === 'function' && !(value instanceof Here)) {
+      // A typed array's constructor copies another's elements.
+      return new (Here as new (from: ArrayBufferView) => T)(value);
+    }
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const items: unknown[] = value;
+    items.forEach((item, index) => {
+      items[index] = inThisRealm(item);
+    });
+  } else if (
+    value !== null &&
+    typeof value === 'object' &&
+    Object.getPrototypeOf(value) === Object.prototype
+  ) {
+    for (const [key, item] of Object.entries(value)) {
+      (value as Record<string, unknown>)[key] = inThisRealm(item);
+    }
+  }
+  return value;
+}
+
 // jsdom has no scrollTo, and the router calls it on every navigation.
 window.scrollTo = () => {};
 

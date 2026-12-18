@@ -788,9 +788,6 @@ describe('comments', () => {
     });
     fireEvent.keyDown(area, { key: 'm', code: 'KeyM', metaKey: true, altKey: true });
     const composer = await screen.findByRole('textbox', { name: 'Comment' });
-    // Saving isn't what this test is about, and reading a saved comments update back from
-    // fake-indexeddb under jsdom fails inside y-dexie (its row comes back as a plain object).
-    vi.spyOn(db.table('$contents.doc_updates'), 'add').mockResolvedValue(1);
     fireEvent.change(composer, { target: { value: 'Why hello?' } });
     fireEvent.keyDown(composer, { key: 'Enter', ctrlKey: true });
     await waitFor(() => {
@@ -985,7 +982,6 @@ describe('comments', () => {
       fireEvent.keyDown(area, { key: 'm', code: 'KeyM', ctrlKey: true, altKey: true });
       const composer = await screen.findByRole('textbox', { name: 'Comment' });
       expect(card()?.contains(composer)).toBe(true);
-      vi.spyOn(db.table('$contents.doc_updates'), 'add').mockResolvedValue(1);
       fireEvent.change(composer, { target: { value: 'Why hello?' } });
       fireEvent.keyDown(composer, { key: 'Enter', ctrlKey: true });
       await waitFor(() => {
@@ -997,8 +993,6 @@ describe('comments', () => {
 
     test('someone else’s new thread opens no card', async () => {
       const { lease } = await openCommented('commenter');
-      // Saving isn't what this is about (see 'posting focuses the new thread').
-      vi.spyOn(db.table('$contents.doc_updates'), 'add').mockResolvedValue(1);
       act(() => {
         createThread(lease.comments.session.doc, {
           id: 'theirs',
@@ -1103,8 +1097,6 @@ describe('comments', () => {
 
     test('an editor deleting a thread’s text is told it moved to Lost, and Undo brings it back', async () => {
       await openCommented('editor');
-      // Saving isn't what this is about (see 'posting focuses the new thread').
-      vi.spyOn(db.table('$contents.doc_updates'), 'add').mockResolvedValue(1);
       const status = await waitFor(() => {
         const found = window.document.querySelector('.lost-notice-region');
         if (found === null) throw new Error('no notice region');
