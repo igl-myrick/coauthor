@@ -15,6 +15,7 @@ import { putDocument, putRejectedRename } from '../test/seed';
 import { openContentSession } from './content-session';
 import { DocumentScreen } from './DocumentScreen';
 import { UiStoreProvider } from '../UiStoreProvider';
+import { createPreferencesStore, PreferencesStoreContext } from '../preferences-store';
 import { createUiStore, type UiStore } from '../ui-store';
 import { useState } from 'react';
 import type { Editor } from '@tiptap/react';
@@ -56,6 +57,7 @@ const bannerTexts = () =>
     .map((banner) => banner.textContent);
 
 let store: UiStore;
+let preferences = createPreferencesStore();
 let selections: (string | null)[];
 
 /** The screen, with `?comment=` kept in state as the route keeps it in the URL. */
@@ -79,17 +81,28 @@ function Selecting(props: { document: DocumentRecord; role: Role | null; initial
   );
 }
 
+/** Opens the first thread's reply field there and gives its text box. */
+function openReply(region: HTMLElement): HTMLElement {
+  const field = within(region).getAllByRole('button', { name: 'Reply…' })[0];
+  if (field === undefined) throw new Error('no reply field');
+  fireEvent.click(field);
+  return within(region).getByRole('textbox', { name: 'Reply' });
+}
+
 function renderScreen(
   document: DocumentRecord,
   role: Role | null = 'owner',
   selected: string | null = null,
 ) {
   store = createUiStore();
+  preferences = createPreferencesStore();
   selections = [];
   const ui = (nextRole: Role | null) => (
-    <UiStoreProvider store={store}>
-      <Selecting document={document} role={nextRole} initial={selected} />
-    </UiStoreProvider>
+    <PreferencesStoreContext value={preferences}>
+      <UiStoreProvider store={store}>
+        <Selecting document={document} role={nextRole} initial={selected} />
+      </UiStoreProvider>
+    </PreferencesStoreContext>
   );
   const view = render(ui(role));
   return { ...view, setRole: (next: Role | null) => view.rerender(ui(next)) };
@@ -636,7 +649,7 @@ describe('comments', () => {
     expect(
       within(panel).queryByRole('region', { name: 'Text no longer in the document' }),
     ).toBeNull();
-    fireEvent.change(within(panel).getByRole('textbox', { name: 'Reply' }), {
+    fireEvent.change(openReply(panel), {
       target: { value: 'Still works' },
     });
     fireEvent.click(within(panel).getByRole('button', { name: 'Reply' }));
@@ -786,6 +799,8 @@ describe('comments', () => {
       }
     });
     const panel = openPanel();
+    // Their anchors aren't in this document, so they are under Lost.
+    fireEvent.click(within(panel).getByRole('button', { name: 'Lost' }));
     const mine = within(panel).getByText('Mine on Hello').closest('article');
     if (!(mine instanceof HTMLElement)) throw new Error('no thread');
     fireEvent.click(within(mine).getByRole('button', { name: 'More for this comment' }));
@@ -811,7 +826,7 @@ describe('comments', () => {
     const { view } = await openCommented('commenter');
     const margin = await screen.findByRole('complementary', { name: 'Comments' });
     expect(margin.classList.contains('comments-margin')).toBe(true);
-    fireEvent.change(within(margin).getByRole('textbox', { name: 'Reply' }), {
+    fireEvent.change(openReply(margin), {
       target: { value: 'Half a reply' },
     });
     fireEvent.click(commentsButton());
@@ -828,7 +843,7 @@ describe('comments', () => {
   test('a commenter made a viewer loses the controls, and their draft stays until they leave', async () => {
     const { view } = await openCommented('commenter');
     const panel = openPanel();
-    fireEvent.change(within(panel).getByRole('textbox', { name: 'Reply' }), {
+    fireEvent.change(openReply(panel), {
       target: { value: 'Kept' },
     });
     view.setRole('viewer');

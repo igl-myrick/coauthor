@@ -12,7 +12,7 @@ import { createStore, useStore, type StoreApi } from 'zustand';
 export type CommentUi = {
   /** The side panel or sheet; where the margin shows, the panel over it. */
   panelOpen: boolean;
-  panelView: 'open' | 'resolved';
+  panelView: 'open' | 'lost' | 'resolved';
   /** A new thread being written, about the text it was started on. */
   composer: { anchor: Anchor; quote: string; quoteLength: number } | null;
   /**

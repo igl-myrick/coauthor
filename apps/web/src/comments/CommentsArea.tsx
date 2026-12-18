@@ -98,10 +98,20 @@ export const CommentsArea = memo(function CommentsArea({
     if (selected === null || !known || revealed.current === selected) return;
     revealed.current = selected;
     const resolved = arranged.resolved.some(({ id }) => id === selected);
+    const lost = [...arranged.detached, ...arranged.waiting].some(({ id }) => id === selected);
     if (resolved) setComments({ panelOpen: true, panelView: 'resolved' });
+    else if (lost && !marginShows) setComments({ panelOpen: true, panelView: 'lost' });
     else if (!marginShows) setComments({ panelOpen: true });
     scrollThread.current = selected;
-  }, [selected, known, arranged.resolved, marginShows, setComments]);
+  }, [
+    selected,
+    known,
+    arranged.resolved,
+    arranged.detached,
+    arranged.waiting,
+    marginShows,
+    setComments,
+  ]);
 
   useEffect(settle);
 

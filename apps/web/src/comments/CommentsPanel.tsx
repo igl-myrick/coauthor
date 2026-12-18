@@ -1,5 +1,6 @@
 import { X } from 'lucide-react';
-import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useRef, type ReactNode, type RefObject } from 'react';
+import { usePreferences } from '../preferences-store';
 import { useUiStore } from '../ui-store';
 import type { ArrangedThreads } from './arrange-threads';
 import { CommentThread } from './CommentThread';
@@ -9,17 +10,26 @@ import './CommentsPanel.css';
 
 /**
  * Threads in a side panel (desktop with less room, tablet) or a bottom sheet (phone), from the
- * header's Comments button (comments design, "Where threads show"). Two views: Open, in document
- * order with detached and waiting threads last, and Resolved, the only place resolved threads
- * show. The sheet is a modal dialog, so nothing behind it can be reached; Escape and the backdrop
+ * header's Comments button (comments design, "Where threads show"). Three views (4.10f): Open, the
+ * threads on the page in document order; Lost, detached then waiting threads; and Resolved, the
+ * only place resolved threads show. Its top has the Show all threads switch. A sheet can instead
+ * show one thread, with All comments for the rest. The sheet is a modal dialog, so nothing behind it can be reached; Escape and the backdrop
  * close it. Closing gives focus back to the Comments button.
  */
+const VIEWS = [
+  ['open', 'Open'],
+  ['lost', 'Lost'],
+  ['resolved', 'Resolved'],
+] as const;
+
 export function CommentsPanel({
   variant,
   arranged,
   composer,
   onClose,
   returnFocusTo,
+  only = null,
+  onShowAll = () => undefined,
   ...shared
 }: {
   variant: 'panel' | 'sheet';
@@ -28,9 +38,15 @@ export function CommentsPanel({
   composer: ReactNode;
   onClose: () => void;
   returnFocusTo?: RefObject<HTMLElement | null>;
+  /** On the sheet: show only this thread, with All comments for the rest. */
+  only?: string | null;
+  onShowAll?: () => void;
 } & ThreadsShared) {
   const view = useUiStore((state) => state.comments.panelView);
   const setComments = useUiStore((state) => state.setComments);
+  const showAll = usePreferences((state) => state.showAllThreads);
+  const setShowAll = usePreferences((state) => state.setShowAllThreads);
+  const switchId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -54,40 +70,48 @@ export function CommentsPanel({
           },
         }
       : shared;
-  const thread = (kind: 'placed' | 'resolved') => (item: ArrangedThreads['open'][number]) => (
-    <CommentThread
-      key={item.id}
-      thread={item}
-      kind={kind}
-      {...common}
-      selected={shared.selected === item.id}
-      onSelect={() => {
-        shared.onSelect(item.id);
-      }}
-    />
-  );
-  const nothingOpen =
-    composer === null &&
-    arranged.open.length + arranged.detached.length + arranged.waiting.length === 0;
+  const thread =
+    (kind: 'placed' | 'detached' | 'waiting' | 'resolved') =>
+    (item: ArrangedThreads['open'][number]) => (
+      <CommentThread
+        key={item.id}
+        thread={item}
+        kind={kind}
+        {...common}
+        selected={shared.selected === item.id}
+        onSelect={() => {
+          shared.onSelect(item.id);
+        }}
+      />
+    );
+  const nothingOpen = composer === null && arranged.open.length === 0;
+  const nothingLost = arranged.detached.length + arranged.waiting.length === 0;
+  const single =
+    only === null
+      ? undefined
+      : [...arranged.open, ...arranged.detached, ...arranged.waiting].find(({ id }) => id === only);
 
   const panel = (
     <aside className="comments-panel" data-variant={variant} aria-label="Comments">
       <div className="comments-panel-header">
-        <div className="btn-group joined" role="group" aria-label="Show">
-          {(['open', 'resolved'] as const).map((name) => (
-            <button
-              key={name}
-              type="button"
-              className="btn btn-secondary btn-sm"
-              aria-pressed={view === name}
-              onClick={() => {
-                setComments({ panelView: name });
+        {single === undefined ? (
+          <label className="comments-panel-setting" htmlFor={switchId}>
+            <input
+              id={switchId}
+              type="checkbox"
+              role="switch"
+              checked={showAll}
+              onChange={(event) => {
+                setShowAll(event.target.checked);
               }}
-            >
-              {name === 'open' ? 'Open' : 'Resolved'}
-            </button>
-          ))}
-        </div>
+            />
+            Show all threads
+          </label>
+        ) : (
+          <button type="button" className="btn btn-secondary btn-sm" onClick={onShowAll}>
+            All comments
+          </button>
+        )}
         <button
           type="button"
           className="btn btn-ghost btn-icon comments-panel-close"
@@ -98,13 +122,42 @@ export function CommentsPanel({
           <X size={18} strokeWidth={1.75} aria-hidden />
         </button>
       </div>
+      {single === undefined && (
+        <div className="btn-group joined comments-panel-views" role="group" aria-label="Show">
+          {VIEWS.map(([name, label]) => (
+            <button
+              key={name}
+              type="button"
+              className="btn btn-secondary btn-sm"
+              aria-pressed={view === name}
+              onClick={() => {
+                setComments({ panelView: name });
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="comments-panel-list">
-        {view === 'open' ? (
+        {single !== undefined ? (
+          thread(
+            arranged.open.includes(single)
+              ? 'placed'
+              : arranged.detached.includes(single)
+                ? 'detached'
+                : 'waiting',
+          )(single)
+        ) : view === 'open' ? (
           <>
             {composer}
             {arranged.open.map(thread('placed'))}
-            <OffPageThreads arranged={arranged} {...common} />
             {nothingOpen && <p className="comments-panel-empty">No open comments</p>}
+          </>
+        ) : view === 'lost' ? (
+          <>
+            <OffPageThreads arranged={arranged} {...common} />
+            {nothingLost && <p className="comments-panel-empty">No lost comments</p>}
           </>
         ) : (
           <>
