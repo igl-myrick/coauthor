@@ -25,13 +25,13 @@ Non-goals: carrying B's formatting onto the replacement; deciding the end-of-ran
 
 Compared on 184 two-doc runs with Yjs alone (`brave new` typed over with "bold", "snow", "brew" and "brand new"; the other person types "Z" at each place from 5 to 16, or bolds one of 11 ranges; both client-ID orders). The count is the runs whose result differs from a plain replace.
 
-| Where the copy goes | Differs |
-| --- | --- |
-| Today: before each kept letter | 113 |
-| Next to the new text (after a kept first run, before a kept last run) | 34 |
-| After each kept run | 25 |
-| **Chosen:** the edit's whole new text, as one copy, after it, then the old deleted | **0** |
-| No re-typing (for reference) | 112 |
+| Where the copy goes                                                                | Differs |
+| ---------------------------------------------------------------------------------- | ------- |
+| Today: before each kept letter                                                     | 113     |
+| Next to the new text (after a kept first run, before a kept last run)              | 34      |
+| After each kept run                                                                | 25      |
+| **Chosen:** the edit's whole new text, as one copy, after it, then the old deleted | **0**   |
+| No re-typing (for reference)                                                       | 112     |
 
 Option 1 was chosen (maintainer, 2026-12-18). Rejected: copying next to the new text (kept last letters still differ) and leaving it as is.
 

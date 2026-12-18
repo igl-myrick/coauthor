@@ -31,11 +31,13 @@
 ### Task 1: Re-type the whole stretch, after the deleted letters
 
 **Files:**
+
 - Modify: `packages/editor/src/text-recording.ts`. Change `retype` and `retypeIn` (about lines 230–321) and the call in `update` (about line 120).
 - Test: `apps/web/src/editor/comment-tracking.test.ts`. Change the `describe('typed over')` block, about lines 426–568.
 - Test: `apps/web/src/editor/text-recording.test.ts`
 
 **Interfaces:**
+
 - Produces:
   - `retype(state: EditorState, runs: readonly LetterRun[], ownClient: number, clockBefore: number): boolean`
   - `retypeIn(text: Y.Text, pieces: ReadonlyMap<Y.Item, { offset: number; length: number }>, isNew: (client: number, clock: number) => boolean): void`
@@ -67,6 +69,7 @@
 
 Run (in `apps/web`): `pnpm exec vitest run --project unit src/editor/comment-tracking.test.ts src/editor/text-recording.test.ts`
 Expected:
+
 - FAIL: the "bold brave" test fails in one ID order (`<strong>b</strong>old`), and the updated 4.10d tests fail ("braZnd", "YbXold" and the like).
 - The two new `text-recording` tests may already pass. Note it: they guard Task 1's change rather than reproduce a bug.
 
@@ -93,10 +96,12 @@ git commit -m "fix(editor): typing over merges like a replace (4.10e)"
 ### Task 2: Paste guard in Chromium
 
 **Files:**
+
 - Create: `apps/web/e2e/paste-typing.e2e.ts`
 - Modify: `apps/web/playwright.config.ts`. Add `'paste-typing.e2e.ts'` to the `chromium` project's `testMatch`.
 
 **Interfaces:**
+
 - Consumes: `createDocument`, `editorOf` and `signIn` from `./app`, and `readUsers` from `./users`, as the 4.10d measurement did.
 
 - [ ] **Step 1: Write the guard**
@@ -135,6 +140,7 @@ git commit -m "test(web): guard large pastes over text the binding keeps (4.10e)
 ### Task 3: Docs
 
 **Files:**
+
 - Modify: `docs/superpowers/specs/2026-12-04-v1-slice-plan-design.md`, rows 4.10d and 4.10e.
 - Modify: `docs/superpowers/specs/2026-12-16-comments-design.md`, the known limits, about line 152.
 - Modify: `docs/superpowers/specs/2026-12-18-typing-beside-retyped-letters-design.md`

@@ -1,5 +1,7 @@
 # Typing beside retyped letters (4.10d)
 
+**Outcome changed by 4.10e (2026-12-18):** the edit's whole replacement is now typed again after the deleted letters, so a letter typed inside goes before the replacement, as with a plain replace. See `docs/superpowers/specs/2026-12-18-formatting-retyped-letters-design.md`.
+
 Short design. Slice plan row 4.10d; follows the comments-on-screen plan's Task 2 and decision Q1 (`docs/superpowers/plans/2026-12-17-comments-on-screen.md`).
 
 **Outcome (maintainer, 2026-12-18): the behaviour stays as it is.** One copy per letter was built and measured, and was far too slow on large pastes. A letter typed inside text that someone else is typing over goes to the edge of the letters retyped there, much as Yjs puts a letter typed into replaced text at an edge of the replacement. The task adds tests that pin this behaviour in both client-ID orders. The first design, kept below under "Rejected", is what was built and measured.
