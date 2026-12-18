@@ -431,6 +431,18 @@ describe('typed over', () => {
     expect(shown([a, b])).toEqual(['brave new', 'brave new']);
   });
 
+  test('kept out of the undo history, undo leaves it detached', () => {
+    const [a, b] = pairOf(online(2));
+    const { from, to } = b.find('brave new');
+    b.editor.view.dispatch(
+      b.editor.state.tr.insertText('bold', from, to).setMeta('addToHistory', false),
+    );
+    b.editor.commands.undo();
+    expect(b.editor.getText({ blockSeparator: '|' })).toContain('Hello bold world');
+    syncAll([a, b]);
+    expect(shown([a, b])).toEqual(['detached', 'detached']);
+  });
+
   test('in part, the rest stays highlighted', () => {
     const [a, b] = pairOf(online(2));
     typeOver(b, 'brave', 'bold');

@@ -193,6 +193,28 @@ describe('typing over text', () => {
     expect(on.editor.can().undo()).toBe(false);
   });
 
+  test('of a long paragraph of many pieces costs about what replacing it does', () => {
+    const timeToType = (typed: string) => {
+      // 10,000 letters written back to front, so each is a Yjs item of its own.
+      const on = open();
+      const paragraph = new Y.XmlElement('paragraph');
+      const text = new Y.XmlText();
+      on.content.getXmlFragment('default').insert(0, [paragraph]);
+      paragraph.insert(0, [text]);
+      for (let index = 0; index < 10_000; index++) text.insert(0, 'a');
+      const { from, to } = on.find('a'.repeat(10_000));
+      const started = performance.now();
+      on.editor.view.dispatch(on.editor.state.tr.insertText(typed.repeat(10_000), from, to));
+      const took = performance.now() - started;
+      expect(on.editor.state.doc.textContent).toBe(typed.repeat(10_000));
+      return took;
+    };
+    // "b" keeps nothing; "a" keeps every letter, all typed again. Walking the paragraph from
+    // its start for each one took over ten times as long.
+    const replacing = timeToType('b');
+    expect(timeToType('a')).toBeLessThan(3 * replacing + 50);
+  }, 60_000);
+
   test('records no move', () => {
     const on = open(THREE_LINES);
     typeOver(on, 'brave new', 'bold');

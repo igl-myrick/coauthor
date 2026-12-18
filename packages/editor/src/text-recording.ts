@@ -213,60 +213,98 @@ function keptByBinding(
  * Types these letters again, with the same formatting, so the old ones are deleted. Each copy
  * goes just before its letter, which is then deleted: in the other order, Yjs would put the copy
  * after the deleted letter, among what others typed there at the same time. With the binding's
- * origin, so it is part of the edit's undo step, and inside its mutex, since its document already
- * shows this text.
+ * origin and its `addToHistory`, so it is part of the edit's undo step, or of none as the edit
+ * is; inside its mutex, since its document already shows this text.
  */
 function retype(state: EditorState, runs: readonly LetterRun[]): boolean {
   if (runs.length === 0) return false;
   const sync = ySyncPluginKey.getState(state) as
-    { doc?: Y.Doc; binding?: { mux: (run: () => void) => void } } | undefined;
-  const { doc, binding } = sync ?? {};
+    | { doc?: Y.Doc; addToHistory?: boolean; binding?: { mux: (run: () => void) => void } }
+    | undefined;
+  const { doc, binding, addToHistory = true } = sync ?? {};
   if (doc === undefined || binding === undefined) return false;
   binding.mux(() => {
-    doc.transact(() => {
-      for (const run of runs) retypeRun(doc, run);
+    doc.transact((transaction) => {
+      transaction.meta.set('addToHistory', addToHistory);
+      for (const [text, pieces] of piecesByText(doc, runs)) retypeIn(text, pieces);
     }, ySyncPluginKey);
   });
   return true;
 }
 
-function retypeRun(doc: Y.Doc, { client, clock, length }: LetterRun): void {
-  const structs = doc.store.clients.get(client);
-  if (structs === undefined) return;
-  let at = clock;
-  while (at < clock + length) {
-    const item = structs[Y.findIndexSS(structs, at)];
-    if (!(item instanceof Y.Item) || !(item.parent instanceof Y.Text)) return;
-    const end = Math.min(clock + length, item.id.clock + item.length);
-    if (!item.deleted && item.content instanceof Y.ContentString) {
-      const offset = at - item.id.clock;
-      const text = item.content.str.slice(offset, offset + end - at);
-      const { index, attributes } = placeIn(item.parent, item);
-      item.parent.insert(index + offset, text, attributes);
-      item.parent.delete(index + offset + text.length, text.length);
+/** The letters' items, or parts of them, by the text that holds them. */
+function piecesByText(
+  doc: Y.Doc,
+  runs: readonly LetterRun[],
+): Map<Y.Text, Map<Y.Item, { offset: number; length: number }>> {
+  const texts = new Map<Y.Text, Map<Y.Item, { offset: number; length: number }>>();
+  for (const { client, clock, length } of runs) {
+    const structs = doc.store.clients.get(client) ?? [];
+    for (let index = Y.findIndexSS(structs, clock); index < structs.length; index++) {
+      const item = structs[index];
+      if (item === undefined || item.id.clock >= clock + length) break;
+      if (!(item instanceof Y.Item) || item.deleted || !(item.parent instanceof Y.Text)) continue;
+      if (!(item.content instanceof Y.ContentString)) continue;
+      const from = Math.max(clock, item.id.clock);
+      const to = Math.min(clock + length, item.id.clock + item.length);
+      const pieces =
+        texts.get(item.parent) ?? new Map<Y.Item, { offset: number; length: number }>();
+      pieces.set(item, { offset: from - item.id.clock, length: to - from });
+      texts.set(item.parent, pieces);
     }
-    at = end;
   }
+  return texts;
 }
 
-/** Where an item starts in its text, and the formatting there. */
-function placeIn(
-  text: Y.Text,
-  target: Y.Item,
-): { index: number; attributes: Record<string, unknown> } {
-  let index = 0;
+/**
+ * Types pieces of one text again. One pass finds where each is and its formatting, joining those
+ * side by side with the same formatting; the last is typed first, so the places of those before
+ * it stay as they were.
+ */
+function retypeIn(text: Y.Text, pieces: ReadonlyMap<Y.Item, { offset: number; length: number }>) {
+  const found: { index: number; text: string; attributes: Record<string, unknown> }[] = [];
   const attributes = new Map<string, unknown>();
-  for (let item = text._start; item !== null && item !== target; item = item.right) {
+  let index = 0;
+  for (let item = text._start; item !== null; item = item.right) {
     if (item.deleted) continue;
     if (item.content instanceof Y.ContentFormat) {
       const { key, value } = item.content;
       if (value === null) attributes.delete(key);
       else attributes.set(key, value);
-    } else if (item.countable) {
-      index += item.length;
+      continue;
     }
+    const piece = pieces.get(item);
+    if (piece !== undefined && item.content instanceof Y.ContentString) {
+      const letters = item.content.str.slice(piece.offset, piece.offset + piece.length);
+      const here = {
+        index: index + piece.offset,
+        text: letters,
+        attributes: Object.fromEntries(attributes),
+      };
+      const last = found.at(-1);
+      if (
+        last !== undefined &&
+        last.index + last.text.length === here.index &&
+        sameAttributes(last.attributes, here.attributes)
+      ) {
+        last.text += letters;
+      } else {
+        found.push(here);
+      }
+    }
+    if (item.countable) index += item.length;
   }
-  return { index, attributes: Object.fromEntries(attributes) };
+  for (let at = found.length - 1; at >= 0; at--) {
+    const piece = found[at];
+    if (piece === undefined) continue;
+    text.insert(piece.index, piece.text, piece.attributes);
+    text.delete(piece.index + piece.text.length, piece.text.length);
+  }
+}
+
+function sameAttributes(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
 }
 
 /** The moves that turn letters into those now at the same places. */
