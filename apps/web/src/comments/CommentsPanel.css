@@ -1,0 +1,72 @@
+/* The comments side panel and phone sheet (comments design, 4.10c). Theme properties only. */
+
+.comments-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background-color: var(--ply-bg-surface);
+}
+
+.comments-panel[data-variant='panel'] {
+  position: sticky;
+  top: 0;
+  flex: none;
+  width: 20rem;
+  max-height: 100dvh;
+  border-inline-start: 1px solid var(--ply-border-color);
+}
+
+.comments-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border-bottom: 1px solid var(--ply-border-color);
+}
+
+.comments-panel-header button {
+  min-height: 44px;
+}
+
+.comments-panel-close {
+  min-width: 44px;
+}
+
+.comments-panel-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.75rem;
+  overflow-y: auto;
+}
+
+.comments-panel-empty {
+  margin: 0;
+  color: var(--ply-color-secondary);
+}
+
+/* A bottom sheet in the top layer, as Menu's (design system §4.5). */
+.comments-sheet {
+  position: fixed;
+  inset: auto 0 0;
+  width: auto;
+  max-width: none;
+  max-height: 80vh;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-top: 1px solid var(--ply-border-color);
+  border-radius: var(--ply-radius-lg) var(--ply-radius-lg) 0 0;
+  background-color: var(--ply-bg-surface);
+  color: inherit;
+}
+
+.comments-sheet::backdrop {
+  background: var(--ply-backdrop);
+}
+
+.comments-sheet .comments-panel {
+  max-height: 80vh;
+  padding-bottom: env(safe-area-inset-bottom);
+}
