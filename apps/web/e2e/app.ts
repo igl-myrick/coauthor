@@ -26,3 +26,28 @@ export async function createDocument(page: Page, title: string): Promise<void> {
 export function editorOf(page: Page, title: string) {
   return page.getByRole('textbox', { name: title, exact: true });
 }
+
+/** How far the document page is scrolled: the window scrolls it. */
+export async function pageScroll(page: Page): Promise<number> {
+  return page.evaluate(() => window.scrollY);
+}
+
+/**
+ * The highest the page is scrolled to (the smallest scroll) while `action` runs and for a moment
+ * after: a jump to the top shows here even when something scrolls back down afterwards.
+ */
+export async function highestScrollDuring(
+  page: Page,
+  action: () => Promise<void>,
+): Promise<number> {
+  await page.evaluate(() => {
+    const holder = window as unknown as { highestScroll: number };
+    holder.highestScroll = window.scrollY;
+    window.addEventListener('scroll', () => {
+      holder.highestScroll = Math.min(holder.highestScroll, window.scrollY);
+    });
+  });
+  await action();
+  await page.waitForTimeout(300);
+  return page.evaluate(() => (window as unknown as { highestScroll: number }).highestScroll);
+}

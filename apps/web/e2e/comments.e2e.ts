@@ -9,7 +9,7 @@ import {
   type Locator,
   type Page,
 } from '@playwright/test';
-import { createDocument, editorOf, signIn } from './app';
+import { createDocument, editorOf, highestScrollDuring, pageScroll, signIn } from './app';
 import { readUsers } from './users';
 
 // One metadata sync: the worker pulls on start, on focus and every 30 seconds.
@@ -152,6 +152,67 @@ const highlighted = (editor: Locator) =>
 
 test.describe('on a computer', () => {
   test.skip(({ isMobile }) => isMobile, 'the phone has its own test');
+
+  for (const { layout, width } of [
+    { layout: 'the margin', width: 1600 },
+    { layout: 'the side panel', width: 1100 },
+  ]) {
+    test(`selecting a thread far down the page keeps the page where it is, beside ${layout}`, async ({
+      page,
+    }) => {
+      const { ana } = readUsers();
+      const title = `Long ${randomBytes(3).toString('hex')}`;
+      await page.setViewportSize({ width, height: 900 });
+      await signIn(page, ana);
+      await createDocument(page, title);
+      const editor = editorOf(page, title);
+      await editor.click();
+      for (let line = 1; line <= 80; line += 1) {
+        await page.keyboard.type(`Line ${line}`);
+        await page.keyboard.press('Enter');
+      }
+      await comment(page, editor, 'Line 69', 'Far down');
+      await comment(page, editor, 'Line 70', 'Further down');
+      // By position: Playwright's own click scrolls its target first, in WebKit even when it shows.
+      const clickMiddle = async (target: Locator) => {
+        // Clear of the sticky header and toolbar, so the click needs no scrolling.
+        await target.evaluate((element) => {
+          element.scrollIntoView({ block: 'center' });
+        });
+        const box = await target.boundingBox();
+        if (box === null) throw new Error('nothing to click');
+        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      };
+
+      // From the page: the second thread is selected, so a click on the first's highlight
+      // changes ?comment=.
+      const highlight = editor.locator('.comment-highlight', { hasText: 'Line 69' });
+      let url = page.url();
+      await highlight.evaluate((element) => {
+        element.scrollIntoView({ block: 'center' });
+      });
+      let before = await pageScroll(page);
+      let highest = await highestScrollDuring(page, async () => {
+        await clickMiddle(highlight);
+        await expect(page).not.toHaveURL(url);
+      });
+      expect(before).toBeGreaterThan(500);
+      expect(highest).toBeGreaterThan(before - 50);
+
+      // From a thread: selecting the other one.
+      const card = page.getByRole('article').filter({ hasText: 'Further down' });
+      url = page.url();
+      await card.evaluate((element) => {
+        element.scrollIntoView({ block: 'center' });
+      });
+      before = await pageScroll(page);
+      highest = await highestScrollDuring(page, async () => {
+        await clickMiddle(card.getByText('Further down'));
+        await expect(page).not.toHaveURL(url);
+      });
+      expect(highest).toBeGreaterThan(before - 50);
+    });
+  }
 
   test('a commenter starts a thread; the owner replies, resolves it, and finds it under Resolved', async ({
     browser,
