@@ -6,13 +6,13 @@
 
 **Architecture:** A new `CommentHighlights` extension in `packages/editor` draws decorations from `threadPlacements(state)`, for the threads the app says to show. Everything else is in a new `apps/web/src/comments/` folder: hooks that read the comments `Y.Doc` (`useSyncExternalStore`) and the placements, pure functions that order threads and lay out margin cards, and the components. `DocumentScreen` wires them in and decides who may write with `mayWriteComments`. Drafts and the panel's state are ephemeral UI state, in the Zustand UI store; the selected thread is in the URL.
 
-**Tech Stack:** React, Tiptap/ProseMirror decorations, Yjs, Zustand, TanStack Router (typed search), Dexie (`useLiveQuery`), ply, Lucide. Vitest + React Testing Library, Playwright (Chromium and Firefox).
+**Tech Stack:** React, Tiptap/ProseMirror decorations, Yjs, Zustand, TanStack Router (typed search), Dexie (`useLiveQuery`), ply, Lucide. Vitest + React Testing Library, Playwright (Chromium and Firefox; WebKit too for the comment flows).
 
 **Spec:** `docs/superpowers/specs/2026-12-16-comments-design.md` (sections "4.10c: comments on screen", "Where a highlight is", "Outdated apps and content errors"), the 4.10c row of `docs/superpowers/specs/2026-12-04-v1-slice-plan-design.md`, `docs/adr/0006-recording-where-text-moves.md`.
 
 ## Global Constraints
 
-- No new dependency, migration, or content schema change; if one turns out to be needed, stop and ask (comments design, Constraints). Task 2 is the one place a schema version question could arise; see Q1.
+- No new dependency, migration, or content schema change; if one turns out to be needed, stop and ask (comments design, Constraints). Task 2 re-types letters in the content doc as part of an editor's own edit (Q1); that is not a schema change.
 - Comment data is read and written only through `@coauthor/editor/comments`. It is never copied into Dexie, Zustand or TanStack Query; drafts (unposted text) are UI state and may live in Zustand.
 - A comment write never changes the content `Y.Doc`, its undo history or the content schema.
 - A lost highlight is acceptable; a highlight on the wrong text is not. Nothing guesses where text went.
@@ -23,7 +23,7 @@
 - The margin shows when the page area is at least 1,016 px wide (`MARGIN_MIN_WIDTH = 1016`), measured on the page area, not the window.
 - Styling: ply only, classes from `PLY.md`, colors only from theme variables (`apps/web/src/theme/theme.css`), touch targets at least 44 × 44 px, focus outlines kept.
 - Glossary terms: thread, comment, reply, resolve, detached thread, commenter, viewer, editor, owner.
-- Tests: Vitest + RTL for components, Vitest for pure functions and the extension, Playwright (Chromium and Firefox) for the user flows. Each layout is tested at phone width too (design system §4.5).
+- Tests: Vitest + RTL for components, Vitest for pure functions and the extension, Playwright for the user flows (Chromium and Firefox, and WebKit for `comments.e2e.ts`). Each layout is tested at phone width too (design system §4.5).
 - Done: `pnpm typecheck && pnpm lint && pnpm test` pass, and `pnpm test:e2e` for the flows touched.
 
 ## Review Focus
@@ -116,11 +116,11 @@ Run: same as Step 2. Expected: PASS.
 
 ### Task 2: Typing over a commented phrase (note 1)
 
-**Blocked on Q1.** The steps below are for the recommended approach (re-type the kept letters); if the maintainer picks the other, this task is rewritten before it starts.
+**Decided (maintainer, 2026-12-17, Q1):** re-type the kept letters. It is separate from 5.9 (reviewing offline edits that overlap), but it must merge safely with edits made at the same time, offline ones included.
 
 **Cause:** ProseMirror's step deletes the whole selection, but the binding diffs text and keeps letters the new text shares at either end (in "Hello brave new world" → "Hello bold world" it keeps the "b"). The thread's anchor still names that "b", so it stays highlighted.
 
-**Approach:** after a local edit, `TextRecording` finds letters that the edit's steps deleted (in ProseMirror's view) but that are still in the `Y.Doc`, and replaces each run of them in the `Y.Doc` with a fresh copy of the same characters and formatting, in a transaction with the binding's origin, so it joins the same undo step. The old letters are then deleted, so a thread about only them is detached and undo brings them back as recorded copies. No record is written for them: they are typing, not moves. The ProseMirror document doesn't change.
+**Approach:** after a local edit, `TextRecording` finds letters that the edit's steps deleted (in ProseMirror's view) but that are still in the `Y.Doc`, and replaces each run of them in the `Y.Doc` with a fresh copy of the same characters and formatting, in a transaction with the binding's origin, so it joins the same undo step. Each new copy is inserted **just before** its old letter, and only then is the old letter deleted. In the other order, Yjs puts the new copy after the deleted one, where it competes with text others typed after it at the same time, and a merge can scramble the order. The old letters being deleted, a thread about only them is detached and undo brings them back as recorded copies. No record is written for them: they are typing, not moves. The ProseMirror document doesn't change.
 
 **Files:**
 
@@ -171,6 +171,18 @@ test('typing over is one undo step', () => {
 test('typing over records no move for the re-typed letters', () => {
   /* readMoves(content) is empty */
 });
+
+test.each(['A first', 'B first'])(
+  'typing over while another device types beside the kept letter converges (%s)',
+  (order) => {
+    // "Hello brave new world" on two devices, apart. A selects "brave new" and types "bold";
+    // B types "Y" just before "b" and "X" just after it. Sync in `order`.
+    expect(textOf(a)).toBe(textOf(b));
+    // The re-typed "b" keeps its place: B's "Y" stays before it, and "old" stays whole.
+    expect(textOf(a)).toMatch(/^Hello Yb/);
+    expect(textOf(a)).toContain('old');
+  },
+);
 ```
 
 - [ ] **Step 2: Run them to see them fail**
@@ -180,7 +192,7 @@ Expected: the `test.each` cases fail with `{ status: 'placed', … }` on "b", "w
 
 - [ ] **Step 3: Implement `keptButDeleted` and `retype`**
 
-`keptButDeleted`: for each `ReplaceStep` in the transaction, the text letters (from `before`, which the extension already keeps) whose old position `StepMap.mapResult(pos).deleted` is true; keep those whose item is still not deleted in `content` after the binding's update. `retype`: for each run, in `content.transact(…, ySyncPluginKey)`, find its `Y.Text` and index, read the attributes there (`toDelta`), `delete` and `insert` the same string with those attributes. Run it where the extension already handles the binding's local update, before the record of moves is written, and only when a run was found. If the binding's mapping (`binding.mapping`) needs refreshing after the change, or the undo step splits, **stop and report**: that is the risk Q1 names.
+`keptButDeleted`: for each `ReplaceStep` in the transaction, the text letters (from `before`, which the extension already keeps) whose old position `StepMap.mapResult(pos).deleted` is true; keep those whose item is still not deleted in `content` after the binding's update. `retype`: for each run, in `content.transact(…, ySyncPluginKey)`, find its `Y.Text` and index, read the attributes there (`toDelta`), `insert` the same string with those attributes at that index (so the old letter is its right neighbour), then `delete` the old letters. Never delete first. Run it where the extension already handles the binding's local update, before the record of moves is written, and only when a run was found. If the binding's mapping (`binding.mapping`) needs refreshing after the change, or the undo step splits, **stop and report**: that is the risk Q1 named.
 
 - [ ] **Step 4: Run the tests again** — same command, Expected: PASS, and the existing `comment-tracking` random-run test still passes.
 
@@ -194,7 +206,7 @@ Expected: the `test.each` cases fail with `{ status: 'placed', … }` on "b", "w
 
 - Create: `packages/editor/src/comment-highlights.ts`, `packages/editor/src/comment-highlights.test.ts`
 - Modify: `packages/editor/src/editor-extensions.ts` (add `CommentHighlights` beside `CommentTracking`), `packages/editor/src/comments.ts` (export it)
-- Modify: `apps/web/src/editor/ContentEditor.css`, `apps/web/src/theme/theme.css`
+- Modify: `apps/web/src/editor/ContentEditor.css`, `apps/web/src/theme/theme.css`, and the color table of `docs/superpowers/specs/2026-12-07-design-system-design.md` (Q4)
 - Test: `apps/web/src/editor/content-css.test.ts` (or a new `comment-css.test.ts` beside it)
 
 **Interfaces:**
@@ -638,40 +650,30 @@ test('the comments sheet stays open with a draft in it', () => {});
 - Create: `apps/web/e2e/comments.e2e.ts`, `apps/web/e2e/comments-typing.e2e.ts`
 - Modify: the 4.10c row of the slice plan (figures and results), only after the maintainer has seen them
 
-- [ ] **Step 1: Write the flows** (`comments.e2e.ts`, two browser contexts, Chromium and Firefox):
+- [ ] **Step 1: Write the flows** (`comments.e2e.ts`, two browser contexts, Chromium, Firefox and WebKit):
   - a commenter starts a thread; the owner sees it, replies and resolves it; it shows under Resolved;
   - a commenter comments while an editor, offline (`context.setOffline`), presses Enter before the phrase; after reconnecting both see the highlight on the same words;
   - a comment made offline arrives after reconnecting;
   - the thread stays, under "Text no longer in the document", when its text is deleted;
   - typing over the phrase with "bold" detaches it (Task 2) on both;
   - at a phone viewport, a highlight tap opens the sheet on that thread; `?comment=` opens it in a new context.
-- [ ] **Step 2: Run** — `pnpm test:e2e -- comments`. Expected: PASS.
-- [ ] **Step 3: Measure typing (note 2).** `comments-typing.e2e.ts`, Chromium only: 1,500 paragraphs and 200 threads, highlights drawn, the margin showing; type 100 characters into the middle and read each keystroke's time from a `PerformanceObserver` on `event` entries (`keydown` to next paint). Log median and 95th percentile. Assert the median is under 16 ms (Q2). Run it three times and note the figures.
-- [ ] **Step 4: Optimize only if it fails.** The first suspects, in order: rebuilding decorations (Task 3 maps them), measuring margin cards on every transaction (measure only when placements change), `CommentsArea` re-rendering on each transaction (memoize on the placements map).
-- [ ] **Step 5: The manual checks (note 3).** With the maintainer, per Q3, and record the results in the PR:
-  - NVDA + Firefox and VoiceOver + Safari (macOS): the Comment button and shortcut, the "Comments" region, each thread read as author and quote, announcements after post, resolve and delete, Escape back to the text.
-  - Safari (macOS) and iOS Safari: selecting text and starting a thread, the margin and panel, the sheet over the on-screen keyboard.
-  - An Android phone in Chrome: the same, and tapping a highlight never opens the keyboard for a commenter.
-- [ ] **Step 6: Commit** — `test(web): comments end to end, and typing speed with many threads`
+- [ ] **Step 2: Add WebKit (Q3).** In `apps/web/playwright.config.ts`, a `webkit` project (`browserName: 'webkit'`) matching `comments.e2e.ts` and `read-only-focus.e2e.ts`, and a `webkit-phone` project (`...devices['iPhone 15']`) matching `comments.e2e.ts`. In `.github/workflows/ci.yml`, install `chromium firefox webkit`. No dependency change: WebKit comes with the installed `@playwright/test`. Locally, once: `pnpm --filter @coauthor/web exec playwright install webkit`.
+- [ ] **Step 3: Run** — `pnpm test:e2e -- comments read-only-focus`. Expected: PASS in every project. A failure only in WebKit is a Safari compatibility bug to fix here, not to skip.
+- [ ] **Step 4: Measure typing (note 2).** `comments-typing.e2e.ts`, Chromium only: 1,500 paragraphs and 200 threads, highlights drawn, the margin showing; type 100 characters into the middle and read each keystroke's time from a `PerformanceObserver` on `event` entries (`keydown` to next paint). Log median and 95th percentile. Assert the median is under 16 ms (maintainer, 2026-12-17, Q2); it stays in the suite as a regression guard, Chromium only. Run it three times and note the figures.
+- [ ] **Step 5: Optimize only if it fails.** The first suspects, in order: rebuilding decorations (Task 3 maps them), measuring margin cards on every transaction (measure only when placements change), `CommentsArea` re-rendering on each transaction (memoize on the placements map).
+- [ ] **Step 6: The manual checks (note 3).** Set aside for now (maintainer, 2026-12-17). Leave a checklist in the PR for later: NVDA + Firefox on Windows (the Comment button and shortcut, the "Comments" region, each thread read as author and quote, announcements after post, resolve and delete, Escape back to the text), and an Android phone in Chrome (starting a thread, the sheet over the on-screen keyboard, tapping a highlight never opens the keyboard for a commenter). Say in the PR that VoiceOver, real Safari and iOS remain unchecked: no Mac or iOS device is available, and Playwright's WebKit is not Safari.
+- [ ] **Step 7: Commit** — `test(web): comments end to end, and typing speed with many threads`
 
 ---
 
-## Open questions for the maintainer
+## Decisions (maintainer, 2026-12-17)
 
-**Q1 — Typing over a commented phrase (note 1).** Two ways; I recommend (a).
-
-- **(a) Re-type the kept letters** (Task 2): the editing device replaces the letters the binding kept with fresh copies, in the same undo step. Undo restores the whole highlight with the existing records, and no format or schema changes. Risks: a second Yjs update after each typed-over edit, and the binding's own view of the text must stay in step; Task 2 stops if it doesn't.
-- **(b) Record typed-over letters** as a new kind of chunk, and drop them from every anchor. Pure data, but it changes the record's format (an ADR 0006 amendment), and undo then needs its own record or it leaves the phrase's first letter out.
-  Which, and for (a), is a content write of identical text acceptable as part of an editor's own edit?
-
-**Q2 — Typing speed (note 2).** Is 16 ms median a keystroke the bar for "optimize only if needed", and should `comments-typing.e2e.ts` stay in the suite (as a regression guard, Chromium only) or be run by hand?
-
-**Q3 — Screen reader, Safari and phone checks (note 3).** The repo's Playwright runs Chromium and Firefox. Should I add a WebKit project to Playwright (no new dependency, but `playwright install webkit` on each machine and CI), and will you run the screen reader and real-phone checks, or should I write them up as a checklist for you?
-
-**Q4 — The comment highlight colors.** Task 3 adds three theme variables (`--co-comment-highlight`, `--co-comment-highlight-selected`, `--co-comment-underline`). Add them to the design system spec's color table too?
-
-**Q5 — Read-only editors.** An editor whose content is read-only (an outdated app, or a server answer of read-only) but who may still write comments gets the commenter's toolbar, with only Comment. That follows the design ("an outdated app may still comment"); confirm.
+- **Q1 — Typing over a commented phrase:** re-type the kept letters (Task 2), each copy inserted before its old letter and the old one deleted after. Separate from 5.9, which reviews offline edits that overlap; this only has to merge safely with them.
+- **Q2 — Typing speed:** optimize only if the median keystroke reaches 16 ms; `comments-typing.e2e.ts` stays in the suite, Chromium only.
+- **Q3 — Compatibility:** WebKit joins Playwright for the comment flows, desktop and an iPhone-sized viewport (Task 13). The manual screen reader and device checks are set aside for now; no Mac or iOS device is available.
+- **Q4 — Highlight colors:** `--co-comment-highlight`, `--co-comment-highlight-selected` and `--co-comment-underline` also go into the design system spec's color table (Task 3).
+- **Q5 — Read-only editors:** an editor whose content is read-only but who may write comments gets the toolbar with only Comment.
 
 ## Changes to other documents
 
-On this branch, once the work is done: the 4.10c row of the slice plan (typing figures, manual check results), and the design system spec if Q4 says so. Nothing for the maintainer to push: no migration, dependency or content schema change (unless Q1 (b) is chosen, which amends ADR 0006).
+On this branch, once the work is done: the 4.10c row of the slice plan (typing figures), the design system spec's color table (Q4), and `.github/workflows/ci.yml` installing WebKit (Q3). Nothing for the maintainer to push: no migration, dependency or content schema change.
