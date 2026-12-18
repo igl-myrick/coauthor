@@ -1,6 +1,7 @@
 import type { Extensions } from '@tiptap/core';
 import { Collaboration } from '@tiptap/extension-collaboration';
 import type * as Y from 'yjs';
+import { CommentHighlights } from './comment-highlights';
 import { CommentTracking, type CommentTrackingOptions } from './comment-tracking';
 import { CONTENT_FIELD, contentExtensions } from './content-extensions';
 import { PresenceCursors, type PresenceCursorsOptions } from './presence-cursors';
@@ -29,6 +30,9 @@ export function editorExtensions(
   // Other people's carets, when there is presence to draw them from, and comment threads, when
   // there are comments; also no schema change.
   if (presence !== undefined) extensions.push(PresenceCursors.configure(presence));
-  if (comments !== undefined) extensions.push(CommentTracking.configure(comments));
+  if (comments !== undefined) {
+    // Highlights read where tracking placed each thread; their priority puts them after it.
+    extensions.push(CommentTracking.configure(comments), CommentHighlights);
+  }
   return extensions;
 }
