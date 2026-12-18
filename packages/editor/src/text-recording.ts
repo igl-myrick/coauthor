@@ -159,8 +159,7 @@ export function editOrigin(
 ): 'own' | 'undo' | 'redo' | 'others' | null {
   if (!transaction.docChanged) return null;
   const synced = transaction.getMeta(ySyncPluginKey) as
-    | { isChangeOrigin?: boolean; isUndoRedoOperation?: boolean }
-    | undefined;
+    { isChangeOrigin?: boolean; isUndoRedoOperation?: boolean } | undefined;
   if (synced?.isChangeOrigin !== true) return 'own';
   if (synced.isUndoRedoOperation !== true) return 'others';
   const undo = yUndoPluginKey.getState(state) as { undoManager?: Y.UndoManager } | undefined;
