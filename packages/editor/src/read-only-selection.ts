@@ -88,9 +88,18 @@ function settle(doc: ProseMirrorNode, from: number, landed: number, key: Step): 
   else {
     ahead = (key.direction === 'right') !== readsRightToLeft($from.parent);
     const beside = ahead ? $from.nodeAfter : $from.nodeBefore;
-    // The browser didn't move, though there is text to go to: WebKit, where someone's caret is
-    // drawn beside a line break. One character on.
-    if (beside?.isText) return from + (ahead ? 1 : -1);
+    if (beside?.isText) {
+      // The browser didn't move, though there is text: at the edge of text running the other
+      // way, which is right; or WebKit, stopped by someone's caret drawn between a line's last
+      // letter and its line break. Then on past that letter, a whole one.
+      const letter = ahead
+        ? String.fromCodePoint(doc.textBetween(from, $from.end()).codePointAt(0) ?? 0)
+        : ([...doc.textBetween($from.start(), from)].at(-1) ?? '');
+      const past = from + (ahead ? letter.length : -letter.length);
+      const $past = doc.resolve(past);
+      const then = ahead ? $past.nodeAfter : $past.nodeBefore;
+      return then !== null && then.isInline && !then.isText ? past : landed;
+    }
     if (beside) return from + (ahead ? beside.nodeSize : -beside.nodeSize);
   }
 

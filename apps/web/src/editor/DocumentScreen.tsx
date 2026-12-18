@@ -192,7 +192,7 @@ export function DocumentScreen({
   const startComment = () => {
     if (editor === null) return;
     const draft = draftFromSelection(editor.state);
-    if (draft !== null) setComments({ composer: draft });
+    if (draft !== null) setComments({ composer: draft, focusComposer: true });
   };
   const announceComments = announce;
 

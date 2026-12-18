@@ -1,5 +1,5 @@
 import { MAX_BODY } from '@coauthor/editor/comments';
-import { useId, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, type KeyboardEvent } from 'react';
 import { useUiStore } from '../ui-store';
 
 /**
@@ -16,6 +16,7 @@ export function CommentComposer({
   onCancel,
   placeholder = label,
   autoFocus = false,
+  onFocusChange,
 }: {
   label: string;
   placeholder?: string;
@@ -24,8 +25,24 @@ export function CommentComposer({
   onSubmit: (body: string) => boolean;
   onCancel: () => void;
   autoFocus?: boolean;
+  /**
+   * False once it has taken focus; true when it goes away with focus in it, so that it takes
+   * focus again where it next shows.
+   */
+  onFocusChange?: (focused: boolean) => void;
 }) {
   const id = useId();
+  const textRef = useRef<HTMLTextAreaElement>(null);
+  const focusChange = useRef(onFocusChange);
+  useEffect(() => {
+    focusChange.current = onFocusChange;
+  });
+  useEffect(() => {
+    const text = textRef.current;
+    return () => {
+      if (text !== null && text.ownerDocument.activeElement === text) focusChange.current?.(true);
+    };
+  }, []);
   const draft = useUiStore((state) => state.comments.drafts[draftKey] ?? '');
   const setDraft = useUiStore((state) => state.setDraft);
   const blank = draft.trim() === '';
@@ -67,7 +84,9 @@ export function CommentComposer({
         maxLength={MAX_BODY}
         placeholder={placeholder}
         value={draft}
+        ref={textRef}
         autoFocus={autoFocus}
+        onFocus={() => onFocusChange?.(false)}
         onChange={(event) => {
           setDraft(draftKey, event.target.value);
         }}

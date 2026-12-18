@@ -16,6 +16,7 @@ test('comment drafts are kept until cleared, one by one or all at once', () => {
     panelOpen: false,
     panelView: 'open',
     composer: null,
+    focusComposer: false,
     drafts: {},
   });
 });

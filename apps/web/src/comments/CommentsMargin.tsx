@@ -121,12 +121,16 @@ function layoutMargin(
   if (composerFrom !== null) anchors.push({ id: COMPOSER, from: composerFrom });
   // Stable: equal starts keep the open threads' order, the composer after them.
   anchors.sort((a, b) => a.from - b.from);
-  // Each thread's highlight, where it has one: its top is cheaper to read than the text's.
+  // Each card's highlight, where it has one: its top is cheaper to read than the text's, and
+  // always current.
   const highlights = new Map<string, HTMLElement>();
   for (const highlight of editor.view.dom.querySelectorAll<HTMLElement>('[data-thread-id]')) {
     const id = highlight.dataset['threadId'] ?? '';
     if (!highlights.has(id)) highlights.set(id, highlight);
   }
+  // The composer's is its preview, which moves with edits its `from` was taken before.
+  const preview = editor.view.dom.querySelector<HTMLElement>('.comment-highlight-preview');
+  if (preview !== null) highlights.set(COMPOSER, preview);
   const boxes = anchors.flatMap(({ id, from }) => {
     const card = cards.get(id);
     const highlight = highlights.get(id);
@@ -136,6 +140,8 @@ function layoutMargin(
         : Math.max(0, highlight.getBoundingClientRect().top - origin);
     return card === undefined ? [] : [{ id, top, height: card.offsetHeight }];
   });
+  // In the order they are on the page; stable, so a line's cards keep the order above.
+  boxes.sort((a, b) => a.top - b.top);
   const tops = layoutCards(boxes, composerFrom !== null ? COMPOSER : selected, GAP);
   let bottom = 0;
   for (const { id, height } of boxes) {

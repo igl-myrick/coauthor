@@ -1,4 +1,9 @@
-import { createThread, readThreads, type Thread } from '@coauthor/editor/comments';
+import {
+  createThread,
+  readThreads,
+  setCommentHighlights,
+  type Thread,
+} from '@coauthor/editor/comments';
 import type { Uuid } from '@coauthor/shared';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeAll, expect, test, vi } from 'vitest';
@@ -132,4 +137,45 @@ test('the composer shows as a card', () => {
     </UiStoreContext>,
   );
   expect(screen.getByText('New comment here').closest('.comments-margin-card')).not.toBeNull();
+});
+
+test('the composer card is level with its preview, wherever edits have moved that', () => {
+  const { on } = setup();
+  setCommentHighlights(on.editor.view, {
+    shown: new Set(),
+    selected: null,
+    preview: on.find('line'),
+  });
+  // Laid out where the preview is drawn, not at the position the card was given, which edits
+  // since may have moved.
+  const preview = on.editor.view.dom.querySelector('.comment-highlight-preview');
+  if (preview === null) throw new Error('no preview drawn');
+  vi.spyOn(preview, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 300, 10, 20));
+  render(
+    <UiStoreContext value={createUiStore()}>
+      <CommentsMargin
+        editor={on.editor}
+        arranged={{ open: [], detached: [], waiting: [], resolved: [] }}
+        people={new Map()}
+        rights={commentRights({
+          role: 'commenter',
+          trashed: false,
+          userId: me,
+          comments: {
+            status: 'loaded',
+            connection: { kind: 'connected', readOnly: false, synced: true, unsyncedChanges: 0 },
+          },
+        })}
+        comments={on.comments}
+        userId={me}
+        selected={null}
+        onSelect={() => undefined}
+        onLeave={() => undefined}
+        announce={() => undefined}
+        composer={{ from: 1, content: <p>New comment here</p> }}
+      />
+    </UiStoreContext>,
+  );
+  const card = screen.getByText('New comment here').closest<HTMLElement>('.comments-margin-card');
+  expect(card?.style.top).toBe('300px');
 });

@@ -729,6 +729,25 @@ describe('comments', () => {
     expect(selections).toContain('thread');
   });
 
+  test('the composer takes focus when opened, not when it comes back by itself', async () => {
+    const { area, view } = await openCommented('commenter');
+    const editor = currentEditor();
+    act(() => {
+      editor.commands.setTextSelection({ from: 1, to: 6 });
+    });
+    fireEvent.keyDown(area, { key: 'm', code: 'KeyM', ctrlKey: true, altKey: true });
+    const composer = await screen.findByRole('textbox', { name: 'Comment' });
+    expect(window.document.activeElement).toBe(composer);
+    // Away from it, and then it goes and comes back: as when the server answers read-only for a
+    // moment.
+    area.focus();
+    view.setRole('viewer');
+    expect(screen.queryByRole('textbox', { name: 'Comment' })).toBeNull();
+    view.setRole('commenter');
+    expect(await screen.findByRole('textbox', { name: 'Comment' })).toBeDefined();
+    expect(window.document.activeElement).toBe(area);
+  });
+
   test('posting focuses the new thread and announces it', async () => {
     const { area } = await openCommented('commenter');
     const editor = currentEditor();

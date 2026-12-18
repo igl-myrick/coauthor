@@ -15,6 +15,11 @@ export type CommentUi = {
   panelView: 'open' | 'resolved';
   /** A new thread being written, about the text it was started on. */
   composer: { anchor: Anchor; quote: string; quoteLength: number } | null;
+  /**
+   * The composer takes focus when it next shows: set when the person opens it, or when it goes
+   * while they are in it (the margin turning into the panel). Not when it comes back by itself.
+   */
+  focusComposer: boolean;
   /** Unposted text: `new` for the composer, `reply:{threadId}`, `edit:{commentId}`. */
   drafts: Readonly<Record<string, string>>;
 };
@@ -23,6 +28,7 @@ const NO_COMMENT_UI: CommentUi = {
   panelOpen: false,
   panelView: 'open',
   composer: null,
+  focusComposer: false,
   drafts: {},
 };
 

@@ -60,7 +60,19 @@ export const CommentHighlights = Extension.create({
             if (view !== undefined) return { view, set: build(after, view) };
             // Typing moves the drawn highlights with the text, without drawing them again.
             if (transaction.docChanged) {
-              return { ...highlights, set: highlights.set.map(transaction.mapping, after.doc) };
+              // The preview moves with the text too, so it is where it is when drawn again.
+              const { preview } = highlights.view;
+              const moved =
+                preview === null
+                  ? null
+                  : {
+                      from: transaction.mapping.map(preview.from, 1),
+                      to: transaction.mapping.map(preview.to, -1),
+                    };
+              return {
+                view: { ...highlights.view, preview: moved },
+                set: highlights.set.map(transaction.mapping, after.doc),
+              };
             }
             // The threads were placed again.
             if (threadPlacements(after) !== threadPlacements(before)) {

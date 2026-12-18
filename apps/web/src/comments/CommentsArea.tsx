@@ -49,6 +49,7 @@ export const CommentsArea = memo(function CommentsArea({
   const room = useMarginRoom(pageArea);
   const panelOpen = useUiStore((state) => state.comments.panelOpen);
   const draft = useUiStore((state) => state.comments.composer);
+  const focusComposer = useUiStore((state) => state.comments.focusComposer);
   const setComments = useUiStore((state) => state.setComments);
   const { rights, comments, userId, announce } = shared;
   const composer = rights.write && !contentError ? draft : null;
@@ -150,7 +151,7 @@ export const CommentsArea = memo(function CommentsArea({
       event.preventDefault();
       const next = draftFromSelection(editor.state);
       if (next !== null) {
-        if (rights.write && !contentError) setComments({ composer: next });
+        if (rights.write && !contentError) setComments({ composer: next, focusComposer: true });
         return;
       }
       const id = threadsAt(editor.state, editor.state.selection.from)[0];
@@ -183,7 +184,10 @@ export const CommentsArea = memo(function CommentsArea({
           label="Comment"
           draftKey="new"
           submitLabel="Comment"
-          autoFocus
+          autoFocus={focusComposer}
+          onFocusChange={(focused) => {
+            setComments({ focusComposer: focused });
+          }}
           onSubmit={(body) => {
             const id = postThread(comments, composer, body, userId);
             if (id === null) return false;

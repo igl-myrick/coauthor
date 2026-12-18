@@ -64,6 +64,23 @@ test('draws a preview without a thread', () => {
   expect(on.editor.view.dom.querySelector('.comment-highlight-preview')).not.toBeNull();
 });
 
+test('a preview stays on its text through edits, when the highlights are drawn again', () => {
+  const on = open();
+  on.comment('brave', 'a');
+  setCommentHighlights(
+    on.editor.view,
+    view({ shown: new Set(['a']), preview: on.find('new world') }),
+  );
+  on.editor.commands.insertContentAt(1, 'Oh, ');
+  // A thread arrives: new placements, with no change to the text, and the highlights are drawn
+  // again.
+  on.comment('Last', 'b');
+  expect(drawn(on)).toEqual([
+    { id: 'a', text: 'brave', selected: false },
+    { id: 'preview', text: 'new world', selected: false },
+  ]);
+});
+
 test('draws nothing for a detached thread', () => {
   const on = open();
   on.comment('brave', 'a');
