@@ -1,0 +1,28 @@
+/* One thread laid over the page beside its text (4.10f). Placed by script; theme properties only. */
+
+.thread-card {
+  position: absolute;
+  z-index: 5;
+  width: 18.5rem;
+  max-width: calc(100% - 1rem);
+  color: var(--ply-color-body);
+  line-height: normal;
+  animation: thread-card-in 150ms ease-out;
+}
+
+.thread-card > .comment-thread {
+  box-shadow: var(--ply-shadow-2);
+}
+
+@keyframes thread-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thread-card {
+    animation: none;
+  }
+}
