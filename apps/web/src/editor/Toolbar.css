@@ -73,3 +73,9 @@
   background: var(--ply-bg-muted);
   color: var(--ply-color-accent);
 }
+
+/* Comment without text selected: still focusable, so the arrow keys reach it. */
+.toolbar-button[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
