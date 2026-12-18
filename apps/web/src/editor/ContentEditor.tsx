@@ -4,6 +4,7 @@ import {
   type CursorPerson,
   type PresenceSource,
 } from '@coauthor/editor';
+import { setCommentHighlights, type HighlightView } from '@coauthor/editor/comments';
 import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 import { useEffect, useRef, useState } from 'react';
 import type * as Y from 'yjs';
@@ -38,6 +39,7 @@ export function ContentEditor({
   presence,
   describe,
   comments,
+  highlights,
 }: {
   doc: Y.Doc;
   editable: boolean;
@@ -51,6 +53,8 @@ export function ContentEditor({
   describe?: (userId: string) => CursorPerson;
   /** The document's comments, whose threads are placed in the text. */
   comments?: Y.Doc;
+  /** Which threads' highlights are drawn, which is selected, and a new comment's text. */
+  highlights?: HighlightView;
 }) {
   const [locked, setLocked] = useState(false);
   // The latest callback, for the editor's handler, which is created once per doc.
@@ -107,6 +111,11 @@ export function ContentEditor({
   useEffect(() => {
     onReady?.(editor);
   }, [editor, onReady]);
+
+  useEffect(() => {
+    if (highlights === undefined || comments === undefined || editor.isDestroyed) return;
+    setCommentHighlights(editor.view, highlights);
+  }, [editor, comments, highlights]);
 
   return <EditorContent editor={editor} className="content-editor" />;
 }

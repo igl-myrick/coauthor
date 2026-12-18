@@ -1,4 +1,5 @@
 import { createFileRoute, useRouteContext } from '@tanstack/react-router';
+import { useSelectedThread } from '../../comments/use-selected-thread';
 import { DocumentFrame } from '../../editor/DocumentFrame';
 import { DocumentScreen } from '../../editor/DocumentScreen';
 import { TrashedPage } from '../../editor/TrashedPage';
@@ -8,6 +9,9 @@ import { useOwnRole } from '../../editor/use-own-role';
 export const Route = createFileRoute('/_signed-in/documents/$documentId')({
   // On phones the document header is the top bar (design system §4.5), in every state.
   staticData: { ownTopBar: true },
+  // The selected comment thread (comments design, "A thread"): a string, else absent.
+  validateSearch: (search: Record<string, unknown>): { comment?: string } =>
+    typeof search['comment'] === 'string' ? { comment: search['comment'] } : {},
   component: DocumentPage,
 });
 
@@ -16,6 +20,7 @@ function DocumentPage() {
   const { db, userId, content, outdated, syncNow } = useRouteContext({ from: '/_signed-in' });
   const document = useDocumentRow(db, documentId);
   const role = useOwnRole(db, documentId, userId);
+  const { selected, select } = useSelectedThread();
 
   if (document === undefined || role === undefined) return <DocumentFrame />;
   if (document === null || document.purgedAt !== null) {
@@ -36,6 +41,8 @@ function DocumentPage() {
       document={document}
       role={role}
       syncNow={syncNow}
+      selectedThread={selected}
+      onSelectThread={select}
     />
   );
 }

@@ -60,7 +60,7 @@ export function CommentsMargin({
   return (
     <aside ref={marginRef} className="comments-margin" aria-label="Comments">
       {composer !== null && (
-        <div data-card={COMPOSER} className="comments-margin-card comment-thread">
+        <div data-card={COMPOSER} className="comments-margin-card">
           {composer.content}
         </div>
       )}

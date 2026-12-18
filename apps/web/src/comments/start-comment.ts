@@ -1,9 +1,11 @@
 import {
   anchorFor,
   createThread,
+  placeThread,
   quoteOf,
   textRange,
   type Anchor,
+  type Range,
 } from '@coauthor/editor/comments';
 import { uuidv7, type Uuid } from '@coauthor/shared';
 import type { Editor } from '@tiptap/react';
@@ -45,4 +47,10 @@ export function postThread(
     quote: draft.quote,
   });
   return posted ? id : null;
+}
+
+/** Where a draft's text is now, for its preview highlight and its card; null once it is gone. */
+export function draftPlace(state: EditorState, draft: ThreadDraft): Range | null {
+  const place = placeThread(state, draft);
+  return place.status === 'placed' ? { from: place.from, to: place.to } : null;
 }

@@ -8,12 +8,18 @@ import * as Y from 'yjs';
 import type { ConnectionState } from '../content/connection-state';
 import { createOutdatedStore, type OutdatedStore } from '../content/outdated-store';
 import { device } from '../test/comment-devices';
+import { installMatchMedia } from '../test/match-media';
 import { fakeContentManager } from '../test/fake-content';
 import { memoryStorage, testDatabase } from '../test/render-app';
 import { putDocument, putRejectedRename } from '../test/seed';
 import { openContentSession } from './content-session';
 import { DocumentScreen } from './DocumentScreen';
 import { UiStoreProvider } from '../UiStoreProvider';
+import { createUiStore, type UiStore } from '../ui-store';
+import { useState } from 'react';
+import type { Editor } from '@tiptap/react';
+import { createThread, readThreads } from '@coauthor/editor/comments';
+import { within } from '@testing-library/react';
 
 let db: LocalDatabase;
 let userId: Uuid;
@@ -28,6 +34,8 @@ beforeEach(async () => {
   fake = fakeContentManager(db);
   syncNow = vi.fn<() => void>();
   outdated = createOutdatedStore({ storage: memoryStorage(), window: undefined });
+  // jsdom lays nothing out, and has no scrollIntoView.
+  Element.prototype.scrollIntoView = () => undefined;
 });
 
 afterEach(async () => {
@@ -47,20 +55,44 @@ const bannerTexts = () =>
     .filter((region) => region.classList.contains('document-banner'))
     .map((banner) => banner.textContent);
 
-function renderScreen(document: DocumentRecord, role: Role | null = 'owner') {
-  return render(
-    <UiStoreProvider>
-      <DocumentScreen
-        db={db}
-        content={fake.manager}
-        outdated={outdated}
-        userId={userId}
-        document={document}
-        role={role}
-        syncNow={syncNow}
-      />
-    </UiStoreProvider>,
+let store: UiStore;
+let selections: (string | null)[];
+
+/** The screen, with `?comment=` kept in state as the route keeps it in the URL. */
+function Selecting(props: { document: DocumentRecord; role: Role | null; initial: string | null }) {
+  const [selected, setSelected] = useState(props.initial);
+  return (
+    <DocumentScreen
+      db={db}
+      content={fake.manager}
+      outdated={outdated}
+      userId={userId}
+      document={props.document}
+      role={props.role}
+      syncNow={syncNow}
+      selectedThread={selected}
+      onSelectThread={(id) => {
+        selections.push(id);
+        setSelected(id);
+      }}
+    />
   );
+}
+
+function renderScreen(
+  document: DocumentRecord,
+  role: Role | null = 'owner',
+  selected: string | null = null,
+) {
+  store = createUiStore();
+  selections = [];
+  const ui = (nextRole: Role | null) => (
+    <UiStoreProvider store={store}>
+      <Selecting document={document} role={nextRole} initial={selected} />
+    </UiStoreProvider>
+  );
+  const view = render(ui(role));
+  return { ...view, setRole: (next: Role | null) => view.rerender(ui(next)) };
 }
 
 /** Writes a paragraph to a document's stored content, as another session would. */
@@ -376,10 +408,24 @@ test('an owner gets the formatting toolbar', async () => {
   });
 });
 
-test.each(['viewer', 'commenter'] as const)('a %s gets no formatting toolbar', async (role) => {
+test('a viewer gets no formatting toolbar', async () => {
   const document = await putDocument(db);
-  await openEditable(document, role);
+  await openEditable(document, 'viewer');
   expect(toolbar()).toBeNull();
+});
+
+/** The toolbar's controls: with only Comment for those who may comment but not edit. */
+const controls = () =>
+  [...(toolbar()?.querySelectorAll('button') ?? [])].map((control) =>
+    control.getAttribute('aria-label'),
+  );
+
+test('a commenter gets no formatting, only Comment', async () => {
+  const document = await putDocument(db);
+  await openEditable(document, 'commenter');
+  await waitFor(() => {
+    expect(controls()).toEqual(['Comment']);
+  });
 });
 
 test('an outdated app gets no formatting toolbar', async () => {
@@ -392,7 +438,7 @@ test('an outdated app gets no formatting toolbar', async () => {
     outdated.report(CONTENT_SCHEMA_VERSION + 1);
   });
   await waitFor(() => {
-    expect(toolbar()).toBeNull();
+    expect(controls()).toEqual(['Comment']);
   });
 });
 
@@ -406,7 +452,9 @@ test('content this app cannot read gets no formatting toolbar', async () => {
   await waitFor(() => {
     expect(bannerTexts()).toEqual([`${OUTDATED}Update`]);
   });
-  expect(toolbar()).toBeNull();
+  await waitFor(() => {
+    expect(controls()).toEqual(['Comment']);
+  });
 });
 
 const CHANGES_REJECTED = "Some of your changes weren't savedDetails";
@@ -466,18 +514,31 @@ test('a conflict an old version of the app left has no banner', async () => {
 describe('comments', () => {
   const READ_WRITE: ConnectionState = { ...READ_ONLY, readOnly: false };
 
-  /** Opens a document with a thread on "brave new". */
-  async function openCommented(role: Role) {
-    const document = await putDocument(db);
+  /** Opens a document with a thread on "brave new", and any more `setUp` adds. */
+  async function openCommented(
+    role: Role,
+    {
+      selected = null,
+      setUp = () => undefined,
+      overrides = {},
+    }: {
+      selected?: string | null;
+      setUp?: (other: ReturnType<typeof device>) => void;
+      overrides?: Partial<DocumentRecord>;
+    } = {},
+  ) {
+    const document = await putDocument(db, overrides);
     const other = device({ content: '<p>Hello brave new world</p>' });
     other.comment('brave new');
+    setUp(other);
     for (const kind of ['content', 'comments'] as const) {
       const session = openContentSession(db, document.id, kind);
       await session.loaded;
       Y.applyUpdate(session.doc, Y.encodeStateAsUpdate(other[kind]));
       session.close();
     }
-    renderScreen(document, role);
+    other.destroy();
+    const view = renderScreen(document, role, selected);
     const area = await screen.findByRole('textbox', { name: document.title });
     await waitFor(() => {
       expect(area.textContent).toBe('Hello brave new world');
@@ -486,8 +547,275 @@ describe('comments', () => {
     await lease.comments.session.loaded;
     // Let the screen hear that they loaded.
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
-    return { document, lease };
+    return { document, lease, area, view };
   }
+
+  /** The page's editor: Tiptap keeps it on its element. */
+  const currentEditor = (): Editor => {
+    const dom = window.document.querySelector<HTMLElement & { editor?: Editor }>('.ProseMirror');
+    if (dom?.editor === undefined) throw new Error('no editor');
+    return dom.editor;
+  };
+  const commentsButton = () => screen.getByRole('button', { name: /^Comments, \d+ open$/ });
+  const openPanel = () => {
+    fireEvent.click(commentsButton());
+    return screen.getByRole('complementary', { name: 'Comments' });
+  };
+  const toolbarNames = () =>
+    within(toolbar() ?? document.body)
+      .getAllByRole('button')
+      .map((control) => control.getAttribute('aria-label'));
+
+  test('a viewer gets no toolbar, and threads without controls', async () => {
+    await openCommented('viewer');
+    expect(toolbar()).toBeNull();
+    const panel = openPanel();
+    expect(within(panel).getAllByRole('article')).toHaveLength(1);
+    expect(within(panel).queryByRole('textbox')).toBeNull();
+    expect(within(panel).queryByRole('button', { name: 'Resolve' })).toBeNull();
+  });
+
+  test('a commenter gets a toolbar with only Comment', async () => {
+    await openCommented('commenter');
+    await waitFor(() => {
+      expect(toolbarNames()).toEqual(['Comment']);
+    });
+  });
+
+  test('an editor gets the full toolbar with Comment', async () => {
+    await openCommented('editor');
+    await waitFor(() => {
+      expect(toolbarNames()).toContain('Comment');
+    });
+    expect(toolbarNames()).toContain('Bold');
+  });
+
+  test('an editor with an outdated app may still comment', async () => {
+    await openCommented('editor');
+    act(() => {
+      outdated.report(CONTENT_SCHEMA_VERSION + 1);
+    });
+    await waitFor(() => {
+      expect(toolbarNames()).toEqual(['Comment']);
+    });
+  });
+
+  test('the header counts open threads', async () => {
+    await openCommented('viewer');
+    expect(commentsButton().getAttribute('aria-label')).toBe('Comments, 1 open');
+  });
+
+  test('after a contentError: no highlights, Comment disabled, threads listed, none detached, replies work', async () => {
+    const document = await putDocument(db);
+    const other = device({ content: '<p>Hello brave new world</p>' });
+    other.comment('brave new');
+    for (const kind of ['content', 'comments'] as const) {
+      const session = openContentSession(db, document.id, kind);
+      await session.loaded;
+      Y.applyUpdate(session.doc, Y.encodeStateAsUpdate(other[kind]));
+      if (kind === 'content') {
+        session.doc.getXmlFragment(CONTENT_FIELD).insert(0, [new Y.XmlElement('callout')]);
+      }
+      session.close();
+    }
+    other.destroy();
+    renderScreen(document, 'editor');
+    await waitFor(() => {
+      expect(bannerTexts()).toEqual([`${OUTDATED}Update`]);
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    await waitFor(() => {
+      expect(toolbarNames()).toEqual(['Comment']);
+    });
+    expect(screen.getByRole('button', { name: 'Comment' }).getAttribute('aria-disabled')).toBe(
+      'true',
+    );
+    expect(window.document.querySelector('.comment-highlight')).toBeNull();
+    const panel = openPanel();
+    expect(within(panel).getAllByRole('article')).toHaveLength(1);
+    expect(
+      within(panel).queryByRole('region', { name: 'Text no longer in the document' }),
+    ).toBeNull();
+    fireEvent.change(within(panel).getByRole('textbox', { name: 'Reply' }), {
+      target: { value: 'Still works' },
+    });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Reply' }));
+    expect(await within(panel).findByText('Still works')).toBeDefined();
+  });
+
+  test('a trashed document shows threads to its owner without controls', async () => {
+    await openCommented('owner', { overrides: { deletedAt: '2026-12-01T00:00:00.000Z' } });
+    const panel = openPanel();
+    expect(within(panel).getAllByRole('article')).toHaveLength(1);
+    expect(within(panel).queryByRole('textbox')).toBeNull();
+    expect(within(panel).queryByRole('button', { name: 'Resolve' })).toBeNull();
+  });
+
+  test('selecting a thread puts it in ?comment=', async () => {
+    await openCommented('commenter');
+    const panel = openPanel();
+    fireEvent.click(within(panel).getByText('About brave new'));
+    expect(selections).toEqual(['thread']);
+    expect(within(panel).getByRole('article').hasAttribute('data-selected')).toBe(true);
+  });
+
+  test('opening ?comment= opens the panel and scrolls to the thread', async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    await openCommented('commenter', { selected: 'thread' });
+    const panel = await screen.findByRole('complementary', { name: 'Comments' });
+    const thread = within(panel).getByRole('article');
+    expect(thread.hasAttribute('data-selected')).toBe(true);
+    await waitFor(() => {
+      expect(scroll.mock.contexts).toContain(thread);
+    });
+  });
+
+  test('on a phone, ?comment= opens the sheet', async () => {
+    installMatchMedia(false, 375);
+    Element.prototype.scrollIntoView = vi.fn();
+    await openCommented('commenter', { selected: 'thread' });
+    const sheet = await screen.findByRole('complementary', { name: 'Comments' });
+    expect(sheet.closest('dialog')).not.toBeNull();
+  });
+
+  test('an unknown ?comment= is kept while syncing, then dropped once comments have synced', async () => {
+    const { document } = await openCommented('commenter', { selected: 'nope' });
+    expect(selections).toEqual([]);
+    setState(document.id, { ...READ_WRITE, synced: false });
+    expect(selections).toEqual([]);
+    setState(document.id, READ_WRITE);
+    await waitFor(() => {
+      expect(selections).toEqual([null]);
+    });
+  });
+
+  test('clicking overlapping highlights selects the shortest', async () => {
+    await openCommented('commenter', {
+      setUp: (other) => {
+        other.comment('new', 'short');
+      },
+    });
+    const highlight = await waitFor(() => {
+      const found = [...window.document.querySelectorAll('.comment-highlight')].find(
+        (span) => span.textContent === 'new',
+      );
+      if (found === undefined) throw new Error('no highlight on "new"');
+      return found;
+    });
+    fireEvent.click(highlight);
+    expect(selections).toEqual(['short']);
+  });
+
+  test('Ctrl+Alt+M opens the composer on the selection; on a caret in a highlight it moves focus to its thread', async () => {
+    const { lease, area } = await openCommented('commenter');
+    void lease;
+    const editor = currentEditor();
+    act(() => {
+      editor.commands.setTextSelection({ from: 1, to: 6 });
+    });
+    fireEvent.keyDown(area, { key: 'µ', code: 'KeyM', ctrlKey: true, altKey: true });
+    const composer = await screen.findByRole('textbox', { name: 'Comment' });
+    expect(screen.getByText('“Hello”')).toBeDefined();
+    fireEvent.keyDown(composer, { key: 'Escape' });
+    expect(screen.queryByRole('textbox', { name: 'Comment' })).toBeNull();
+    act(() => {
+      editor.commands.setTextSelection(9);
+    });
+    fireEvent.keyDown(area, { key: 'µ', code: 'KeyM', ctrlKey: true, altKey: true });
+    await waitFor(() => {
+      expect(window.document.activeElement?.getAttribute('data-thread-id')).toBe('thread');
+    });
+    expect(selections).toContain('thread');
+  });
+
+  test('posting focuses the new thread and announces it', async () => {
+    const { area } = await openCommented('commenter');
+    const editor = currentEditor();
+    act(() => {
+      editor.commands.setTextSelection({ from: 1, to: 6 });
+    });
+    fireEvent.keyDown(area, { key: 'm', code: 'KeyM', metaKey: true, altKey: true });
+    const composer = await screen.findByRole('textbox', { name: 'Comment' });
+    // Saving isn't what this test is about, and reading a saved comments update back from
+    // fake-indexeddb under jsdom fails inside y-dexie (its row comes back as a plain object).
+    vi.spyOn(db.table('$contents.doc_updates'), 'add').mockResolvedValue(1);
+    fireEvent.change(composer, { target: { value: 'Why hello?' } });
+    fireEvent.keyDown(composer, { key: 'Enter', ctrlKey: true });
+    await waitFor(() => {
+      expect(window.document.activeElement?.getAttribute('aria-label')).toBe(' on “Hello”');
+    });
+    expect(await screen.findByText('Comment posted')).toBeDefined();
+    expect(screen.queryByRole('textbox', { name: 'Comment' })).toBeNull();
+  });
+
+  test('deleting a thread’s last comment focuses the next thread', async () => {
+    const { lease } = await openCommented('commenter');
+    act(() => {
+      for (const [id, quote] of [
+        ['mine', 'Hello'],
+        ['next', 'world'],
+      ]) {
+        createThread(lease.comments.session.doc, {
+          id: id ?? '',
+          commentId: `${id}-1`,
+          authorId: userId,
+          body: `Mine on ${quote}`,
+          anchor: [1, 0, 1],
+          quote: quote ?? '',
+        });
+      }
+    });
+    const panel = openPanel();
+    const mine = within(panel).getByText('Mine on Hello').closest('article');
+    if (!(mine instanceof HTMLElement)) throw new Error('no thread');
+    fireEvent.click(within(mine).getByRole('button', { name: 'More for this comment' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
+    act(() => {
+      within(mine).getByRole('button', { name: 'More for this comment' }).focus();
+    });
+    fireEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete' }),
+    );
+    await waitFor(() => {
+      expect(readThreads(lease.comments.session.doc).map(({ id }) => id)).not.toContain('mine');
+    });
+    await waitFor(() => {
+      expect(window.document.activeElement?.closest('article')?.textContent).toContain(
+        'Mine on world',
+      );
+    });
+  });
+
+  test('a draft survives the margin turning into the panel, and is gone after leaving the document', async () => {
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
+    const { view } = await openCommented('commenter');
+    const margin = await screen.findByRole('complementary', { name: 'Comments' });
+    expect(margin.classList.contains('comments-margin')).toBe(true);
+    fireEvent.change(within(margin).getByRole('textbox', { name: 'Reply' }), {
+      target: { value: 'Half a reply' },
+    });
+    fireEvent.click(commentsButton());
+    const panel = screen.getByRole('complementary', { name: 'Comments' });
+    expect(panel.classList.contains('comments-panel')).toBe(true);
+    expect(within(panel).getByRole<HTMLTextAreaElement>('textbox', { name: 'Reply' }).value).toBe(
+      'Half a reply',
+    );
+    view.unmount();
+    expect(store.getState().comments.drafts).toEqual({});
+    width.mockRestore();
+  });
+
+  test('a commenter made a viewer loses the controls, and their draft stays until they leave', async () => {
+    const { view } = await openCommented('commenter');
+    const panel = openPanel();
+    fireEvent.change(within(panel).getByRole('textbox', { name: 'Reply' }), {
+      target: { value: 'Kept' },
+    });
+    view.setRole('viewer');
+    expect(within(panel).queryByRole('textbox')).toBeNull();
+    expect(store.getState().comments.drafts).toEqual({ 'reply:thread': 'Kept' });
+  });
 
   test('a failed save of comments shows the same banner', async () => {
     const { document, lease } = await openCommented('commenter');

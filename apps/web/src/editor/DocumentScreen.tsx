@@ -2,7 +2,16 @@ import type { Role, Uuid } from '@coauthor/shared';
 import type { DocumentRecord, LocalDatabase } from '@coauthor/sync';
 import { useNavigate } from '@tanstack/react-router';
 import type { Editor } from '@tiptap/react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { HighlightView } from '@coauthor/editor/comments';
+import { arrangeThreads } from '../comments/arrange-threads';
+import { commentRights } from '../comments/comment-rights';
+import { CommentsArea } from '../comments/CommentsArea';
+import { CommentsButton } from '../comments/CommentsButton';
+import { draftFromSelection, draftPlace } from '../comments/start-comment';
+import { useCommentPeople } from '../comments/use-comment-people';
+import { usePlacements } from '../comments/use-placements';
+import { useThreads } from '../comments/use-threads';
 import type { ConnectionState } from '../content/connection-state';
 import type { ContentManager } from '../content/content-manager';
 import { useIsOutdated, type OutdatedStore } from '../content/outdated-store';
@@ -48,6 +57,8 @@ export function DocumentScreen({
   document,
   role,
   syncNow,
+  selectedThread = null,
+  onSelectThread = () => undefined,
 }: {
   db: LocalDatabase;
   content: ContentManager;
@@ -58,6 +69,9 @@ export function DocumentScreen({
   role: Role | null;
   /** Asks for a metadata sync now. */
   syncNow: () => void;
+  /** The selected comment thread, `?comment=`. */
+  selectedThread?: string | null;
+  onSelectThread?: (threadId: string | null) => void;
 }) {
   const lease = useContentLease(content, document.id, userId);
   const { comments, connection, setOnServer } = lease;
@@ -118,8 +132,65 @@ export function DocumentScreen({
     setContentError(true);
   }, []);
 
+  // Comments (comments design, 4.10c).
+  const screenRef = useRef<HTMLDivElement>(null);
+  const commentsButtonRef = useRef<HTMLButtonElement>(null);
+  const panelOpen = useUiStore((state) => state.comments.panelOpen);
+  const composer = useUiStore((state) => state.comments.composer);
+  const setComments = useUiStore((state) => state.setComments);
+  const resetComments = useUiStore((state) => state.resetComments);
+  // Unposted text goes with the document (comments design, "A thread").
+  useEffect(() => resetComments, [resetComments]);
+  const commentsLoaded = comments.status === 'loaded' && comments.doc !== null;
+  const threads = useThreads(commentsLoaded ? comments.doc : null);
+  const placements = usePlacements(editor);
+  const arranged = useMemo(
+    () => arrangeThreads({ threads, placements, contentError }),
+    [threads, placements, contentError],
+  );
+  const authors = useMemo(
+    () => threads.flatMap((thread) => thread.comments.map(({ authorId }) => authorId)),
+    [threads],
+  );
+  const commentPeople = useCommentPeople(db, authors);
+  const rights = commentRights({
+    role,
+    trashed,
+    userId,
+    comments: { status: comments.status, connection: comments.connection },
+  });
+  const preview = composer !== null && editor !== null ? draftPlace(editor.state, composer) : null;
+  const previewFrom = preview?.from ?? null;
+  const previewTo = preview?.to ?? null;
+  const highlights = useMemo<HighlightView>(
+    () => ({
+      // After a content error positions can't be trusted: no highlights (comments design).
+      shown: new Set(contentError ? [] : arranged.open.map(({ id }) => id)),
+      selected: selectedThread,
+      preview:
+        previewFrom === null || previewTo === null ? null : { from: previewFrom, to: previewTo },
+    }),
+    [contentError, arranged.open, selectedThread, previewFrom, previewTo],
+  );
+  // A thread that isn't here is dropped from the URL, but only once comments have synced: until
+  // then it may still be on its way.
+  const commentsSynced =
+    commentsLoaded && comments.connection.kind === 'connected' && comments.connection.synced;
+  const selectedMissing =
+    selectedThread !== null && !threads.some(({ id }) => id === selectedThread);
+  useEffect(() => {
+    if (commentsSynced && selectedMissing) onSelectThread(null);
+  }, [commentsSynced, selectedMissing, onSelectThread]);
+  const unresolved = arranged.open.length + arranged.detached.length + arranged.waiting.length;
+  const startComment = () => {
+    if (editor === null) return;
+    const draft = draftFromSelection(editor.state);
+    if (draft !== null) setComments({ composer: draft });
+  };
+  const announceComments = announce;
+
   return (
-    <div className="document-screen">
+    <div ref={screenRef} className="document-screen">
       <DocumentHeader>
         <TitleField
           db={db}
@@ -139,6 +210,16 @@ export function DocumentScreen({
         />
         {lease.presence !== null && (
           <PresenceAvatars presence={lease.presence} ownUserId={userId} people={people} />
+        )}
+        {commentsLoaded && (
+          <CommentsButton
+            ref={commentsButtonRef}
+            count={unresolved}
+            open={panelOpen}
+            onToggle={() => {
+              setComments({ panelOpen: !panelOpen });
+            }}
+          />
         )}
         <ShareButton
           documentId={document.id}
@@ -170,34 +251,62 @@ export function DocumentScreen({
             {failure}
           </p>
         )}
-        {/* Only for people who can edit now (formatting toolbar design). */}
-        {rules.contentEditable && editor !== null && lease.content.status === 'loaded' && (
-          <Toolbar editor={editor} />
-        )}
-        <article className="document-page" aria-busy={lease.content.status === 'loading'}>
-          {lease.content.status === 'loading' && (
-            <div className="document-skeleton" aria-hidden>
-              {SKELETON_WIDTHS.map((width, index) => (
-                <span key={index} style={{ width }} />
-              ))}
-            </div>
-          )}
-          {lease.content.status === 'failed' && (
-            <p>This document couldn&apos;t be opened on this device. Reload to try again.</p>
-          )}
-          {lease.content.status === 'loaded' && (
-            <ContentEditor
-              doc={lease.content.doc}
-              editable={rules.contentEditable}
-              label={title}
-              onContentError={onContentError}
-              onReady={setEditor}
-              {...(lease.presence === null ? {} : { presence: lease.presence })}
-              describe={describe}
-              {...(comments.doc === null ? {} : { comments: comments.doc })}
+        {/* For people who can edit now (formatting toolbar design), or only Comment for people
+            who may comment (comments design, 4.10c). */}
+        {(rules.contentEditable || rights.write) &&
+          editor !== null &&
+          lease.content.status === 'loaded' && (
+            <Toolbar
+              editor={editor}
+              comment={rights.write ? { onComment: startComment, blocked: contentError } : null}
+              commentOnly={!rules.contentEditable}
             />
           )}
-        </article>
+        <div className="document-columns">
+          <article className="document-page" aria-busy={lease.content.status === 'loading'}>
+            {lease.content.status === 'loading' && (
+              <div className="document-skeleton" aria-hidden>
+                {SKELETON_WIDTHS.map((width, index) => (
+                  <span key={index} style={{ width }} />
+                ))}
+              </div>
+            )}
+            {lease.content.status === 'failed' && (
+              <p>This document couldn&apos;t be opened on this device. Reload to try again.</p>
+            )}
+            {lease.content.status === 'loaded' && (
+              <ContentEditor
+                doc={lease.content.doc}
+                editable={rules.contentEditable}
+                label={title}
+                onContentError={onContentError}
+                onReady={setEditor}
+                {...(lease.presence === null ? {} : { presence: lease.presence })}
+                describe={describe}
+                {...(comments.doc === null ? {} : { comments: comments.doc, highlights })}
+              />
+            )}
+          </article>
+          {commentsLoaded &&
+            comments.doc !== null &&
+            editor !== null &&
+            lease.content.status === 'loaded' && (
+              <CommentsArea
+                editor={editor}
+                arranged={arranged}
+                selected={selectedThread}
+                onSelect={onSelectThread}
+                contentError={contentError}
+                pageArea={screenRef}
+                buttonRef={commentsButtonRef}
+                people={commentPeople}
+                rights={rights}
+                comments={comments.doc}
+                userId={userId}
+                announce={announceComments}
+              />
+            )}
+        </div>
       </div>
       {detailsOpen && (
         <NotSavedDialog
