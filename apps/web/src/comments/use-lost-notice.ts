@@ -74,8 +74,10 @@ export function useLostNotice(
     count: notice.count,
     undo: () => {
       setNotice(null);
+      // Back to the text: the button that was clicked goes with the notice.
       if (notice.cause === 'undo') editor.commands.redo();
       else editor.commands.undo();
+      editor.view.focus();
     },
     dismiss: () => {
       setNotice(null);

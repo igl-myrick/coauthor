@@ -1067,6 +1067,22 @@ describe('comments', () => {
       void area;
     });
 
+    test('a card someone else deletes the text of, with focus in it, leaves focus on the text', async () => {
+      await openCommented('commenter');
+      fireEvent.click(await highlightOn('brave new'));
+      const reply = await screen.findByRole('button', { name: 'Reply…' });
+      act(() => {
+        reply.focus();
+      });
+      act(() => {
+        currentEditor().commands.deleteRange({ from: 7, to: 16 });
+      });
+      await waitFor(() => {
+        expect(card()).toBeNull();
+      });
+      expect(window.document.activeElement).toBe(currentEditor().view.dom);
+    });
+
     test('a drag across a highlight opens no card', async () => {
       await openCommented('commenter');
       act(() => {
@@ -1105,6 +1121,8 @@ describe('comments', () => {
         expect(status.textContent).toBe('');
       });
       expect(await highlightOn('brave new')).toBeDefined();
+      // Back to typing: the button that had focus has gone.
+      expect(window.document.activeElement).toBe(currentEditor().view.dom);
     });
 
     test('a commenter, who can’t change the text, has no notice', async () => {

@@ -164,12 +164,15 @@ export const CommentsArea = memo(function CommentsArea({
   // A card's thread whose text goes (someone deleted it) closes the card. Focus moves only if it
   // was in the card, to the text.
   const carded = useRef<string | null>(null);
+  const focusInCard = useRef(false);
   useEffect(() => {
     const was = carded.current;
     carded.current = mode === 'card' && composer === null ? placedSelected : null;
     if (was === null || was !== selected || placedSelected === selected) return;
     if (!arranged.detached.some(({ id }) => id === was)) return;
-    const inCard = document.activeElement?.closest('.thread-card') != null;
+    // The card has gone by now, and focus with it: it was in the card if it was last there.
+    const lost = document.activeElement === null || document.activeElement === document.body;
+    const inCard = lost && focusInCard.current;
     onSelect(null);
     if (inCard) focusText(editor);
   });
@@ -185,6 +188,7 @@ export const CommentsArea = memo(function CommentsArea({
       const thread = (event.target as Element | null)?.closest?.('article[data-thread-id]');
       focusedThread.current =
         thread instanceof HTMLElement ? (thread.dataset['threadId'] ?? null) : null;
+      focusInCard.current = (event.target as Element | null)?.closest?.('.thread-card') != null;
     };
     document.addEventListener('focusin', onFocusIn);
     return () => {
@@ -307,22 +311,20 @@ export const CommentsArea = memo(function CommentsArea({
   if (mode === 'card') {
     const thread =
       composer === null ? arranged.open.find(({ id }) => id === placedSelected) : undefined;
-    const placement =
-      thread === undefined ? undefined : threadPlacements(editor.state).get(thread.id);
-    const place =
-      composer !== null
-        ? draftPlace(editor.state, composer)
-        : placement?.status === 'placed'
-          ? placement
-          : null;
-    if (place === null) return null;
+    // Where its text is now, each time the card is placed: edits move it without a new render.
+    const where = (): { from: number; to: number } | null => {
+      if (composer !== null) return draftPlace(editor.state, composer);
+      const placement =
+        thread === undefined ? undefined : threadPlacements(editor.state).get(thread.id);
+      return placement?.status === 'placed' ? placement : null;
+    };
+    if (where() === null) return null;
     const draftKey = composer !== null ? 'new' : `reply:${thread?.id ?? ''}`;
     return (
       <ThreadCard
         key={composer !== null ? 'composer' : thread?.id}
         editor={editor}
-        from={place.from}
-        to={place.to}
+        at={where}
         holdsText={(drafts[draftKey] ?? '').trim() !== ''}
         onClose={(how) => {
           if (composer !== null) setComments({ composer: null });

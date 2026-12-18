@@ -64,12 +64,16 @@ function setup({
     if (offsetWidth) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', offsetWidth);
     if (offsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', offsetHeight);
   });
-  const range = on.find('brave');
   const onClose = vi.fn();
   render(
     <>
       <button type="button">Elsewhere</button>
-      <ThreadCard editor={on.editor} {...range} holdsText={holdsText} onClose={onClose}>
+      <ThreadCard
+        editor={on.editor}
+        at={() => on.find('brave')}
+        holdsText={holdsText}
+        onClose={onClose}
+      >
         <button type="button">Inside</button>
       </ThreadCard>
     </>,
@@ -124,6 +128,24 @@ test('follows its text when an edit above moves it', async () => {
   });
   await nextFrame();
   expect(card.style.top).toBe('318px');
+});
+
+test('follows its text by where it is now, not where it was when the card opened', async () => {
+  const { card, on } = setup();
+  // Each position 10 px further down the window.
+  vi.spyOn(on.editor.view, 'coordsAtPos').mockImplementation((pos) => ({
+    top: pos * 10,
+    bottom: pos * 10 + 20,
+    left: 120,
+    right: 120,
+  }));
+  act(() => {
+    on.editor.commands.insertContentAt(0, '<p>One</p><p>Two</p>');
+  });
+  await nextFrame();
+  const end = on.find('brave').to;
+  // Below the end of "brave", where it is now: + 20 + 8 − 50.
+  expect(card.style.top).toBe(`${String(end * 10 + 20 + 8 - 50)}px`);
 });
 
 test('closes on Escape, an outside click, and Tab out', () => {

@@ -15,16 +15,17 @@ const GAP = 8;
  */
 export function ThreadCard({
   editor,
-  from,
-  to,
+  at,
   holdsText,
   onClose,
   children,
 }: {
   editor: Editor;
-  /** The text it is beside: a thread's placement, or the composer's. */
-  from: number;
-  to: number;
+  /**
+   * Where the text it is beside is now: a thread's placement, or the composer's. Read each time
+   * the card is placed, since edits move the text without the card being drawn again.
+   */
+  at: () => { from: number; to: number } | null;
   /** Unposted text inside: then nothing but posting or cancelling closes it. */
   holdsText: boolean;
   onClose: (how: 'escape' | 'outside' | 'tab') => void;
@@ -32,12 +33,14 @@ export function ThreadCard({
 }) {
   const cardRef = useRef<HTMLDivElement>(null);
   const close = useRef({ holdsText, onClose });
+  const where = useRef(at);
   useEffect(() => {
     close.current = { holdsText, onClose };
+    where.current = at;
   });
 
   useLayoutEffect(() => {
-    if (cardRef.current !== null) place(cardRef.current, editor, from, to);
+    if (cardRef.current !== null) place(cardRef.current, editor, at());
   });
 
   // Text moves as people type, and the card grows as they write: place it again, once a frame.
@@ -48,7 +51,7 @@ export function ThreadCard({
     const again = () => {
       frame ??= requestAnimationFrame(() => {
         frame = null;
-        place(card, editor, from, to);
+        place(card, editor, where.current());
       });
     };
     editor.on('transaction', again);
@@ -62,7 +65,7 @@ export function ThreadCard({
       window.removeEventListener('resize', again);
       if (frame !== null) cancelAnimationFrame(frame);
     };
-  }, [editor, from, to]);
+  }, [editor]);
 
   // A click anywhere else, but not on a highlight: the page opens that thread instead.
   useEffect(() => {
@@ -102,16 +105,21 @@ export function ThreadCard({
 }
 
 /** Puts the card below its text, or above where there is no room, within the text's width. */
-function place(card: HTMLElement, editor: Editor, from: number, to: number): void {
+function place(
+  card: HTMLElement,
+  editor: Editor,
+  range: { from: number; to: number } | null,
+): void {
   const parent = card.parentElement;
-  if (parent === null || editor.isDestroyed) return;
+  if (parent === null || range === null || editor.isDestroyed) return;
+  const { from, to } = range;
   let start: { top: number; left: number };
   let end: { bottom: number };
   try {
     start = editor.view.coordsAtPos(from);
     end = editor.view.coordsAtPos(to);
   } catch {
-    // Positions from before an edit that shortened the document: placed on the next frame.
+    // Positions outside the document while an edit is applied: placed on the next frame.
     return;
   }
   const origin = parent.getBoundingClientRect();
