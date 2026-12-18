@@ -114,5 +114,8 @@ A conversation attached to a span of a document's content; it can be resolved.
 An open thread whose text is no longer in the document.
 _Avoid_: orphaned
 
+**Lost**:
+How the app names detached threads to people: the Lost view in the Comments panel, and "Thread moved to Lost". Code and docs say detached thread.
+
 **Comment**:
 One message in a thread. Deleting a comment and account deletion are the only senses in which "delete" is used; documents are trashed or purged.

@@ -7,7 +7,7 @@ import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state';
 import type { StepMap } from '@tiptap/pm/transform';
 import type { EditorView } from '@tiptap/pm/view';
-import { ySyncPluginKey } from '@tiptap/y-tiptap';
+import { ySyncPluginKey, yUndoPluginKey } from '@tiptap/y-tiptap';
 import * as Y from 'yjs';
 import {
   readLetters,
@@ -146,6 +146,24 @@ function contentOf(state: EditorState): { doc: Y.Doc; fragment: Y.XmlFragment } 
   return sync?.doc === undefined || sync.type === undefined
     ? null
     : { doc: sync.doc, fragment: sync.type };
+}
+
+/**
+ * Who changed the document in `transaction` (4.10f): this person's own edit, their undo or redo,
+ * or others' edits arriving; null when it didn't change. `state` is the editor's while the
+ * transaction is handled, when the undo manager still says which way it is going.
+ */
+export function editOrigin(
+  transaction: Transaction,
+  state: EditorState,
+): 'own' | 'undo' | 'redo' | 'others' | null {
+  if (!transaction.docChanged) return null;
+  const synced = transaction.getMeta(ySyncPluginKey) as
+    { isChangeOrigin?: boolean; isUndoRedoOperation?: boolean } | undefined;
+  if (synced?.isChangeOrigin !== true) return 'own';
+  if (synced.isUndoRedoOperation !== true) return 'others';
+  const undo = yUndoPluginKey.getState(state) as { undoManager?: Y.UndoManager } | undefined;
+  return undo?.undoManager?.redoing === true ? 'redo' : 'undo';
 }
 
 function isFromContent(transaction: Transaction): boolean {

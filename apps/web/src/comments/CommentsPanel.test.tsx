@@ -9,6 +9,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { useRef, useState } from 'react';
 import { expect, test, vi } from 'vitest';
 import * as Y from 'yjs';
+import { createPreferencesStore, PreferencesStoreContext } from '../preferences-store';
 import { createUiStore, UiStoreContext } from '../ui-store';
 import { arrangeThreads } from './arrange-threads';
 import { commentRights } from './comment-rights';
@@ -17,7 +18,8 @@ import { CommentsPanel } from './CommentsPanel';
 
 const me = '00000000-0000-7000-8000-00000000000a' as Uuid;
 
-function threads(arrived = false) {
+/** The threads; with `lost` false, the detached and waiting ones are on the page too. */
+function threads(arrived = false, lost = true) {
   const doc = new Y.Doc();
   const add = (id: string, quote: string) => {
     createThread(doc, {
@@ -41,8 +43,8 @@ function threads(arrived = false) {
     ['new', { status: 'placed', from: 1, to: 4 }],
     ['late', { status: 'placed', from: 50, to: 55 }],
     ['early', { status: 'placed', from: 5, to: 9 }],
-    ['gone', { status: 'detached' }],
-    ['wait', { status: 'waiting' }],
+    ['gone', lost ? { status: 'detached' } : { status: 'placed', from: 60, to: 64 }],
+    ['wait', lost ? { status: 'waiting' } : { status: 'placed', from: 70, to: 74 }],
   ]);
   return {
     doc,
@@ -50,61 +52,96 @@ function threads(arrived = false) {
   };
 }
 
-function Harness({ variant, arrived = false }: { variant: 'panel' | 'sheet'; arrived?: boolean }) {
+function Harness({
+  variant,
+  arrived = false,
+  only = null,
+  onShowAll = () => undefined,
+  lost = true,
+}: {
+  variant: 'panel' | 'sheet';
+  arrived?: boolean;
+  lost?: boolean;
+  only?: string | null;
+  onShowAll?: () => void;
+}) {
   const [open, setOpen] = useState(true);
   const button = useRef<HTMLButtonElement>(null);
-  const { doc, arranged } = threads(arrived);
+  const { doc, arranged } = threads(arrived, lost);
   return (
-    <UiStoreContext value={store}>
-      <CommentsButton
-        ref={button}
-        count={arranged.open.length}
-        open={open}
-        onToggle={() => {
-          setOpen(!open);
-        }}
-      />
-      <button type="button">Behind</button>
-      {open && (
-        <CommentsPanel
-          variant={variant}
-          arranged={arranged}
-          composer={null}
-          people={new Map()}
-          rights={commentRights({
-            role: 'editor',
-            trashed: false,
-            userId: me,
-            comments: {
-              status: 'loaded',
-              connection: { kind: 'connected', readOnly: false, synced: true, unsyncedChanges: 0 },
-            },
-          })}
-          comments={doc}
-          userId={me}
-          selected={null}
-          onSelect={() => undefined}
-          onLeave={() => undefined}
-          announce={() => undefined}
-          returnFocusTo={button}
-          onClose={() => {
-            setOpen(false);
+    <PreferencesStoreContext value={preferences}>
+      <UiStoreContext value={store}>
+        <CommentsButton
+          ref={button}
+          count={arranged.open.length}
+          open={open}
+          onToggle={() => {
+            setOpen(!open);
           }}
         />
-      )}
-    </UiStoreContext>
+        <button type="button">Behind</button>
+        {open && (
+          <CommentsPanel
+            variant={variant}
+            arranged={arranged}
+            composer={null}
+            people={new Map()}
+            rights={commentRights({
+              role: 'editor',
+              trashed: false,
+              userId: me,
+              comments: {
+                status: 'loaded',
+                connection: {
+                  kind: 'connected',
+                  readOnly: false,
+                  synced: true,
+                  unsyncedChanges: 0,
+                },
+              },
+            })}
+            comments={doc}
+            userId={me}
+            selected={null}
+            onSelect={() => undefined}
+            onLeave={() => undefined}
+            announce={() => undefined}
+            only={only}
+            onShowAll={onShowAll}
+            returnFocusTo={button}
+            onClose={() => {
+              setOpen(false);
+            }}
+          />
+        )}
+      </UiStoreContext>
+    </PreferencesStoreContext>
   );
 }
 
 let store = createUiStore();
-function setup(variant: 'panel' | 'sheet' = 'panel') {
+let preferences = createPreferencesStore();
+function setup(
+  variant: 'panel' | 'sheet' = 'panel',
+  props: { only?: string; onShowAll?: () => void; lost?: boolean } = {},
+) {
   store = createUiStore();
-  const view = render(<Harness variant={variant} />);
+  localStorage.clear();
+  preferences = createPreferencesStore();
+  const view = render(<Harness variant={variant} {...props} />);
   return Object.assign(screen.getByRole('complementary', { name: 'Comments' }), {
     arrive: () => {
-      view.rerender(<Harness variant={variant} arrived />);
+      view.rerender(<Harness variant={variant} {...props} arrived />);
     },
   });
+}
+
+/** Opens the first thread's reply field and gives its text box. */
+function openReply(region: HTMLElement): HTMLElement {
+  const button = within(region).getAllByRole('button', { name: 'Reply…' })[0];
+  if (button === undefined) throw new Error('no reply field');
+  fireEvent.click(button);
+  return within(region).getByRole('textbox', { name: 'Reply' });
 }
 
 const quotes = (region: HTMLElement) =>
@@ -112,20 +149,59 @@ const quotes = (region: HTMLElement) =>
     .getAllByRole('article')
     .map((article) => article.getAttribute('aria-label'));
 
-test('Open lists threads in document order, detached then waiting last', () => {
+test('the views are Open, Lost and Resolved', () => {
   const panel = setup();
-  expect(within(panel).getByRole('button', { name: 'Open' }).getAttribute('aria-pressed')).toBe(
+  const views = within(within(panel).getByRole('group', { name: 'Show' })).getAllByRole('button');
+  expect(views.map((view) => view.textContent)).toEqual(['Open', 'Lost', 'Resolved']);
+  expect(views.map((view) => view.getAttribute('aria-pressed'))).toEqual([
     'true',
-  );
-  expect(quotes(panel)).toEqual([
-    ' on “early text”',
-    ' on “later text”',
-    ' on “gone text”',
-    ' on “waiting text”',
+    'false',
+    'false',
   ]);
+});
+
+test('Open lists only threads on the page, in document order', () => {
+  const panel = setup();
+  expect(quotes(panel)).toEqual([' on “early text”', ' on “later text”']);
   expect(
-    within(panel).getByRole('region', { name: 'Waiting for this text to sync' }),
-  ).toBeDefined();
+    within(panel).queryByRole('region', { name: 'Text no longer in the document' }),
+  ).toBeNull();
+});
+
+test('Lost lists detached, then waiting threads, under their headings', () => {
+  const panel = setup();
+  fireEvent.click(within(panel).getByRole('button', { name: 'Lost' }));
+  expect(store.getState().comments.panelView).toBe('lost');
+  expect(quotes(panel)).toEqual([' on “gone text”', ' on “waiting text”']);
+  const headings = within(panel)
+    .getAllByRole('heading')
+    .map((heading) => heading.textContent);
+  expect(headings).toEqual(['Text no longer in the document', 'Waiting for this text to sync']);
+});
+
+test('with nothing lost, Lost says so', () => {
+  const panel = setup('panel', { lost: false });
+  fireEvent.click(within(panel).getByRole('button', { name: 'Lost' }));
+  expect(within(panel).queryAllByRole('article')).toEqual([]);
+  expect(within(panel).getByText('No lost threads')).toBeDefined();
+});
+
+test('Show all threads is a switch at the top of the panel', () => {
+  const panel = setup();
+  const toggle = within(panel).getByRole('switch', { name: 'Show all threads' });
+  expect((toggle as HTMLInputElement).checked).toBe(false);
+  fireEvent.click(toggle);
+  expect(preferences.getState().showAllThreads).toBe(true);
+  expect((toggle as HTMLInputElement).checked).toBe(true);
+});
+
+test('the sheet can show one thread, and All comments shows the rest', () => {
+  const onShowAll = vi.fn();
+  const sheet = setup('sheet', { only: 'late', onShowAll });
+  expect(quotes(sheet)).toEqual([' on “later text”']);
+  expect(within(sheet).queryByRole('group', { name: 'Show' })).toBeNull();
+  fireEvent.click(within(sheet).getByRole('button', { name: 'All comments' }));
+  expect(onShowAll).toHaveBeenCalled();
 });
 
 test('Resolved is the only place resolved threads show', () => {
@@ -166,13 +242,13 @@ test('Tab never reaches what is behind the sheet: it is a modal dialog', () => {
   expect(sheet.closest('dialog')?.getAttribute('aria-modal')).toBe('true');
 });
 
-test('Escape in a reply stays in the reply, and the sheet stays open', () => {
+test('Escape in a reply closes only the reply; the sheet stays open', () => {
   const sheet = setup('sheet');
-  const reply = within(sheet).getAllByRole('textbox', { name: 'Reply' })[0];
-  if (reply === undefined) throw new Error('no reply');
+  const reply = openReply(sheet);
   fireEvent.change(reply, { target: { value: 'Half' } });
   fireEvent.keyDown(reply, { key: 'Escape' });
   expect(screen.getByRole('complementary', { name: 'Comments' })).toBeDefined();
+  expect(within(sheet).queryByRole('textbox', { name: 'Reply' })).toBeNull();
 });
 
 test.each(['panel', 'sheet'] as const)(
@@ -181,8 +257,7 @@ test.each(['panel', 'sheet'] as const)(
     const region = setup(variant);
     const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
-    const reply = within(region).getAllByRole('textbox', { name: 'Reply' })[0];
-    if (reply === undefined) throw new Error('no reply');
+    const reply = openReply(region);
     act(() => {
       reply.focus();
     });

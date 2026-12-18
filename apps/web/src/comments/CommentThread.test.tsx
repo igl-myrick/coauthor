@@ -1,6 +1,6 @@
 import { addReply, createThread, readThreads, resolveThread } from '@coauthor/editor/comments';
 import type { Role, Uuid } from '@coauthor/shared';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, test, vi } from 'vitest';
 import * as Y from 'yjs';
 import type { AvatarPerson } from '../people/Avatar';
@@ -53,7 +53,7 @@ function setup({
     const thread = read();
     if (thread === undefined) throw new Error('no thread');
     return (
-      <UiStoreContext value={createUiStoreOnce()}>
+      <UiStoreContext value={store}>
         <CommentThread
           thread={thread}
           people={people}
@@ -70,9 +70,14 @@ function setup({
     );
   };
   const store = createUiStore();
-  const createUiStoreOnce = () => store;
   const view = render(ui());
-  return { doc, read, announce, onLeave, onSelect, rerender: () => view.rerender(ui()) };
+  return { doc, read, announce, onLeave, onSelect, store, rerender: () => view.rerender(ui()) };
+}
+
+/** Opens the reply field and gives its text box. */
+function openReply(): HTMLElement {
+  fireEvent.click(screen.getByRole('button', { name: 'Reply…' }));
+  return screen.getByRole('textbox', { name: 'Reply' });
 }
 
 test('is an article named by its author and quote', () => {
@@ -89,7 +94,7 @@ test('a viewer sees the thread without a single control', () => {
 
 test('a reply is added and announced', () => {
   const { read, announce, rerender } = setup({ me: ben });
-  fireEvent.change(screen.getByRole('textbox', { name: 'Reply' }), { target: { value: 'Yes' } });
+  fireEvent.change(openReply(), { target: { value: 'Yes' } });
   fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
   rerender();
   expect(read()?.comments.map(({ body }) => body)).toEqual(['Is this the word?', 'Yes']);
@@ -99,7 +104,7 @@ test('a reply is added and announced', () => {
 
 test('a reply to a resolved thread reopens it', () => {
   const { read } = setup({ me: ben, role: 'editor', resolved: true, kind: 'resolved' });
-  fireEvent.change(screen.getByRole('textbox', { name: 'Reply' }), { target: { value: 'More' } });
+  fireEvent.change(openReply(), { target: { value: 'More' } });
   fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
   expect(read()?.resolved).toBeNull();
 });
@@ -129,7 +134,7 @@ test('a detached thread shows its quote and can still be answered and resolved',
   setup({ kind: 'detached' });
   const thread = screen.getByRole('article');
   expect(within(thread).getByText('“brave”')).toBeDefined();
-  expect(within(thread).getByRole('textbox', { name: 'Reply' })).toBeDefined();
+  expect(within(thread).getByRole('button', { name: 'Reply…' })).toBeDefined();
   expect(within(thread).getByRole('button', { name: 'Resolve' })).toBeDefined();
 });
 
@@ -152,4 +157,57 @@ test('Escape inside leaves the thread; a click selects it', () => {
   expect(onLeave).toHaveBeenCalled();
   fireEvent.click(screen.getByText('Is this the word?'));
   expect(onSelect).toHaveBeenCalled();
+});
+
+test('the reply field opens into the composer, and Cancel closes it', () => {
+  const { store } = setup({ me: ben });
+  expect(screen.queryByRole('textbox')).toBeNull();
+  const field = screen.getByRole('button', { name: 'Reply…' });
+  fireEvent.click(field);
+  const text = screen.getByRole('textbox', { name: 'Reply' });
+  expect(document.activeElement).toBe(text);
+  fireEvent.change(text, { target: { value: 'Half' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(store.getState().comments.drafts['reply:t']).toBeUndefined();
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Reply…' }));
+});
+
+test('a reply being written stays open', () => {
+  const { store, rerender } = setup({ me: ben });
+  act(() => {
+    store.getState().setDraft('reply:t', 'Started elsewhere');
+  });
+  rerender();
+  expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Reply' }).value).toBe(
+    'Started elsewhere',
+  );
+});
+
+test('Escape in the reply closes it and keeps focus in the thread', () => {
+  const { onLeave } = setup({ me: ben });
+  const text = openReply();
+  fireEvent.keyDown(text, { key: 'Escape' });
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(onLeave).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Reply…' }));
+});
+
+test('posting a reply closes the field and keeps focus in the thread', () => {
+  const { rerender } = setup({ me: ben });
+  fireEvent.change(openReply(), { target: { value: 'Yes' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
+  rerender();
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Reply…' }));
+});
+
+test('a reply of only spaces counts as empty: the field stays closed', () => {
+  const { store, rerender } = setup({ me: ben });
+  act(() => {
+    store.getState().setDraft('reply:t', '   ');
+  });
+  rerender();
+  expect(screen.queryByRole('textbox', { name: 'Reply' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Reply…' })).toBeDefined();
 });

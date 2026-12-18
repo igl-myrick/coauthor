@@ -119,6 +119,14 @@ class Tracker {
   }
 }
 
+/** Threads placed in `before` and detached in `after`: their text is gone (4.10f). */
+export function newlyDetached(before: Placements, after: Placements): string[] {
+  if (before === after) return [];
+  return [...after]
+    .filter(([id, place]) => place.status === 'detached' && before.get(id)?.status === 'placed')
+    .map(([id]) => id);
+}
+
 function mapPlacements(placements: Placements, mapping: Mapping): Placements {
   const mapped = new Map<string, Placement>();
   for (const [id, place] of placements) {

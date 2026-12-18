@@ -97,6 +97,9 @@ test('someone else’s new thread never moves focus or scrolls', () => {
   const { on, rerender } = setup();
   const scroll = vi.fn();
   Element.prototype.scrollIntoView = scroll;
+  const field = screen.getAllByRole('button', { name: 'Reply…' })[0];
+  if (field === undefined) throw new Error('no reply field');
+  fireEvent.click(field);
   const reply = screen.getByRole('textbox', { name: 'Reply' });
   act(() => {
     reply.focus();

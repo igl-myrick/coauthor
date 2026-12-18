@@ -1,6 +1,13 @@
 // Keeping comment threads on their text (`@coauthor/editor/comments`; comments design,
 // "Where a highlight is"). Tested here because it needs an editor, so a DOM.
-import { addReply, deleteComment, threadPlacements } from '@coauthor/editor/comments';
+import {
+  addReply,
+  deleteComment,
+  editOrigin,
+  newlyDetached,
+  threadPlacements,
+  type Placement,
+} from '@coauthor/editor/comments';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import * as Y from 'yjs';
 import {
@@ -511,4 +518,45 @@ describe('typed over', () => {
       expect(one).toMatch(/Hello (Yb|bY)(Xold|oldX) world/);
     },
   );
+});
+
+describe('telling what detached a thread (4.10f)', () => {
+  test('newlyDetached lists threads whose text is gone', () => {
+    const placed = { status: 'placed' as const, from: 1, to: 4 };
+    const before = new Map<string, Placement>([
+      ['a', placed],
+      ['b', placed],
+      ['c', { status: 'detached' as const }],
+      ['d', placed],
+    ]);
+    const after = new Map<string, Placement>([
+      ['a', { status: 'detached' as const }],
+      ['b', placed],
+      ['c', { status: 'detached' as const }],
+      ['d', { status: 'waiting' as const }],
+    ]);
+    expect(newlyDetached(before, after)).toEqual(['a']);
+    expect(newlyDetached(after, after)).toEqual([]);
+  });
+
+  test('editOrigin tells this person’s edit, undo and redo from others’', () => {
+    const [a, b] = [open({ content: THREE_LINES }), open()];
+    if (a === undefined || b === undefined) throw new Error('no devices');
+    syncAll([a, b]);
+    newUndoStep(a);
+    const seen: (string | null)[] = [];
+    a.editor.on('transaction', ({ transaction }) => {
+      seen.push(editOrigin(transaction, a.editor.state));
+    });
+    a.editor.commands.insertContentAt(1, 'X');
+    newUndoStep(a);
+    a.editor.commands.undo();
+    a.editor.commands.redo();
+    b.editor.commands.insertContentAt(1, 'Y');
+    send('content', b, a);
+    a.editor.commands.setTextSelection(2);
+    // Each edit may bring the tracker's own transaction after it, which changes nothing.
+    expect(seen.filter((origin) => origin !== null)).toEqual(['own', 'undo', 'redo', 'others']);
+    expect(seen.at(-1)).toBeNull();
+  });
 });

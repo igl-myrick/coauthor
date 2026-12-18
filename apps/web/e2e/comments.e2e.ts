@@ -9,7 +9,14 @@ import {
   type Locator,
   type Page,
 } from '@playwright/test';
-import { createDocument, editorOf, signIn } from './app';
+import {
+  createDocument,
+  editorOf,
+  highestScrollDuring,
+  pageScroll,
+  showAllThreads,
+  signIn,
+} from './app';
 import { readUsers } from './users';
 
 // One metadata sync: the worker pulls on start, on focus and every 30 seconds.
@@ -33,7 +40,7 @@ async function withBen(
   browser: Browser,
   role: 'commenter' | 'editor',
   run: (scene: Scene) => Promise<void>,
-  options: { phoneB?: boolean; browserName?: string } = {},
+  options: { phoneB?: boolean; browserName?: string; showAll?: boolean } = {},
 ) {
   const { ana, ben } = readUsers();
   const title = `Comments ${randomBytes(3).toString('hex')}`;
@@ -48,6 +55,11 @@ async function withBen(
         }
       : { viewport: { width: 1600, height: 900 } },
   );
+  // Every thread beside the page, as 4.10c showed them, unless a test is about one at a time.
+  if (options.showAll ?? true) {
+    await showAllThreads(contextA);
+    await showAllThreads(contextB);
+  }
   try {
     const pageA = await contextA.newPage();
     const pageB = await contextB.newPage();
@@ -153,6 +165,71 @@ const highlighted = (editor: Locator) =>
 test.describe('on a computer', () => {
   test.skip(({ isMobile }) => isMobile, 'the phone has its own test');
 
+  for (const { layout, width } of [
+    { layout: 'the margin', width: 1600 },
+    { layout: 'the side panel', width: 1100 },
+  ]) {
+    test(`selecting a thread far down the page keeps the page where it is, beside ${layout}`, async ({
+      page,
+    }) => {
+      const { ana } = readUsers();
+      const title = `Long ${randomBytes(3).toString('hex')}`;
+      await page.setViewportSize({ width, height: 900 });
+      // The margin and the panel are the Show all threads layouts (4.10f).
+      await showAllThreads(page.context());
+      await signIn(page, ana);
+      await createDocument(page, title);
+      const editor = editorOf(page, title);
+      await editor.click();
+      for (let line = 1; line <= 80; line += 1) {
+        await page.keyboard.type(`Line ${line}`);
+        await page.keyboard.press('Enter');
+      }
+      await comment(page, editor, 'Line 69', 'Far down');
+      await comment(page, editor, 'Line 70', 'Further down');
+      // By position: Playwright's own click scrolls its target first, in WebKit even when it shows.
+      const clickMiddle = async (target: Locator) => {
+        // Clear of the sticky header and toolbar, so the click needs no scrolling.
+        await target.evaluate((element) => {
+          element.scrollIntoView({ block: 'center' });
+        });
+        const box = await target.boundingBox();
+        if (box === null) throw new Error('nothing to click');
+        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      };
+
+      // From the page: the second thread is selected, so a click on the first's highlight
+      // changes ?comment=.
+      const highlight = editor.locator('.comment-highlight', { hasText: 'Line 69' });
+      let url = page.url();
+      await highlight.evaluate((element) => {
+        element.scrollIntoView({ block: 'center' });
+      });
+      let before = await pageScroll(page);
+      let highest = await highestScrollDuring(page, async () => {
+        await clickMiddle(highlight);
+        await expect(page).not.toHaveURL(url);
+      });
+      expect(before).toBeGreaterThan(500);
+      expect(highest).toBeGreaterThan(before - 50);
+
+      // From a thread: selecting the other one.
+      const card = page.getByRole('article').filter({ hasText: 'Further down' });
+      url = page.url();
+      await card.evaluate((element) => {
+        element.scrollIntoView({ block: 'center' });
+      });
+      before = await pageScroll(page);
+      highest = await highestScrollDuring(page, async () => {
+        await clickMiddle(card.getByText('Further down'));
+        await expect(page).not.toHaveURL(url);
+      });
+      // Selecting from the panel brings the highlight into view, which may scroll a little; never
+      // to the top.
+      expect(highest).toBeGreaterThan(before - 900);
+    });
+  }
+
   test('a commenter starts a thread; the owner replies, resolves it, and finds it under Resolved', async ({
     browser,
   }) => {
@@ -167,6 +244,7 @@ test.describe('on a computer', () => {
       await expect.poll(() => highlighted(editorA), { timeout: ONE_SYNC }).toBe('brave new');
       const regionA = await threads(pageA);
       const thread = regionA.getByRole('article').filter({ hasText: 'Is this the word?' });
+      await thread.getByRole('button', { name: 'Reply…' }).click();
       await thread.getByRole('textbox', { name: 'Reply' }).fill('Yes, it is');
       await thread.getByRole('button', { name: 'Reply' }).click();
       await expect(pageB.getByRole('article').filter({ hasText: 'Yes, it is' })).toBeVisible({
@@ -264,4 +342,126 @@ test('on a phone, a highlight opens the sheet on its thread, and so does a link 
     },
     { phoneB: true, browserName },
   );
+});
+
+test.describe('one thread at a time (4.10f)', () => {
+  test('a highlight opens its thread beside it; a reply there reaches the other person', async ({
+    browser,
+  }) => {
+    await withBen(
+      browser,
+      'commenter',
+      async ({ pageA, pageB, editorA, editorB }) => {
+        await comment(pageA, editorA, 'brave new', 'From Ana');
+        await pageA.keyboard.press('Escape');
+        await expect(pageA.locator('.thread-card')).toBeHidden();
+        // Nothing beside the page until a thread is opened.
+        await expect(pageB.getByRole('complementary', { name: 'Comments' })).toBeHidden();
+        // The other person's caret label may sit in the highlight's text.
+        const highlight = editorB.locator('.comment-highlight').first();
+        await expect(highlight).toBeVisible({ timeout: ONE_SYNC });
+        await highlight.click();
+        const card = pageB.locator('.thread-card');
+        await expect(card.getByRole('article')).toContainText('From Ana');
+        await card.getByRole('button', { name: 'Reply…' }).click();
+        await card.getByRole('textbox', { name: 'Reply' }).fill('From Ben');
+        await card.getByRole('button', { name: 'Reply', exact: true }).click();
+        await expect(card.getByRole('article')).toContainText('From Ben');
+        // Escape closes it.
+        await pageB.keyboard.press('Escape');
+        await expect(card).toBeHidden();
+
+        await editorA.locator('.comment-highlight').first().click();
+        await expect(pageA.locator('.thread-card').getByRole('article')).toContainText('From Ben', {
+          timeout: ONE_SYNC,
+        });
+      },
+      { showAll: false },
+    );
+  });
+
+  test('deleting a thread’s text says it moved to Lost; Undo brings it back', async ({ page }) => {
+    const { ana } = readUsers();
+    const title = `Lost ${randomBytes(3).toString('hex')}`;
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await signIn(page, ana);
+    await createDocument(page, title);
+    const editor = editorOf(page, title);
+    await editor.click();
+    await page.keyboard.type('Hello brave new world');
+    await comment(page, editor, 'brave new', 'About to go');
+    await page.keyboard.press('Escape');
+    // Yjs makes edits less than half a second apart one undo step; a person is never this quick.
+    await page.waitForTimeout(600);
+
+    const status = page.getByRole('status').filter({ hasText: 'moved to Lost' });
+    await selectText(page, editor, 'brave new');
+    await page.keyboard.press('Delete');
+    await expect(status).toHaveText('Thread moved to Lost.Undo');
+    await status.getByRole('button', { name: 'Undo' }).click();
+    await expect(editor).toContainText('Hello brave new world');
+    await expect.poll(() => highlighted(editor)).toBe('brave new');
+    await expect(status).toBeHidden();
+
+    // Again: it takes no focus, and typing on ends it.
+    await selectText(page, editor, 'brave new');
+    await page.keyboard.press('Delete');
+    await expect(status).toBeVisible();
+    await page.keyboard.type('X');
+    await expect(editor).toContainText('Hello X world');
+    await expect(status).toBeHidden();
+  });
+
+  test('Show all threads brings the margin back, and stays on after a reload', async ({ page }) => {
+    const { ana } = readUsers();
+    const title = `Show all ${randomBytes(3).toString('hex')}`;
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await signIn(page, ana);
+    await createDocument(page, title);
+    const editor = editorOf(page, title);
+    await editor.click();
+    await page.keyboard.type('Hello brave new world');
+    await comment(page, editor, 'brave new', 'In the margin');
+    await page.keyboard.press('Escape');
+    const region = page.getByRole('complementary', { name: 'Comments' });
+    await expect(region).toBeHidden();
+
+    await page.getByRole('button', { name: /^Comments, \d+ open$/ }).click();
+    await region.getByRole('switch', { name: 'Show all threads' }).check();
+    await region.getByRole('button', { name: 'Close comments' }).click();
+    // The margin: the region is there with the panel closed.
+    await expect(region).toBeVisible();
+    await expect(region.getByRole('article')).toContainText('In the margin');
+
+    await expect(editor).toContainText('Hello brave new world');
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 45_000 });
+    await page.reload();
+    await expect(editorOf(page, title)).toContainText('Hello brave new world');
+    await expect(region.getByRole('article')).toContainText('In the margin');
+  });
+
+  test('on a phone, a highlight opens a sheet with only its thread; All comments shows the rest', async ({
+    browser,
+    browserName,
+  }) => {
+    await withBen(
+      browser,
+      'commenter',
+      async ({ pageA, pageB, editorA, editorB }) => {
+        await comment(pageA, editorA, 'brave new', 'From Ana');
+        await pageA.keyboard.press('Escape');
+        await comment(pageA, editorA, 'Second', 'Another');
+        // In the page's order: "brave new", then "Second".
+        await expect(editorB.locator('.comment-highlight')).toHaveCount(2, { timeout: ONE_SYNC });
+        const highlight = editorB.locator('.comment-highlight').first();
+        await highlight.tap();
+        const sheet = pageB.getByRole('dialog', { name: 'Comments' });
+        await expect(sheet.getByRole('article')).toHaveCount(1);
+        await expect(sheet.getByRole('article')).toContainText('From Ana');
+        await sheet.getByRole('button', { name: 'All comments' }).click();
+        await expect(sheet.getByRole('article')).toHaveCount(2);
+      },
+      { phoneB: true, browserName, showAll: false },
+    );
+  });
 });

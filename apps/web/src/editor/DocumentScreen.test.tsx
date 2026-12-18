@@ -15,6 +15,7 @@ import { putDocument, putRejectedRename } from '../test/seed';
 import { openContentSession } from './content-session';
 import { DocumentScreen } from './DocumentScreen';
 import { UiStoreProvider } from '../UiStoreProvider';
+import { createPreferencesStore, PreferencesStoreContext } from '../preferences-store';
 import { createUiStore, type UiStore } from '../ui-store';
 import { useState } from 'react';
 import type { Editor } from '@tiptap/react';
@@ -56,6 +57,7 @@ const bannerTexts = () =>
     .map((banner) => banner.textContent);
 
 let store: UiStore;
+let preferences = createPreferencesStore();
 let selections: (string | null)[];
 
 /** The screen, with `?comment=` kept in state as the route keeps it in the URL. */
@@ -79,17 +81,31 @@ function Selecting(props: { document: DocumentRecord; role: Role | null; initial
   );
 }
 
+/** Opens the first thread's reply field there and gives its text box. */
+function openReply(region: HTMLElement): HTMLElement {
+  const field = within(region).getAllByRole('button', { name: 'Reply…' })[0];
+  if (field === undefined) throw new Error('no reply field');
+  fireEvent.click(field);
+  return within(region).getByRole('textbox', { name: 'Reply' });
+}
+
 function renderScreen(
   document: DocumentRecord,
   role: Role | null = 'owner',
   selected: string | null = null,
+  showAll = false,
 ) {
   store = createUiStore();
+  localStorage.clear();
+  preferences = createPreferencesStore();
+  preferences.getState().setShowAllThreads(showAll);
   selections = [];
   const ui = (nextRole: Role | null) => (
-    <UiStoreProvider store={store}>
-      <Selecting document={document} role={nextRole} initial={selected} />
-    </UiStoreProvider>
+    <PreferencesStoreContext value={preferences}>
+      <UiStoreProvider store={store}>
+        <Selecting document={document} role={nextRole} initial={selected} />
+      </UiStoreProvider>
+    </PreferencesStoreContext>
   );
   const view = render(ui(role));
   return { ...view, setRole: (next: Role | null) => view.rerender(ui(next)) };
@@ -521,8 +537,11 @@ describe('comments', () => {
       selected = null,
       setUp = () => undefined,
       overrides = {},
+      showAll = false,
     }: {
       selected?: string | null;
+      /** Every thread beside the page, as 4.10c showed them. */
+      showAll?: boolean;
       setUp?: (other: ReturnType<typeof device>) => void;
       overrides?: Partial<DocumentRecord>;
     } = {},
@@ -538,7 +557,7 @@ describe('comments', () => {
       session.close();
     }
     other.destroy();
-    const view = renderScreen(document, role, selected);
+    const view = renderScreen(document, role, selected, showAll);
     const area = await screen.findByRole('textbox', { name: document.title });
     await waitFor(() => {
       expect(area.textContent).toBe('Hello brave new world');
@@ -561,6 +580,17 @@ describe('comments', () => {
     fireEvent.click(commentsButton());
     return screen.getByRole('complementary', { name: 'Comments' });
   };
+  /** The thread card on the page, if one is open. */
+  const card = () => window.document.querySelector<HTMLElement>('.thread-card');
+  /** The highlight on `text`. */
+  const highlightOn = (text: string) =>
+    waitFor(() => {
+      const found = [...window.document.querySelectorAll<HTMLElement>('.comment-highlight')].find(
+        (span) => span.textContent === text,
+      );
+      if (found === undefined) throw new Error(`no highlight on "${text}"`);
+      return found;
+    });
   const toolbarNames = () =>
     within(toolbar() ?? document.body)
       .getAllByRole('button')
@@ -636,7 +666,7 @@ describe('comments', () => {
     expect(
       within(panel).queryByRole('region', { name: 'Text no longer in the document' }),
     ).toBeNull();
-    fireEvent.change(within(panel).getByRole('textbox', { name: 'Reply' }), {
+    fireEvent.change(openReply(panel), {
       target: { value: 'Still works' },
     });
     fireEvent.click(within(panel).getByRole('button', { name: 'Reply' }));
@@ -659,10 +689,10 @@ describe('comments', () => {
     expect(within(panel).getByRole('article').hasAttribute('data-selected')).toBe(true);
   });
 
-  test('opening ?comment= opens the panel and scrolls to the thread', async () => {
+  test('with Show all threads, opening ?comment= opens the panel and scrolls to the thread', async () => {
     const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
-    await openCommented('commenter', { selected: 'thread' });
+    await openCommented('commenter', { selected: 'thread', showAll: true });
     const panel = await screen.findByRole('complementary', { name: 'Comments' });
     const thread = within(panel).getByRole('article');
     expect(thread.hasAttribute('data-selected')).toBe(true);
@@ -738,6 +768,8 @@ describe('comments', () => {
     fireEvent.keyDown(area, { key: 'm', code: 'KeyM', ctrlKey: true, altKey: true });
     const composer = await screen.findByRole('textbox', { name: 'Comment' });
     expect(window.document.activeElement).toBe(composer);
+    // Holding text, so that focus leaving doesn't close it (the Tab rule).
+    fireEvent.change(composer, { target: { value: 'Half' } });
     // Away from it, and then it goes and comes back: as when the server answers read-only for a
     // moment.
     area.focus();
@@ -756,9 +788,6 @@ describe('comments', () => {
     });
     fireEvent.keyDown(area, { key: 'm', code: 'KeyM', metaKey: true, altKey: true });
     const composer = await screen.findByRole('textbox', { name: 'Comment' });
-    // Saving isn't what this test is about, and reading a saved comments update back from
-    // fake-indexeddb under jsdom fails inside y-dexie (its row comes back as a plain object).
-    vi.spyOn(db.table('$contents.doc_updates'), 'add').mockResolvedValue(1);
     fireEvent.change(composer, { target: { value: 'Why hello?' } });
     fireEvent.keyDown(composer, { key: 'Enter', ctrlKey: true });
     await waitFor(() => {
@@ -786,6 +815,8 @@ describe('comments', () => {
       }
     });
     const panel = openPanel();
+    // Their anchors aren't in this document, so they are under Lost.
+    fireEvent.click(within(panel).getByRole('button', { name: 'Lost' }));
     const mine = within(panel).getByText('Mine on Hello').closest('article');
     if (!(mine instanceof HTMLElement)) throw new Error('no thread');
     fireEvent.click(within(mine).getByRole('button', { name: 'More for this comment' }));
@@ -808,10 +839,10 @@ describe('comments', () => {
 
   test('a draft survives the margin turning into the panel, and is gone after leaving the document', async () => {
     const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
-    const { view } = await openCommented('commenter');
+    const { view } = await openCommented('commenter', { showAll: true });
     const margin = await screen.findByRole('complementary', { name: 'Comments' });
     expect(margin.classList.contains('comments-margin')).toBe(true);
-    fireEvent.change(within(margin).getByRole('textbox', { name: 'Reply' }), {
+    fireEvent.change(openReply(margin), {
       target: { value: 'Half a reply' },
     });
     fireEvent.click(commentsButton());
@@ -828,12 +859,285 @@ describe('comments', () => {
   test('a commenter made a viewer loses the controls, and their draft stays until they leave', async () => {
     const { view } = await openCommented('commenter');
     const panel = openPanel();
-    fireEvent.change(within(panel).getByRole('textbox', { name: 'Reply' }), {
+    fireEvent.change(openReply(panel), {
       target: { value: 'Kept' },
     });
     view.setRole('viewer');
     expect(within(panel).queryByRole('textbox')).toBeNull();
     expect(store.getState().comments.drafts).toEqual({ 'reply:thread': 'Kept' });
+  });
+
+  describe('one thread at a time (4.10f)', () => {
+    test('a document opens with no threads showing', async () => {
+      await openCommented('commenter');
+      expect(screen.queryByRole('complementary', { name: 'Comments' })).toBeNull();
+      expect(card()).toBeNull();
+      expect(window.document.querySelector('.comment-thread')).toBeNull();
+    });
+
+    test('a click on a highlight opens its thread in a card', async () => {
+      await openCommented('commenter');
+      const highlight = await highlightOn('brave new');
+      fireEvent.click(highlight);
+      expect(selections).toEqual(['thread']);
+      const shown = card();
+      expect(
+        within(shown ?? document.body)
+          .getByRole('article')
+          .getAttribute('aria-label'),
+      ).toMatch(/ on “brave new”$/);
+      expect(screen.queryByRole('complementary', { name: 'Comments' })).toBeNull();
+      await waitFor(() => {
+        expect(window.document.querySelector('.comment-highlight-selected')?.textContent).toBe(
+          'brave new',
+        );
+      });
+    });
+
+    test('the shortcut in a highlight opens its card and moves focus into it', async () => {
+      const { area } = await openCommented('commenter');
+      act(() => {
+        currentEditor().commands.setTextSelection(9);
+      });
+      fireEvent.keyDown(area, { key: 'm', code: 'KeyM', ctrlKey: true, altKey: true });
+      await waitFor(() => {
+        expect(card()?.contains(window.document.activeElement)).toBe(true);
+      });
+    });
+
+    test('Escape closes the card, clears ?comment= and returns focus to the text', async () => {
+      const { area } = await openCommented('commenter');
+      act(() => {
+        currentEditor().commands.setTextSelection(9);
+      });
+      fireEvent.keyDown(area, { key: 'm', code: 'KeyM', ctrlKey: true, altKey: true });
+      const thread = await waitFor(() => {
+        const found = card()?.querySelector('article');
+        if (found == null) throw new Error('no card');
+        return found;
+      });
+      fireEvent.keyDown(thread, { key: 'Escape' });
+      expect(card()).toBeNull();
+      expect(selections.at(-1)).toBeNull();
+      expect(window.document.activeElement).toBe(area);
+    });
+
+    test('a click outside closes the card', async () => {
+      await openCommented('commenter');
+      fireEvent.click(await highlightOn('brave new'));
+      expect(card()).not.toBeNull();
+      fireEvent.pointerDown(window.document.body);
+      expect(card()).toBeNull();
+      expect(selections).toEqual(['thread', null]);
+    });
+
+    test('a click on another highlight switches the card', async () => {
+      await openCommented('commenter', {
+        setUp: (other) => {
+          other.comment('world', 'second');
+        },
+      });
+      fireEvent.click(await highlightOn('brave new'));
+      const second = await highlightOn('world');
+      fireEvent.pointerDown(second);
+      fireEvent.click(second);
+      expect(selections).toEqual(['thread', 'second']);
+      expect(within(card() ?? document.body).getByText('About world')).toBeDefined();
+      expect(window.document.querySelectorAll('.thread-card')).toHaveLength(1);
+    });
+
+    test('a ?comment= link opens its card', async () => {
+      await openCommented('commenter', { selected: 'thread' });
+      await waitFor(() => {
+        expect(card()?.querySelector('article')?.hasAttribute('data-selected')).toBe(true);
+      });
+      expect(screen.queryByRole('complementary', { name: 'Comments' })).toBeNull();
+    });
+
+    test('a link to a detached thread opens the panel on Lost', async () => {
+      await openCommented('commenter', {
+        selected: 'gone',
+        // About text that isn't in this document.
+        setUp: (other) => {
+          createThread(other.comments, {
+            id: 'gone',
+            commentId: 'gone-1',
+            authorId: userId,
+            body: 'About Hello',
+            anchor: [1, 0, 1],
+            quote: 'Hello',
+          });
+        },
+      });
+      const panel = await screen.findByRole('complementary', { name: 'Comments' });
+      expect(store.getState().comments.panelView).toBe('lost');
+      expect(within(panel).getByRole('article', { name: /on “Hello”$/ })).toBeDefined();
+    });
+
+    test('the composer opens as a card, and posting turns it into the thread’s card, focused', async () => {
+      const { area } = await openCommented('commenter');
+      act(() => {
+        currentEditor().commands.setTextSelection({ from: 1, to: 6 });
+      });
+      fireEvent.keyDown(area, { key: 'm', code: 'KeyM', ctrlKey: true, altKey: true });
+      const composer = await screen.findByRole('textbox', { name: 'Comment' });
+      expect(card()?.contains(composer)).toBe(true);
+      fireEvent.change(composer, { target: { value: 'Why hello?' } });
+      fireEvent.keyDown(composer, { key: 'Enter', ctrlKey: true });
+      await waitFor(() => {
+        expect(window.document.activeElement?.getAttribute('aria-label')).toBe(' on “Hello”');
+      });
+      expect(card()?.contains(window.document.activeElement)).toBe(true);
+      expect(screen.queryByRole('complementary', { name: 'Comments' })).toBeNull();
+    });
+
+    test('someone else’s new thread opens no card', async () => {
+      const { lease } = await openCommented('commenter');
+      act(() => {
+        createThread(lease.comments.session.doc, {
+          id: 'theirs',
+          commentId: 'theirs-1',
+          authorId: '00000000-0000-7000-8000-0000000000ff',
+          body: 'From someone else',
+          anchor: [1, 0, 1],
+          quote: 'world',
+        });
+      });
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(card()).toBeNull();
+      expect(selections).toEqual([]);
+    });
+
+    test('selecting a thread in the panel scrolls to its highlight and opens no card; closing the panel opens it', async () => {
+      await openCommented('commenter');
+      const scroll = vi.fn();
+      Element.prototype.scrollIntoView = scroll;
+      const panel = openPanel();
+      fireEvent.click(within(panel).getByText('About brave new'));
+      expect(selections).toEqual(['thread']);
+      const highlight = await highlightOn('brave new');
+      await waitFor(() => {
+        expect(scroll.mock.contexts).toContain(highlight);
+      });
+      expect(card()).toBeNull();
+      fireEvent.click(within(panel).getByRole('button', { name: 'Close comments' }));
+      await waitFor(() => {
+        expect(card()).not.toBeNull();
+      });
+    });
+
+    test('turning Show all threads on keeps the selected thread and its reply text', async () => {
+      await openCommented('commenter');
+      fireEvent.click(await highlightOn('brave new'));
+      const shown = card();
+      if (shown === null) throw new Error('no card');
+      fireEvent.change(openReply(shown), { target: { value: 'Half' } });
+      act(() => {
+        preferences.getState().setShowAllThreads(true);
+      });
+      const panel = await screen.findByRole('complementary', { name: 'Comments' });
+      expect(within(panel).getByRole('article').hasAttribute('data-selected')).toBe(true);
+      expect(within(panel).getByRole<HTMLTextAreaElement>('textbox', { name: 'Reply' }).value).toBe(
+        'Half',
+      );
+      expect(card()).toBeNull();
+    });
+
+    test('a card whose text is deleted closes, without moving focus', async () => {
+      const { area } = await openCommented('commenter');
+      fireEvent.click(await highlightOn('brave new'));
+      expect(card()).not.toBeNull();
+      const elsewhere = screen.getByRole('button', { name: /^Comments,/ });
+      elsewhere.focus();
+      act(() => {
+        const editor = currentEditor();
+        editor.commands.deleteRange({ from: 7, to: 16 });
+      });
+      await waitFor(() => {
+        expect(card()).toBeNull();
+      });
+      expect(selections.at(-1)).toBeNull();
+      expect(window.document.activeElement).toBe(elsewhere);
+      void area;
+    });
+
+    test('a card someone else deletes the text of, with focus in it, leaves focus on the text', async () => {
+      await openCommented('commenter');
+      fireEvent.click(await highlightOn('brave new'));
+      const reply = await screen.findByRole('button', { name: 'Reply…' });
+      act(() => {
+        reply.focus();
+      });
+      act(() => {
+        currentEditor().commands.deleteRange({ from: 7, to: 16 });
+      });
+      await waitFor(() => {
+        expect(card()).toBeNull();
+      });
+      expect(window.document.activeElement).toBe(currentEditor().view.dom);
+    });
+
+    test('a drag across a highlight opens no card', async () => {
+      await openCommented('commenter');
+      act(() => {
+        currentEditor().commands.setTextSelection({ from: 3, to: 12 });
+      });
+      fireEvent.click(await highlightOn('brave new'));
+      expect(selections).toEqual([]);
+      expect(card()).toBeNull();
+    });
+
+    test('with Show all threads and no room for the margin, the panel opens with the document; closed, it stays closed', async () => {
+      await openCommented('commenter', { showAll: true });
+      const panel = await screen.findByRole('complementary', { name: 'Comments' });
+      fireEvent.click(within(panel).getByRole('button', { name: 'Close comments' }));
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(screen.queryByRole('complementary', { name: 'Comments' })).toBeNull();
+    });
+
+    test('an editor deleting a thread’s text is told it moved to Lost, and Undo brings it back', async () => {
+      await openCommented('editor');
+      const status = await waitFor(() => {
+        const found = window.document.querySelector('.lost-notice-region');
+        if (found === null) throw new Error('no notice region');
+        return found;
+      });
+      act(() => {
+        currentEditor().commands.deleteRange({ from: 7, to: 16 });
+      });
+      await waitFor(() => {
+        expect(status.textContent).toBe('Thread moved to Lost.Undo');
+      });
+      fireEvent.click(within(status as HTMLElement).getByRole('button', { name: 'Undo' }));
+      await waitFor(() => {
+        expect(status.textContent).toBe('');
+      });
+      expect(await highlightOn('brave new')).toBeDefined();
+      // Back to typing: the button that had focus has gone.
+      expect(window.document.activeElement).toBe(currentEditor().view.dom);
+    });
+
+    test('a commenter, who can’t change the text, has no notice', async () => {
+      await openCommented('commenter');
+      expect(window.document.querySelector('.lost-notice-region')).toBeNull();
+    });
+
+    test('on a phone, a highlight opens the sheet with only its thread; All comments shows the rest', async () => {
+      installMatchMedia(false, 375);
+      Element.prototype.scrollIntoView = vi.fn();
+      await openCommented('commenter', {
+        setUp: (other) => {
+          other.comment('world', 'second');
+        },
+      });
+      fireEvent.click(await highlightOn('brave new'));
+      const sheet = await screen.findByRole('complementary', { name: 'Comments' });
+      expect(sheet.closest('dialog')).not.toBeNull();
+      expect(within(sheet).getAllByRole('article')).toHaveLength(1);
+      fireEvent.click(within(sheet).getByRole('button', { name: 'All comments' }));
+      const all = await screen.findByRole('complementary', { name: 'Comments' });
+      expect(within(all).getAllByRole('article')).toHaveLength(2);
+    });
   });
 
   test('a failed save of comments shows the same banner', async () => {

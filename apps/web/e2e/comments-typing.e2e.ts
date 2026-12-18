@@ -7,7 +7,7 @@
 // (16 ms with no threads on a CI runner); what the threads add doesn't. Both are logged.
 import { randomBytes } from 'node:crypto';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { createDocument, editorOf, signIn } from './app';
+import { createDocument, editorOf, showAllThreads, signIn } from './app';
 import { readUsers } from './users';
 
 test.setTimeout(180_000);
@@ -74,6 +74,8 @@ test('200 threads in 1,500 paragraphs add under a frame to a keystroke', async (
   const { ana } = readUsers();
   const title = `Typing ${randomBytes(3).toString('hex')}`;
   await page.setViewportSize({ width: 1600, height: 900 });
+  // Every card in the margin: the most the page draws (4.10f).
+  await showAllThreads(page.context());
   await signIn(page, ana);
   await createDocument(page, title);
   const editor = editorOf(page, title);

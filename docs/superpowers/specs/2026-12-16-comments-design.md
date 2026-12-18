@@ -190,6 +190,8 @@ An outdated app may still comment; the server allows it. What matters is whether
 
 ### Where threads show
 
+_Replaced for desktop and tablet by 4.10f (`docs/superpowers/specs/2026-12-17-threads-one-at-a-time-design.md`, maintainer, 2026-12-17): threads are hidden by default and open one at a time beside their highlight; the layouts below become the **Show all threads** setting._
+
 | Room                                                | Threads                                                                                                                             |
 | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | Desktop, the page area at least about 1,016 px wide | **Margin:** cards to the right, each level with its highlight; cards that would overlap move down, and the selected one stays level |
@@ -215,6 +217,8 @@ Hello [brave] new world      │ Ana · 2h
 ```
 
 ### A thread
+
+_4.10f makes the Reply box a one-line "Reply…" field that opens when clicked; Cancel closes it._
 
 - Each comment shows its author's avatar, name, time, "Edited" if it was, and its text with line breaks kept. A "⋯" menu on your own comments has **Edit** and **Delete**; Delete asks first, with `ConfirmDialog`.
 - A deleted comment shows "Comment deleted" while the thread has others.

@@ -6,7 +6,8 @@ const PATH = '/documents/$documentId';
 
 /**
  * The selected thread, kept in the URL as `?comment=` (comments design, "A thread"). Selecting
- * replaces the history entry, so Back leaves the document rather than stepping through threads.
+ * replaces the history entry, so Back leaves the document rather than stepping through threads,
+ * and keeps the page where it is: the router otherwise scrolls to the top on every navigation.
  */
 export function useSelectedThread(): {
   selected: string | null;
@@ -23,6 +24,7 @@ export function useSelectedThread(): {
           return threadId === null ? rest : { ...rest, comment: threadId };
         },
         replace: true,
+        resetScroll: false,
       });
     },
     [navigate],
