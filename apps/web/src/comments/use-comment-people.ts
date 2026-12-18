@@ -1,4 +1,3 @@
-import type { Uuid } from '@coauthor/shared';
 import type { LocalDatabase } from '@coauthor/sync';
 import { useMemo } from 'react';
 import { useKeyedLiveQuery } from '../data/use-keyed-live-query';
@@ -19,8 +18,8 @@ export function useCommentPeople(
   const key = useMemo(() => [...new Set(ids)].sort().join(','), [ids]);
   const people = useKeyedLiveQuery(key, async () => {
     const wanted = key === '' ? [] : key.split(',');
-    // Any client can write any author ID; Dexie only takes what could be a key.
-    const profiles = await db.profiles.bulkGet(wanted as Uuid[]);
+    // Any client can write any author ID; one that names no profile is Unknown user.
+    const profiles = await db.profiles.bulkGet(wanted);
     return new Map(wanted.map((id, index) => [id, personFor(profiles[index])]));
   }, [db]);
   return people ?? NOBODY;
