@@ -45,3 +45,15 @@ test('the margin room follows the page area, not the window', () => {
   expect(screen.getByTestId('area').textContent).toBe('panel');
   width.mockRestore();
 });
+
+test('there is no answer until the page area is measured', () => {
+  const seen: (boolean | null)[] = [];
+  function Watch() {
+    const area = useRef<HTMLDivElement>(null);
+    seen.push(useMarginRoom(area));
+    return <div ref={area} />;
+  }
+  render(<Watch />);
+  expect(seen[0]).toBeNull();
+  expect(seen.at(-1)).toBe(false);
+});

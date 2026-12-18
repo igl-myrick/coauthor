@@ -81,6 +81,8 @@
 /* The page and, beside it, the comments margin or side panel (comments design, 4.10c). The page
    moves left only while there is something in the margin. */
 .document-columns {
+  /* Thread cards are laid over the page from here (ThreadCard). */
+  position: relative;
   display: flex;
   align-items: flex-start;
   gap: 1.5rem;

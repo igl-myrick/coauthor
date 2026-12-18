@@ -23,8 +23,8 @@ afterEach(() => {
 type Box = { top: number; bottom: number; left: number };
 
 /**
- * An editor in the page, its wrapper at (100, 50) and 640 wide, with `brave` where `text` says
- * and the card `width` by `height`.
+ * An editor in the page, its text and the card's parent both at (100, 50) and 640 wide, with
+ * `brave` where `text` says and the card `width` by `height`.
  */
 function setup({
   text = { top: 300, bottom: 320, left: 120 },
@@ -34,10 +34,15 @@ function setup({
 }: { text?: Box; width?: number; height?: number; holdsText?: boolean } = {}) {
   const on = device({ content: THREE_LINES });
   devices.push(on);
-  const wrapper = on.editor.view.dom.parentElement;
-  if (wrapper === null) throw new Error('no wrapper');
-  document.body.append(wrapper);
-  vi.spyOn(wrapper, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 50, 640, 1000));
+  const page = on.editor.view.dom.parentElement;
+  if (page === null) throw new Error('no page');
+  document.body.append(page);
+  const box = new DOMRect(100, 50, 640, 1000);
+  vi.spyOn(on.editor.view.dom, 'getBoundingClientRect').mockReturnValue(box);
+  const rect = vi.spyOn(HTMLDivElement.prototype, 'getBoundingClientRect').mockReturnValue(box);
+  restores.push(() => {
+    rect.mockRestore();
+  });
   const where = { ...text };
   vi.spyOn(on.editor.view, 'coordsAtPos').mockImplementation(() => ({
     top: where.top,
@@ -71,7 +76,7 @@ function setup({
   );
   const card = screen.getByRole('button', { name: 'Inside' }).closest('.thread-card');
   if (!(card instanceof HTMLElement)) throw new Error('no card');
-  return { on, wrapper, card, onClose, where };
+  return { on, card, onClose, where };
 }
 
 const nextFrame = () =>
@@ -85,8 +90,7 @@ const nextFrame = () =>
   );
 
 test('sits below its text, its left edge at the text’s start, inside the page', () => {
-  const { card, wrapper } = setup();
-  expect(card.parentElement).toBe(wrapper);
+  const { card } = setup();
   // 320 - 50, and a gap of 8.
   expect(card.style.top).toBe('278px');
   expect(card.style.left).toBe('20px');
@@ -105,11 +109,10 @@ test('goes above its text when there is no room below', () => {
   expect(card.style.top).toBe('442px');
 });
 
-test('is laid over the page, in the editor’s wrapper, not beside it', () => {
-  const { card, wrapper, on } = setup();
-  expect(card.parentElement).toBe(wrapper);
-  expect(wrapper.contains(on.editor.view.dom)).toBe(true);
+test('is laid over the page, outside the editor’s own elements', () => {
+  const { card, on } = setup();
   expect(card.classList.contains('thread-card')).toBe(true);
+  expect(on.editor.view.dom.parentElement?.contains(card)).toBe(false);
 });
 
 test('follows its text when an edit above moves it', async () => {

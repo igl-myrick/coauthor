@@ -1,14 +1,17 @@
-import { threadsAt } from '@coauthor/editor/comments';
+import { threadPlacements, threadsAt } from '@coauthor/editor/comments';
 import type { Editor } from '@tiptap/react';
 import { memo, useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
+import { usePreferences } from '../preferences-store';
 import { useLayout } from '../shell/layout';
 import { useUiStore } from '../ui-store';
 import type { ArrangedThreads } from './arrange-threads';
 import { CommentComposer } from './CommentComposer';
 import { CommentsMargin } from './CommentsMargin';
 import { CommentsPanel } from './CommentsPanel';
+import { CommentThread } from './CommentThread';
 import { draftFromSelection, draftPlace, postThread } from './start-comment';
 import type { ThreadsShared } from './thread-shared';
+import { ThreadCard } from './ThreadCard';
 import { useMarginRoom } from './use-margin-room';
 
 type Shared = Omit<ThreadsShared, 'selected' | 'onSelect' | 'onLeave'>;
@@ -17,9 +20,23 @@ const threadElement = (id: string) =>
   document.querySelector<HTMLElement>(`article[data-thread-id="${CSS.escape(id)}"]`);
 
 /**
- * Where the document's threads show (comments design, "Where threads show"): a margin beside
- * the page where the page area has room, else a side panel, or a sheet on phones, from the
- * header's Comments button. It also takes the page's part: a click on a highlight selects its
+ * Back to the text. ProseMirror's own focus does nothing on a read-only page, which viewers and
+ * commenters have; the page is still focusable (4.10a), so it is focused itself there.
+ */
+function focusText(editor: Editor): void {
+  if (editor.view.editable) editor.view.focus();
+  else editor.view.dom.focus({ preventScroll: true });
+}
+
+const highlightOf = (dom: HTMLElement, id: string) =>
+  dom.querySelector<HTMLElement>(`[data-thread-id="${CSS.escape(id)}"]`);
+
+/**
+ * Where the document's threads show (4.10f, "Where threads show"). By default one at a time: the
+ * selected thread, or the composer, in a card beside its text (a sheet with only that thread on
+ * phones). With Show all threads, as 4.10c: a margin beside the page where the page area has
+ * room, else a side panel that opens with the document. The header's Comments button opens the
+ * panel, or a sheet on phones, at every size. It also takes the page's part: a click on a highlight selects its
  * thread (the shortest where they overlap), and the Comment shortcut opens the composer on the
  * selection, or from a caret in a highlight moves focus to its thread. Focus moves only on what
  * this person did: to a thread they posted, or past one they deleted.
@@ -54,9 +71,36 @@ export const CommentsArea = memo(function CommentsArea({
   const { rights, comments, userId, announce } = shared;
   const composer = rights.write && !contentError ? draft : null;
 
-  const marginShows = layout === 'desktop' && room && !panelOpen;
-  const listOpen = panelOpen || (composer !== null && !marginShows);
-  const mode = marginShows ? 'margin' : !listOpen ? 'none' : layout === 'phone' ? 'sheet' : 'panel';
+  const showAll = usePreferences((state) => state.showAllThreads);
+
+  const marginShows = showAll && layout === 'desktop' && room === true && !panelOpen;
+  // Show all threads without room for the margin: the list is the layout.
+  const listIsLayout = showAll && !marginShows;
+  const placedSelected =
+    selected !== null && !contentError && arranged.open.some(({ id }) => id === selected)
+      ? selected
+      : null;
+  const listOpen = panelOpen || (composer !== null && (listIsLayout || layout === 'phone'));
+  // One at a time: the selected thread alone, in a card, or a sheet on phones.
+  const single = !showAll && !listOpen && placedSelected !== null;
+  const mode = marginShows
+    ? 'margin'
+    : listOpen || (single && layout === 'phone')
+      ? layout === 'phone'
+        ? 'sheet'
+        : 'panel'
+      : !showAll && (composer !== null || placedSelected !== null)
+        ? 'card'
+        : 'none';
+
+  // Show all threads where the margin doesn't fit: the panel opens with the document, once; closed,
+  // it stays closed until the document is next opened.
+  const panelOpenedOnce = useRef(false);
+  useEffect(() => {
+    if (!showAll || layout === 'phone' || room !== false || panelOpenedOnce.current) return;
+    panelOpenedOnce.current = true;
+    setComments({ panelOpen: true });
+  }, [showAll, layout, room, setComments]);
 
   // A thread to focus once it is on screen, and one to scroll to: done now if it is there,
   // else after the render that brings it.
@@ -83,10 +127,13 @@ export const CommentsArea = memo(function CommentsArea({
   const select = (id: string) => {
     if (id !== selected) onSelect(id);
   };
-  /** Selects a thread from the page, opening the panel or sheet where there is no margin. */
+  /**
+   * Selects a thread from the page. One at a time, its card shows; with Show all threads, the
+   * panel opens where there is no margin.
+   */
   const reveal = (id: string) => {
     select(id);
-    if (!marginShows) setComments({ panelOpen: true });
+    if (listIsLayout) setComments({ panelOpen: true });
   };
 
   // A selection from the URL (or from the page) is shown, in whichever layout applies.
@@ -101,7 +148,7 @@ export const CommentsArea = memo(function CommentsArea({
     const lost = [...arranged.detached, ...arranged.waiting].some(({ id }) => id === selected);
     if (resolved) setComments({ panelOpen: true, panelView: 'resolved' });
     else if (lost && !marginShows) setComments({ panelOpen: true, panelView: 'lost' });
-    else if (!marginShows) setComments({ panelOpen: true });
+    else if (listIsLayout) setComments({ panelOpen: true, panelView: 'open' });
     scrollThread.current = selected;
   }, [
     selected,
@@ -110,8 +157,22 @@ export const CommentsArea = memo(function CommentsArea({
     arranged.detached,
     arranged.waiting,
     marginShows,
+    listIsLayout,
     setComments,
   ]);
+
+  // A card's thread whose text goes (someone deleted it) closes the card. Focus moves only if it
+  // was in the card, to the text.
+  const carded = useRef<string | null>(null);
+  useEffect(() => {
+    const was = carded.current;
+    carded.current = mode === 'card' && composer === null ? placedSelected : null;
+    if (was === null || was !== selected || placedSelected === selected) return;
+    if (!arranged.detached.some(({ id }) => id === was)) return;
+    const inCard = document.activeElement?.closest('.thread-card') != null;
+    onSelect(null);
+    if (inCard) focusText(editor);
+  });
 
   useEffect(settle);
 
@@ -141,7 +202,7 @@ export const CommentsArea = memo(function CommentsArea({
     const next =
       after ??
       [...previous.slice(0, previous.indexOf(gone))].reverse().find((id) => listed.includes(id));
-    if (next === undefined) editor.view.focus();
+    if (next === undefined) focusText(editor);
     else threadElement(next)?.focus();
   });
 
@@ -182,9 +243,19 @@ export const CommentsArea = memo(function CommentsArea({
     selected,
     onSelect: select,
     onLeave: () => {
-      editor.view.focus();
+      if (mode === 'card') onSelect(null);
+      focusText(editor);
     },
   };
+  // From the list beside the page: selecting a thread brings its text into view.
+  const listShared: ThreadsShared = {
+    ...threadsShared,
+    onSelect: (id) => {
+      select(id);
+      highlightOf(editor.view.dom, id)?.scrollIntoView({ block: 'nearest' });
+    },
+  };
+  const drafts = useUiStore((state) => state.comments.drafts);
 
   const composerNode =
     composer === null ? null : (
@@ -202,7 +273,10 @@ export const CommentsArea = memo(function CommentsArea({
             const id = postThread(comments, composer, body, userId);
             if (id === null) return false;
             // Where there is no margin, the panel stays open to show the new thread.
-            setComments({ composer: null, ...(marginShows ? {} : { panelOpen: true }) });
+            setComments({
+              composer: null,
+              ...(listIsLayout || layout === 'phone' ? { panelOpen: true } : {}),
+            });
             onSelect(id);
             revealed.current = id;
             focusThread.current = id;
@@ -211,7 +285,7 @@ export const CommentsArea = memo(function CommentsArea({
           }}
           onCancel={() => {
             setComments({ composer: null });
-            editor.view.focus();
+            focusText(editor);
           }}
         />
       </div>
@@ -230,6 +304,45 @@ export const CommentsArea = memo(function CommentsArea({
       />
     );
   }
+  if (mode === 'card') {
+    const thread =
+      composer === null ? arranged.open.find(({ id }) => id === placedSelected) : undefined;
+    const placement =
+      thread === undefined ? undefined : threadPlacements(editor.state).get(thread.id);
+    const place =
+      composer !== null
+        ? draftPlace(editor.state, composer)
+        : placement?.status === 'placed'
+          ? placement
+          : null;
+    if (place === null) return null;
+    const draftKey = composer !== null ? 'new' : `reply:${thread?.id ?? ''}`;
+    return (
+      <ThreadCard
+        key={composer !== null ? 'composer' : thread?.id}
+        editor={editor}
+        from={place.from}
+        to={place.to}
+        holdsText={(drafts[draftKey] ?? '').trim() !== ''}
+        onClose={(how) => {
+          if (composer !== null) setComments({ composer: null });
+          else onSelect(null);
+          if (how === 'escape') focusText(editor);
+        }}
+      >
+        {composerNode ??
+          (thread !== undefined && (
+            <CommentThread
+              thread={thread}
+              kind="placed"
+              {...threadsShared}
+              selected
+              onSelect={() => undefined}
+            />
+          ))}
+      </ThreadCard>
+    );
+  }
   if (mode === 'none') return null;
   return (
     <CommentsPanel
@@ -237,10 +350,16 @@ export const CommentsArea = memo(function CommentsArea({
       arranged={arranged}
       composer={composerNode}
       returnFocusTo={buttonRef}
+      only={single && layout === 'phone' ? placedSelected : null}
+      onShowAll={() => {
+        setComments({ panelOpen: true });
+      }}
       onClose={() => {
         setComments({ panelOpen: false, composer: null });
+        // On a phone the sheet is the thread: closing it is leaving the thread.
+        if (layout === 'phone') onSelect(null);
       }}
-      {...threadsShared}
+      {...listShared}
     />
   );
 });

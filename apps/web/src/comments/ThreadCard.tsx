@@ -1,6 +1,5 @@
 import type { Editor } from '@tiptap/react';
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
 import './ThreadCard.css';
 
 const GAP = 8;
@@ -8,8 +7,9 @@ const GAP = 8;
 /**
  * One thread, or the composer, laid over the page beside its text (4.10f, "The thread card"):
  * below the text's line, its left edge at the text's start and kept inside the page, or above
- * when there is no room below. It sits in the editor's wrapper, so it scrolls with the text and
- * the page never changes width. It closes on Escape, a click outside it, or Tab leaving it,
+ * when there is no room below. It is laid over the page from its positioned parent (the
+ * document's columns), so it scrolls with the text and the page never changes width; Tiptap
+ * owns the editor's own elements, so it isn't put in those. It closes on Escape, a click outside it, or Tab leaving it,
  * unless it holds unposted text; a click on a highlight is left to the page, which opens that
  * thread instead.
  */
@@ -31,7 +31,6 @@ export function ThreadCard({
   children: ReactNode;
 }) {
   const cardRef = useRef<HTMLDivElement>(null);
-  const wrapper = editor.isDestroyed ? null : editor.view.dom.parentElement;
   const close = useRef({ holdsText, onClose });
   useEffect(() => {
     close.current = { holdsText, onClose };
@@ -79,8 +78,7 @@ export function ThreadCard({
     };
   }, []);
 
-  if (wrapper === null) return null;
-  return createPortal(
+  return (
     <div
       ref={cardRef}
       className="thread-card"
@@ -99,15 +97,14 @@ export function ThreadCard({
       }}
     >
       {children}
-    </div>,
-    wrapper,
+    </div>
   );
 }
 
-/** Puts the card below its text, or above where there is no room, inside the wrapper's width. */
+/** Puts the card below its text, or above where there is no room, within the text's width. */
 function place(card: HTMLElement, editor: Editor, from: number, to: number): void {
-  const wrapper = card.parentElement;
-  if (wrapper === null || editor.isDestroyed) return;
+  const parent = card.parentElement;
+  if (parent === null || editor.isDestroyed) return;
   let start: { top: number; left: number };
   let end: { bottom: number };
   try {
@@ -117,16 +114,17 @@ function place(card: HTMLElement, editor: Editor, from: number, to: number): voi
     // Positions from before an edit that shortened the document: placed on the next frame.
     return;
   }
-  const origin = wrapper.getBoundingClientRect();
+  const origin = parent.getBoundingClientRect();
+  const text = editor.view.dom.getBoundingClientRect();
   const width = card.offsetWidth;
   const height = card.offsetHeight;
   const below = end.bottom + GAP;
   const fitsBelow = below + height <= window.innerHeight;
   const above = start.top - GAP - height;
   const top = !fitsBelow && above >= 0 ? above : below;
-  const left = Math.max(0, Math.min(start.left - origin.left, origin.width - width));
+  const left = Math.max(text.left, Math.min(start.left, text.right - width));
   setStyle(card, 'top', `${Math.round(top - origin.top)}px`);
-  setStyle(card, 'left', `${Math.round(left)}px`);
+  setStyle(card, 'left', `${Math.round(left - origin.left)}px`);
 }
 
 /** Sets a style only when it changes: a write, even of the same value, has the page laid out again. */
