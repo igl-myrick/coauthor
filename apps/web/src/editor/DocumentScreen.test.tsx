@@ -1085,6 +1085,33 @@ describe('comments', () => {
       expect(screen.queryByRole('complementary', { name: 'Comments' })).toBeNull();
     });
 
+    test('an editor deleting a thread’s text is told it moved to Lost, and Undo brings it back', async () => {
+      await openCommented('editor');
+      // Saving isn't what this is about (see 'posting focuses the new thread').
+      vi.spyOn(db.table('$contents.doc_updates'), 'add').mockResolvedValue(1);
+      const status = await waitFor(() => {
+        const found = window.document.querySelector('.lost-notice-region');
+        if (found === null) throw new Error('no notice region');
+        return found;
+      });
+      act(() => {
+        currentEditor().commands.deleteRange({ from: 7, to: 16 });
+      });
+      await waitFor(() => {
+        expect(status.textContent).toBe('Thread moved to Lost.Undo');
+      });
+      fireEvent.click(within(status as HTMLElement).getByRole('button', { name: 'Undo' }));
+      await waitFor(() => {
+        expect(status.textContent).toBe('');
+      });
+      expect(await highlightOn('brave new')).toBeDefined();
+    });
+
+    test('a commenter, who can’t change the text, has no notice', async () => {
+      await openCommented('commenter');
+      expect(window.document.querySelector('.lost-notice-region')).toBeNull();
+    });
+
     test('on a phone, a highlight opens the sheet with only its thread; All comments shows the rest', async () => {
       installMatchMedia(false, 375);
       Element.prototype.scrollIntoView = vi.fn();

@@ -1,0 +1,42 @@
+/* "Thread moved to Lost. Undo" (4.10f), at the bottom of the screen. Theme properties only. */
+
+.lost-notice-region {
+  position: fixed;
+  inset-inline: 0;
+  bottom: 1rem;
+  z-index: 25;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.lost-notice {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0.5rem 0.5rem 1rem;
+  border: 1px solid var(--ply-border-color);
+  border-radius: var(--ply-radius-md, 0.5rem);
+  background-color: var(--ply-bg-surface);
+  color: var(--ply-color-body);
+  box-shadow: var(--ply-shadow-2);
+  pointer-events: auto;
+  animation: lost-notice-in 150ms ease-out;
+}
+
+.lost-notice button {
+  min-height: 44px;
+}
+
+@keyframes lost-notice-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lost-notice {
+    animation: none;
+  }
+}

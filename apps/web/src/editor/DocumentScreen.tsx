@@ -9,6 +9,8 @@ import { rightsFor } from '../comments/comment-rights';
 import { mayWriteComments } from '../content/comment-access';
 import { CommentsArea } from '../comments/CommentsArea';
 import { CommentsButton } from '../comments/CommentsButton';
+import { LostNotice } from '../comments/LostNotice';
+import { useLostNotice } from '../comments/use-lost-notice';
 import { draftFromSelection, draftPlace } from '../comments/start-comment';
 import { useCommentPeople } from '../comments/use-comment-people';
 import { usePlacements } from '../comments/use-placements';
@@ -143,6 +145,9 @@ export function DocumentScreen({
   // Unposted text goes with the document (comments design, "A thread").
   useEffect(() => resetComments, [resetComments]);
   const commentsLoaded = comments.status === 'loaded' && comments.doc !== null;
+  // Only someone who can change the text can detach threads by editing it (4.10f).
+  const showsLostNotice = rules.contentEditable && commentsLoaded;
+  const lostNotice = useLostNotice(showsLostNotice ? editor : null);
   const threads = useThreads(commentsLoaded ? comments.doc : null);
   const placements = usePlacements(editor);
   const arranged = useMemo(
@@ -315,6 +320,7 @@ export function DocumentScreen({
             )}
         </div>
       </div>
+      {showsLostNotice && <LostNotice notice={lostNotice} />}
       {detailsOpen && (
         <NotSavedDialog
           db={db}
