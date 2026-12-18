@@ -1,6 +1,6 @@
 # Threads one at a time (task 4.10f)
 
-Status: approved by the maintainer · 2026-12-17
+Status: approved by the maintainer · 2026-12-17 · built 2026-12-17 (see "As built")
 
 Changes how comment threads show on the document screen, after the maintainer tried 4.10c on a long document. It replaces "Where threads show" in `docs/superpowers/specs/2026-12-16-comments-design.md` for desktop and tablet, and adds to "A thread". Everything else in that design stands: the data, anchors, highlights, rights, the composer, keyboard rules and the Tab rule for popovers.
 
@@ -113,3 +113,16 @@ So threads are hidden by default. The text shows its highlights, and one thread 
 - Component and file names; how the card measures and follows its highlight while the page scrolls or someone edits.
 - Exact spacing, shadow and animation curve within the design system.
 - How the message is placed relative to the phone layout and other banners.
+
+## As built
+
+Calls made while building, where the design left room or a detail turned out otherwise:
+
+- **The card** is drawn in the document's columns, not inside the editor's own elements, which Tiptap manages. It sits below the highlight's end, or above when there's no room below, and stays within the page's width.
+- **An empty composer** closes when focus or a click leaves it, by the app's popover rule. One with text stays open, as the design says.
+- **Escape** returns focus to the text for viewers and commenters too. On a read-only page the editor's own focus did nothing, so focus was lost; that was already so in 4.10c.
+- **Posting a reply** keeps focus in the thread (on the "Reply…" field), so Escape still closes the card.
+- **On a phone**, closing the one-thread sheet also closes the thread; otherwise the sheet would open again at once.
+- **The message** counts every thread one change detaches. That includes typing over a phrase, where the tracker detaches the thread a step after the edit. It shows only to people who can change the text.
+- **Undo** is the editor's undo, so it takes back one undo step. Yjs merges edits less than half a second apart into one step, so an edit that quick after the one before it is undone with it, as Ctrl+Z would.
+- **Selecting a thread from the panel** brings its highlight into view, scrolling the page only as far as needed. Selecting never scrolls to the top.
