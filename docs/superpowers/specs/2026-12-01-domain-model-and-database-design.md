@@ -592,6 +592,7 @@ Any RPC that creates or changes grants stamps `change_seq` so the changes reach 
 - **Multiple Hocuspocus instances:** this would need the Redis extension, which is a new dependency and needs approval. `access_changed` notifications already reach every instance through Postgres.
 - **Large documents:** if full-state saves become costly, move §3.2 to the update-log approach behind the same `fetch`/`store` hooks.
 - **Metadata write volume:** see the §4.1 scale note.
+- **Account settings** (maintainer, 2026-12-17): V1 keeps every user setting per device (Theme, the rail, Show all threads). V2 may save them to the account: a table only its user can read and write (not `profiles`, which collaborators read), synced through the outbox and pull. On a device's first sync, the account's value wins, and an unset one takes the device's. The preferences store keeps its local copy, which the theme script reads before render.
 
 ---
 
