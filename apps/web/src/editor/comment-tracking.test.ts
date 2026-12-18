@@ -444,6 +444,26 @@ describe('typed over', () => {
     expect(shown([a, b])).toEqual(['brave new', 'brave new']);
   });
 
+  test('undone and redone, it is detached again', () => {
+    const [a, b] = pairOf(online(2));
+    typeOver(b, 'brave new', 'bold');
+    syncAll([a, b]);
+    b.editor.commands.undo();
+    syncAll([a, b]);
+    b.editor.commands.redo();
+    expect(b.editor.getText({ blockSeparator: '|' })).toContain('Hello bold world');
+    syncAll([a, b]);
+    expect(shown([a, b])).toEqual(['detached', 'detached']);
+  });
+
+  test('with several letters shared at either end, no letter stays highlighted', () => {
+    const [a, b] = pairOf(online(2));
+    typeOver(b, 'brave new', 'brand new');
+    expect(b.editor.getText({ blockSeparator: '|' })).toContain('Hello brand new world');
+    syncAll([a, b]);
+    expect(shown([a, b])).toEqual(['detached', 'detached']);
+  });
+
   test('kept out of the undo history, undo leaves it detached', () => {
     const [a, b] = pairOf(online(2));
     const { from, to } = b.find('brave new');
@@ -486,8 +506,9 @@ describe('typed over', () => {
       const [one, two] = [a, b].map((on) => on.editor.getText({ blockSeparator: '|' }));
       expect(one).toBe(two);
       // Nothing is scrambled. The "Y" and the typed-again "b" went in at the same place at the
-      // same time, so Yjs puts them in either order; "old" stays whole after the "b".
-      expect(one).toMatch(/Hello (Yb|bY)X?oldX? world/);
+      // same time, so Yjs puts them in either order; "old" stays whole after the "b", and the
+      // "X" is kept, once.
+      expect(one).toMatch(/Hello (Yb|bY)(Xold|oldX) world/);
     },
   );
 });

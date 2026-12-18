@@ -6,16 +6,19 @@ type Placements = ReadonlyMap<string, Placement>;
 
 const NONE: Placements = new Map();
 
-/** Threads that are placed, in document order, and the others with their status. */
+/**
+ * Threads that are placed, in document order, and the others with their status. Threads that
+ * start together are a group, which the list orders by age: coming together or apart changes it.
+ */
 function arrangement(placements: Placements): string {
-  const placed: [string, number][] = [];
+  const starts = new Map<number, string[]>();
   const others: string[] = [];
   for (const [id, place] of placements) {
-    if (place.status === 'placed') placed.push([id, place.from]);
+    if (place.status === 'placed') starts.set(place.from, [...(starts.get(place.from) ?? []), id]);
     else others.push(`${id}:${place.status}`);
   }
-  placed.sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : 1));
-  return [...placed.map(([id]) => id), '|', ...others.sort()].join(',');
+  const placed = [...starts].sort(([a], [b]) => a - b).map(([, ids]) => ids.sort().join('='));
+  return [...placed, '|', ...others.sort()].join(',');
 }
 
 /**

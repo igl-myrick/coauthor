@@ -182,6 +182,27 @@ describe('typing over text', () => {
     expect(other.editor.getHTML()).toBe(on.editor.getHTML());
   });
 
+  test('keeps marks with attributes on the kept letters: a link, italic', () => {
+    const on = open('<p>Hello <a href="https://example.com/"><em>brave</em></a> new</p>');
+    typeOver(on, 'brave', 'bold');
+    const html = on.editor.getHTML();
+    expect(html).toContain('<em>bold</em>');
+    expect(html).toMatch(/<a [^>]*href="https:\/\/example\.com\/"[^>]*><em>bold<\/em><\/a>/);
+    const other = open();
+    send('content', on, other);
+    expect(other.editor.getHTML()).toBe(html);
+  });
+
+  test('types several kept letters again at either end, and the docs still match', () => {
+    const on = open(THREE_LINES);
+    // "bra" kept at the start, " new" at the end.
+    typeOver(on, 'brave new', 'brand new');
+    expect(on.editor.getText({ blockSeparator: '|' })).toContain('Hello brand new world');
+    const other = open();
+    send('content', on, other);
+    expect(other.editor.getHTML()).toBe(on.editor.getHTML());
+  });
+
   test('is one undo step', () => {
     const on = open(THREE_LINES);
     forgetUndo(on);

@@ -5,9 +5,9 @@ import {
   type Placement,
 } from '@coauthor/editor/comments';
 import type { Uuid } from '@coauthor/shared';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { useRef, useState } from 'react';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import * as Y from 'yjs';
 import { createUiStore, UiStoreContext } from '../ui-store';
 import { arrangeThreads } from './arrange-threads';
@@ -17,7 +17,7 @@ import { CommentsPanel } from './CommentsPanel';
 
 const me = '00000000-0000-7000-8000-00000000000a' as Uuid;
 
-function threads() {
+function threads(arrived = false) {
   const doc = new Y.Doc();
   const add = (id: string, quote: string) => {
     createThread(doc, {
@@ -35,7 +35,10 @@ function threads() {
   add('wait', 'waiting text');
   add('done', 'done text');
   resolveThread(doc, 'done', me);
+  // Someone else's, arriving while the list is open.
+  if (arrived) add('new', 'new text');
   const placements = new Map<string, Placement>([
+    ['new', { status: 'placed', from: 1, to: 4 }],
     ['late', { status: 'placed', from: 50, to: 55 }],
     ['early', { status: 'placed', from: 5, to: 9 }],
     ['gone', { status: 'detached' }],
@@ -47,10 +50,10 @@ function threads() {
   };
 }
 
-function Harness({ variant }: { variant: 'panel' | 'sheet' }) {
+function Harness({ variant, arrived = false }: { variant: 'panel' | 'sheet'; arrived?: boolean }) {
   const [open, setOpen] = useState(true);
   const button = useRef<HTMLButtonElement>(null);
-  const { doc, arranged } = threads();
+  const { doc, arranged } = threads(arrived);
   return (
     <UiStoreContext value={store}>
       <CommentsButton
@@ -96,8 +99,12 @@ function Harness({ variant }: { variant: 'panel' | 'sheet' }) {
 let store = createUiStore();
 function setup(variant: 'panel' | 'sheet' = 'panel') {
   store = createUiStore();
-  render(<Harness variant={variant} />);
-  return screen.getByRole('complementary', { name: 'Comments' });
+  const view = render(<Harness variant={variant} />);
+  return Object.assign(screen.getByRole('complementary', { name: 'Comments' }), {
+    arrive: () => {
+      view.rerender(<Harness variant={variant} arrived />);
+    },
+  });
 }
 
 const quotes = (region: HTMLElement) =>
@@ -167,3 +174,24 @@ test('Escape in a reply stays in the reply, and the sheet stays open', () => {
   fireEvent.keyDown(reply, { key: 'Escape' });
   expect(screen.getByRole('complementary', { name: 'Comments' })).toBeDefined();
 });
+
+test.each(['panel', 'sheet'] as const)(
+  'someone else’s new thread never moves focus or scrolls, in the %s',
+  (variant) => {
+    const region = setup(variant);
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    const reply = within(region).getAllByRole('textbox', { name: 'Reply' })[0];
+    if (reply === undefined) throw new Error('no reply');
+    act(() => {
+      reply.focus();
+    });
+    fireEvent.change(reply, { target: { value: 'Half' } });
+    region.arrive();
+    expect(quotes(screen.getByRole('complementary', { name: 'Comments' }))).toContain(
+      ' on “new text”',
+    );
+    expect(document.activeElement).toBe(reply);
+    expect(scroll).not.toHaveBeenCalled();
+  },
+);
