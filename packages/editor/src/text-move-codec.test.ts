@@ -63,3 +63,13 @@ describe('chunks', () => {
     expect(dayOf(Date.UTC(2026, 11, 17))).toBe(20_804);
   });
 });
+
+describe('days before 1970', () => {
+  it('writes a device clock before 1970 as day 0, which reads back', () => {
+    const moves: Move[] = [[1, 0, 2, 0, 3]];
+    expect(decodeChunk(encodeChunk(moves, dayOf(Date.UTC(1969, 11, 1))))).toEqual({
+      day: 0,
+      moves,
+    });
+  });
+});

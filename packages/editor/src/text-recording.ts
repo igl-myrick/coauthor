@@ -310,7 +310,8 @@ function mergedMoves({ local, origin, deleteSet, doc }: Y.Transaction): Move[] {
         if (!there.text.endsWith(gone.text)) continue;
         const start = there.text.length - gone.text.length;
         const copied = gone.runs.map((run) => ({ ...run, pos: start + run.pos }));
-        moves.push(...movesByPlace(copied, there.runs));
+        // One at a time: spreading a long list into push overflows the stack.
+        for (const move of movesByPlace(copied, there.runs)) moves.push(move);
       }
     }
   }

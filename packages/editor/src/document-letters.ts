@@ -64,7 +64,11 @@ export function readLetters(
   for (let index = sameBefore; index < count - sameAfter; index++) {
     blocks.push(readBlock(doc.child(index), types[index] ?? null));
   }
-  blocks.push(...old.slice(old.length - sameAfter));
+  // One at a time: spreading a long list into push overflows the stack.
+  for (let index = old.length - sameAfter; index < old.length; index++) {
+    const block = old[index];
+    if (block !== undefined) blocks.push(block);
+  }
 
   const starts: number[] = [];
   const lettersBefore: number[] = [];
