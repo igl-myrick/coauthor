@@ -3,7 +3,8 @@
 // trusts nothing: whatever is malformed is skipped.
 
 import * as Y from 'yjs';
-import { isRun, type LetterRun } from './text-moves';
+import { isRun } from './text-move-codec';
+import type { LetterRun } from './text-moves';
 
 /**
  * The letters of the content doc a thread is about, as Yjs IDs: a client, a clock and a length

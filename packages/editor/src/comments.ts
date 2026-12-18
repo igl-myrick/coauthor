@@ -2,3 +2,4 @@
 export * from './comment-threads';
 export * from './comment-anchors';
 export * from './comment-tracking';
+export { readMoves } from './text-moves';
