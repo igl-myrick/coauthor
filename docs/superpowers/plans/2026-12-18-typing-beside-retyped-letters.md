@@ -1,5 +1,7 @@
 # Typing beside retyped letters (4.10d) Implementation Plan
 
+> **Superseded (maintainer, 2026-12-18).** Built as written, then measured: one copy per letter made large pastes take seconds. The behaviour stays as it was; only the tests and docs landed. See the design's Outcome and Measurements.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A letter someone types among letters being retyped (4.10c) lands where they typed it or one letter off, never outside the run.

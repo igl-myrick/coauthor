@@ -499,16 +499,16 @@ describe('typed over', () => {
     expect(shown([a, b])).toEqual(['brave new', 'brave new']);
   });
 
-  test.each([{ first: 'a' }, { first: 'b' }])(
-    'while another device types beside the kept letter, both agree ($first syncs first)',
-    ({ first }) => {
+  // Which device syncs first never changes how Yjs merges; which has the lower client ID does.
+  test.each([{ ids: [1, 2] }, { ids: [2, 1] }])(
+    'while another device types beside the kept letter, both agree (client IDs $ids)',
+    ({ ids }) => {
+      clientIds = ids;
       const [a, b] = pairOf(online(2));
       typeOver(a, 'brave new', 'bold');
       // b, apart: "Y" just before "brave", "X" just after its "b".
       b.editor.commands.insertContentAt(b.find('brave').from, 'Y');
       b.editor.commands.insertContentAt(b.find('rave').from, 'X');
-      if (first === 'a') send('content', a, b);
-      else send('content', b, a);
       syncAll([a, b]);
       const [one, two] = [a, b].map((on) => on.editor.getText({ blockSeparator: '|' }));
       expect(one).toBe(two);
@@ -518,6 +518,44 @@ describe('typed over', () => {
       expect(one).toMatch(/Hello (Yb|bY)(Xold|oldX) world/);
     },
   );
+
+  // a, typing "brand new" over "brave new", types the kept "bra" again in one copy; b, apart,
+  // types "Z" inside it. Where b typed is gone, so "Z" goes to the edge of the copy, as a letter
+  // typed into replaced text goes to an edge of the replacement in Yjs, or any editor that merges
+  // (4.10d, maintainer 2026-12-18: copying each letter on its own was too slow for large pastes).
+  test.each(
+    [
+      { gap: 'b|r', at: 'rave' },
+      { gap: 'r|a', at: 'ave' },
+    ].flatMap((each) => [
+      { ...each, ids: [1, 2] },
+      { ...each, ids: [2, 1] },
+    ]),
+  )(
+    'a letter typed inside the retyped letters at $gap goes to their edge (client IDs $ids)',
+    ({ at, ids }) => {
+      clientIds = ids;
+      const [a, b] = pairOf(online(2));
+      typeOver(a, 'brave new', 'brand new');
+      b.editor.commands.insertContentAt(b.find(at).from, 'Z');
+      syncAll([a, b]);
+      const [one, two] = [a, b].map((on) => on.editor.getText({ blockSeparator: '|' }));
+      expect(one).toBe(two);
+      expect(one).toContain('Hello braZnd new world');
+    },
+  );
+
+  test('undoing the typing over, with a letter typed into the retyped ones, leaves both the same', () => {
+    const [a, b] = pairOf(online(2));
+    typeOver(a, 'brave new', 'brand new');
+    b.editor.commands.insertContentAt(b.find('rave').from, 'Z');
+    syncAll([a, b]);
+    a.editor.commands.undo();
+    syncAll([a, b]);
+    const [one, two] = [a, b].map((on) => on.editor.getText({ blockSeparator: '|' }));
+    expect(one).toBe(two);
+    expect(one).toContain('Z');
+  });
 });
 
 describe('telling what detached a thread (4.10f)', () => {

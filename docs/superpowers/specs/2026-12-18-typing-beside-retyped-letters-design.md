@@ -2,38 +2,50 @@
 
 Short design. Slice plan row 4.10d; follows the comments-on-screen plan's Task 2 and decision Q1 (`docs/superpowers/plans/2026-12-17-comments-on-screen.md`).
 
+**Outcome (maintainer, 2026-12-18): the behaviour stays as it is.** One copy per letter was built and measured, and was far too slow on large pastes. A letter typed inside text that someone else is typing over goes to an edge of what replaced it, as in any editor that merges edits. The task adds tests that pin this behaviour in both client-ID orders. The first design, kept below under "Rejected", is what was built and measured.
+
 ## Why
 
-When someone types over a commented phrase, the Yjs binding keeps letters the new text shares with the old ("brave new" → "bold" keeps the "b"), so 4.10c types those letters again: a copy goes in, the old letter is deleted, and the thread detaches. If someone else types among those letters at the same moment, their letter can land outside the run, away from where they typed. Every device still converges; the text is just wrong.
+When someone types over a commented phrase, the Yjs binding keeps letters the new text shares with the old ("brave new" → "bold" keeps the "b"), so 4.10c types those letters again: a copy goes in, the old letter is deleted, and the thread detaches. If someone else types among those letters at the same moment, their letter ends up outside where they typed it. Every device still converges.
 
 ## Cause
 
-`retypeIn` in `packages/editor/src/text-recording.ts` joins kept letters that sit side by side with the same formatting into **one** copy, inserted before the first of them. A letter typed between two kept letters is anchored to the first one; once that is deleted, Yjs places it after the whole copy. Reproduced with a two-doc Yjs script: typing between "a" and "b" of a retyped "ab" gives "abZ" in both client-ID orders, never "aZb".
+`retypeIn` in `packages/editor/src/text-recording.ts` joins kept letters that sit side by side with the same formatting into **one** copy, inserted before the first of them. A letter typed between two kept letters is anchored to the first one; once that is deleted, Yjs places it after the whole copy: "brave new" → "brand new" with "Z" typed between "b" and "r" gives "braZnd new", in both client-ID orders.
 
-## Goal
+## Why that is acceptable
 
-Someone typing among retyped letters lands where they typed, or at most one letter off. The maintainer accepted one letter off (2026-12-18): it is the same thing the 4.10c test already accepts at the edge ("Yb" or "bY").
+Where the letter was typed no longer exists: the other person replaced that text. Every editor that merges edits puts such a letter at an edge of the replacement.
 
-Non-goals: exact placement (impossible while retyping: each copy is new text in the same gap as the other person's letter, and Yjs orders the two by client ID); formatting made at the same moment (4.10e, its own task; this change does not fix it when one letter is kept).
+- In Yjs, replacing "brave new" with "brand new" with no kept letters gives "Zbrand new" (delete, then insert) or "brand newZ" (insert, then delete), in both client-ID orders (two-doc script, 2026-12-18). Today's "braZnd new" is no further from where it was typed.
+- Peritext-style engines (Automerge, Loro, Notion) handle comments as marks with rules for their edges; ADR 0006 rejected comments as marks, and replacing Yjs is out of scope.
+- LibreOffice Writer and Collabora Online never merge: one server process holds each document and applies edits in turn, which rules out offline editing.
 
-## Approaches
+## Measurements (Chromium, `vite dev`, 2026-12-18)
 
-1. **One copy per letter, each just before its own letter (chosen).** Small, inside `text-recording.ts`. In the script, a letter typed into any gap of a 4-letter run lands exactly where typed or one letter off, depending on client-ID order; never outside the run.
-2. **Stop retyping; mark kept letters as no longer the commented text in the record of moves.** Exact, and fixes 4.10e too, but reverses Q1, adds a new kind of record entry (likely a `CONTENT_SCHEMA_VERSION` increment under ADR 0006), and undo must clear the mark. Not chosen.
-3. **Keep one copy per run and repair afterwards.** The repair is itself a concurrent edit with the same problem, and could arrive days later from an offline device. Dropped.
+Select all in a 40-paragraph, 80,000-character essay and paste over it. Work from the paste to the end of its task, four runs each.
 
-## Design
+| Version                                                | Revised essay (one word changed a paragraph) | Identical essay | Yjs items a revised paste adds |
+| ------------------------------------------------------ | -------------------------------------------- | --------------- | ------------------------------ |
+| Today (one copy a run)                                 | 40–64 ms                                     | 20–25 ms        | 160                            |
+| One copy a letter                                      | 4.9–32 s                                     | 0.4–0.8 s       | 159,608                        |
+| One copy a letter, runs over 32 in 32s                 | 78–105 ms                                    | 41–71 ms        | 5,108                          |
+| One copy a letter, only commented letters (50 threads) | 54–113 ms                                    | 35–48 ms        | 1,760                          |
 
-- `retypeIn` stops joining pieces: each letter gets its own `insert` just before it, then that old letter's `delete`, last letter first so earlier indexes don't shift. Same formatting, same transaction, origin, `addToHistory` and mutex as now, so it stays one undo step with the edit.
-- **A letter is a code point, not a UTF-16 unit** (builder's call to keep): splitting an emoji's surrogate pair into two inserts makes Yjs write U+FFFD.
-- Nothing else changes: `keptByBinding`, the record of moves, and the ProseMirror document.
+A paste with nothing kept took 40–80 ms in every version. Items stay in the document for good.
+
+## Rejected
+
+1. **One copy per letter, each just before its own letter.** A letter typed inside the run lands where typed or one letter off. Too slow and too large on big pastes (above). Written as one `applyDelta`, since `Y.Text.insert` with formatting walks the text from its start each time.
+2. **Copies per letter for runs up to 32, then copies of 32.** About twice today's paste cost and 30 times the items, for a precision other editors don't offer.
+3. **Re-type only letters a thread is on.** Closest to today's speed, but the recorder must read the threads; a thread made offline at the same moment keeps a stray highlighted letter; letters the binding kept elsewhere lose their record.
+4. **Stop re-typing; mark kept letters in the record of moves.** Reverses Q1; a later comment on the same letters would lose them unless anchors carried a version of each letter.
+5. **One copy per run, repaired afterwards.** The repair is itself a concurrent edit with the same problem.
 
 ## Tests
 
-- `apps/web/src/editor/comment-tracking.test.ts`: two devices with set client IDs (the helper in `apps/web/src/test/comment-devices.ts` takes `clientId`), **both client-ID orders**. A types over a phrase keeping two or more letters at one end (for example "the cat" → "then"); B, apart, types into each gap of the kept run. Assert both texts match and B's letter is at most one place from where B typed, inside the run.
-- Change the existing "while another device types beside the kept letter" test to vary client-ID order instead of which device syncs first, which doesn't affect the Yjs result.
-- A kept emoji is retyped whole, and the documents still match.
-- The existing undo, formatting and random-run tests still pass.
-- Cost: a long kept run becomes one Yjs item per letter. Check a large paste that shares a long start with the text it replaces stays quick; optimize only if it doesn't.
+- `apps/web/src/editor/comment-tracking.test.ts`: two devices, **both client-ID orders**; one types "brand new" over "brave new" while the other types "Z" between "b" and "r", or "r" and "a". Both devices match, and "Z" is at the edge of the retyped "bra": "braZnd new".
+- The existing "while another device types beside the kept letter" test varies client-ID order instead of which device syncs first, which never changes a Yjs result.
+- Undoing the typing over, with "Z" typed inside, leaves both devices matching.
+- `apps/web/src/editor/text-recording.test.ts`: a kept emoji is retyped whole, and the documents still match.
 
-Done when `pnpm typecheck && pnpm lint && pnpm test` pass, and the slice plan's 4.10d row says it was built. No migration, dependency or content schema change.
+No change to `packages/editor`, and no migration, dependency or content schema change.

@@ -203,6 +203,17 @@ describe('typing over text', () => {
     expect(other.editor.getHTML()).toBe(on.editor.getHTML());
   });
 
+  test('types a kept emoji again whole, and the docs still match', () => {
+    const on = open('<p>Hello 🙂brave new</p>');
+    typeOver(on, '🙂brave', '🙂bold'); // keeps "🙂b"
+    const text = on.editor.getText();
+    expect(text).toContain('Hello 🙂bold new');
+    expect(text).not.toContain('\uFFFD');
+    const other = open();
+    send('content', on, other);
+    expect(other.editor.getHTML()).toBe(on.editor.getHTML());
+  });
+
   test('is one undo step', () => {
     const on = open(THREE_LINES);
     forgetUndo(on);
