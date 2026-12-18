@@ -1,0 +1,79 @@
+/* Comment threads and their comments (comments design, 4.10c). Theme properties only. */
+
+.comment-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.75rem;
+  border: 1px solid var(--ply-border-color);
+  border-radius: var(--ply-radius-md, 0.5rem);
+  background-color: var(--ply-bg-surface);
+}
+
+.comment-thread[data-selected] {
+  border-color: var(--co-comment-underline);
+  box-shadow: var(--ply-shadow-2);
+}
+
+.comment-thread-quote {
+  margin: 0;
+  color: var(--ply-color-secondary);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.comment-thread-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.comment-item-header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 44px;
+}
+
+.comment-item-author {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.comment-item-time,
+.comment-item-edited {
+  color: var(--ply-color-secondary);
+  font-size: 0.875rem;
+}
+
+.comment-item-menu {
+  margin-inline-start: auto;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.comment-item-body {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.comment-item-deleted {
+  color: var(--ply-color-secondary);
+  font-style: italic;
+}
+
+.comment-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.comment-composer textarea {
+  width: 100%;
+  resize: vertical;
+}
+
+.comment-composer-actions button {
+  min-height: 44px;
+}
