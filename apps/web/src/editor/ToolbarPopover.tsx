@@ -27,7 +27,8 @@ function choosingColor(panel: HTMLElement | null): boolean {
  * Escape or a pointer down outside both the panel and its anchor dismisses it. The sheet has a
  * backdrop instead, as `Menu`'s does: a tap on it dismisses the sheet without reaching what is
  * underneath. Escape and the backdrop also move focus back: to the anchor, or wherever
- * `returnFocus` says.
+ * `returnFocus` says. Focus leaving the panel for the page (Tab, Shift+Tab) dismisses it and
+ * goes on where it went; focus going nowhere (the browser's color picker, another window) doesn't.
  */
 export function ToolbarPopover({
   anchorRef,
@@ -135,6 +136,11 @@ export function ToolbarPopover({
         className="toolbar-popover"
         data-variant={variant}
         popover={supportsPopover() ? 'manual' : undefined}
+        onBlur={(event) => {
+          const next = event.relatedTarget;
+          if (next === null || panelRef.current?.contains(next) === true) return;
+          onDismiss();
+        }}
         onKeyDown={(event) => {
           if (event.key !== 'Escape') return;
           event.preventDefault();

@@ -127,3 +127,9 @@ test('Escape closes and returns focus to the editor', async () => {
     expect(document.activeElement).toBe(ed.view.dom);
   });
 });
+
+test('Tab out of the link field closes it', () => {
+  const { onDone, field } = setup([{ type: 'text', text: 'Hello' }], { from: 1, to: 6 });
+  fireEvent.focusOut(field(), { relatedTarget: screen.getByRole('button', { name: 'Link' }) });
+  expect(onDone).toHaveBeenCalled();
+});

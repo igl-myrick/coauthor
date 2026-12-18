@@ -88,7 +88,18 @@ function settle(doc: ProseMirrorNode, from: number, landed: number, key: Step): 
   else {
     ahead = (key.direction === 'right') !== readsRightToLeft($from.parent);
     const beside = ahead ? $from.nodeAfter : $from.nodeBefore;
-    if (beside?.isText) return landed;
+    if (beside?.isText) {
+      // The browser didn't move, though there is text: at the edge of text running the other
+      // way, which is right; or WebKit, stopped by someone's caret drawn between a line's last
+      // letter and its line break. Then on past that letter, a whole one.
+      const letter = ahead
+        ? String.fromCodePoint(doc.textBetween(from, $from.end()).codePointAt(0) ?? 0)
+        : ([...doc.textBetween($from.start(), from)].at(-1) ?? '');
+      const past = from + (ahead ? letter.length : -letter.length);
+      const $past = doc.resolve(past);
+      const then = ahead ? $past.nodeAfter : $past.nodeBefore;
+      return then !== null && then.isInline && !then.isText ? past : landed;
+    }
     if (beside) return from + (ahead ? beside.nodeSize : -beside.nodeSize);
   }
 
@@ -180,6 +191,27 @@ function move(view: EditorView, { key, extend }: { key: Move; extend: boolean })
   return true;
 }
 
+/**
+ * After a click, the side of its position the reader's caret goes on: the line clicked. Past the
+ * end of a wrapped line the position is the wrap, which is also the next line's start.
+ */
+function sideAtPointer(view: EditorView, y: number): void {
+  const { selection } = view.state;
+  if (!selection.empty) return;
+  let before: ReturnType<EditorView['coordsAtPos']>;
+  let after: ReturnType<EditorView['coordsAtPos']>;
+  try {
+    before = view.coordsAtPos(selection.head, -1);
+    after = view.coordsAtPos(selection.head, 1);
+  } catch {
+    return; // Not laid out.
+  }
+  const holds = ({ top, bottom }: { top: number; bottom: number }) => top <= y && y <= bottom;
+  const side = holds(before) && !holds(after) ? -1 : 1;
+  if (side !== caretSide.getState(view.state))
+    view.dispatch(view.state.tr.setMeta(caretSide, side));
+}
+
 /** Keyboard selection in a read-only document. Does nothing while the editor is editable. */
 export const ReadOnlySelection = Extension.create({
   name: 'readOnlySelection',
@@ -205,10 +237,25 @@ export const ReadOnlySelection = Extension.create({
           attributes: (): Record<string, string> =>
             editor.isEditable ? {} : { 'aria-readonly': 'true' },
           handleDOMEvents: {
+            mouseup(view, event) {
+              if (editor.isEditable) return false;
+              // Once the click's selection has reached the editor.
+              const y = event.clientY;
+              requestAnimationFrame(() => {
+                if (!view.isDestroyed && !editor.isEditable) sideAtPointer(view, y);
+              });
+              return false;
+            },
             // ProseMirror's own key handling, `handleKeyDown` too, is off in a read-only view.
             keydown(view, event) {
               // Focus on a link or a checkbox in the text is not focus on the page.
               if (editor.isEditable || !view.hasFocus()) return false;
+              // WebKit goes back in the history on Backspace outside editable text, leaving
+              // the document.
+              if (event.key === 'Backspace') {
+                event.preventDefault();
+                return true;
+              }
               const key = moveFor(event);
               if (key === null || !move(view, { key, extend: event.shiftKey })) return false;
               event.preventDefault();

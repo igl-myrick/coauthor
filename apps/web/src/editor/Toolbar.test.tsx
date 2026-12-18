@@ -28,14 +28,16 @@ function docWithParagraph(text: string): Y.Doc {
 
 let current: Editor | null = null;
 
-function Harness({ doc }: { doc: Y.Doc }) {
+type CommentProps = Pick<Parameters<typeof Toolbar>[0], 'comment' | 'commentOnly'>;
+
+function Harness({ doc, comment = {} }: { doc: Y.Doc; comment?: CommentProps }) {
   const [editor, setEditor] = useState<Editor | null>(null);
   return (
     <>
-      {editor !== null && <Toolbar editor={editor} />}
+      {editor !== null && <Toolbar editor={editor} {...comment} />}
       <ContentEditor
         doc={doc}
-        editable
+        editable={comment.commentOnly !== true}
         label="Notes"
         onContentError={() => undefined}
         onReady={(ready) => {
@@ -47,8 +49,8 @@ function Harness({ doc }: { doc: Y.Doc }) {
   );
 }
 
-async function setup(text = 'Hello world') {
-  render(<Harness doc={docWithParagraph(text)} />);
+async function setup(text = 'Hello world', comment?: CommentProps) {
+  render(<Harness doc={docWithParagraph(text)} {...(comment === undefined ? {} : { comment })} />);
   // By attribute: a hidden toolbar (phones, before editing) has no accessible name to match.
   const toolbar = await waitFor(() => {
     const found = document.querySelector('[role="toolbar"][aria-label="Formatting"]');
@@ -58,7 +60,7 @@ async function setup(text = 'Hello world') {
   const editor = current;
   if (editor === null) throw new Error('no editor');
   await waitFor(() => {
-    expect(editor.isEditable).toBe(true);
+    expect(editor.isEditable).toBe(comment?.commentOnly !== true);
   });
   return { toolbar, editor };
 }
@@ -331,4 +333,73 @@ test('the link button opens a dialog and is not a toggle', async () => {
   });
   expect(button('Link').hasAttribute('aria-pressed')).toBe(false);
   expect(button('Link').getAttribute('aria-haspopup')).toBe('dialog');
+});
+
+describe('Comment', () => {
+  const comment = (blocked = false) => ({ onComment: vi.fn(), blocked });
+
+  test('ends the link group, with its shortcut', async () => {
+    const onComment = comment();
+    const { toolbar } = await setup('Hello world', { comment: onComment });
+    const names = within(toolbar)
+      .getAllByRole('button')
+      .map((control) => control.getAttribute('aria-label'));
+    expect(names.slice(-3)).toEqual(['Link', 'Comment', 'More']);
+    expect(button('Comment').getAttribute('aria-keyshortcuts')).toBe('Control+Alt+M Meta+Alt+M');
+  });
+
+  test('is disabled without a selection of text, and runs with one', async () => {
+    const onComment = comment();
+    const { editor } = await setup('Hello world', { comment: onComment });
+    select(editor, 2, 2);
+    await waitFor(() => {
+      expect(button('Comment').getAttribute('aria-disabled')).toBe('true');
+    });
+    select(editor, 1, 6);
+    await waitFor(() => {
+      expect(button('Comment').getAttribute('aria-disabled')).toBe('false');
+    });
+    fireEvent.click(button('Comment'));
+    expect(onComment.onComment).toHaveBeenCalled();
+  });
+
+  test('is disabled after a content error, whatever is selected', async () => {
+    const blocked = comment(true);
+    const { editor } = await setup('Hello world', { comment: blocked });
+    select(editor, 1, 6);
+    await waitFor(() => {
+      expect(button('Comment').getAttribute('aria-disabled')).toBe('true');
+    });
+    fireEvent.click(button('Comment'));
+    expect(blocked.onComment).not.toHaveBeenCalled();
+  });
+
+  test('a commenter sees a toolbar with only Comment, which arrows stay on', async () => {
+    const { toolbar } = await setup('Hello world', { comment: comment(), commentOnly: true });
+    const controls = within(toolbar).getAllByRole('button');
+    expect(controls.map((control) => control.getAttribute('aria-label'))).toEqual(['Comment']);
+    expect(button('Comment').tabIndex).toBe(0);
+    act(() => {
+      button('Comment').focus();
+    });
+    fireEvent.keyDown(button('Comment'), { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(button('Comment'));
+  });
+
+  test('arrow keys reach Comment between Link and More', async () => {
+    await setup('Hello world', { comment: comment() });
+    act(() => {
+      button('Link').focus();
+    });
+    fireEvent.keyDown(button('Link'), { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(button('Comment'));
+    fireEvent.keyDown(button('Comment'), { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(button('More'));
+  });
+
+  test('on a phone, the commenter’s bar shows without editing', async () => {
+    installMatchMedia(false, 375);
+    const { toolbar } = await setup('Hello world', { comment: comment(), commentOnly: true });
+    expect(toolbar.hidden).toBe(false);
+  });
 });

@@ -210,3 +210,17 @@
     opacity: 0;
   }
 }
+
+/* Comment highlights (comments design, 4.10c): decorations from `CommentHighlights`. */
+.content-editor .comment-highlight {
+  background-color: var(--co-comment-highlight);
+  text-decoration-line: underline;
+  text-decoration-color: var(--co-comment-underline);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.content-editor .comment-highlight-selected {
+  background-color: var(--co-comment-highlight-selected);
+}

@@ -109,6 +109,14 @@ The selected item also gets a 2 px accent bar on its leading edge, so selection 
 | Warning (offline, waiting)              | `--co-warning` | `#ffcf7a` | `#8a5a00` |
 | Danger (not saved, destructive actions) | `--co-danger`  | `#ff9b9b` | `#b42318` |
 
+**Comment highlights** (4.10c, maintainer 2026-12-17): teal, which no text highlight color uses, with an underline so they don't rely on color alone. Page text is at least 4.5:1 on both backgrounds; the underline is at least 3:1 on them and on the page.
+
+| Role                       | Variable                          | Dark      | Light     |
+| -------------------------- | --------------------------------- | --------- | --------- |
+| Highlight                  | `--co-comment-highlight`          | `#163a36` | `#d9f2ee` |
+| Highlight, selected thread | `--co-comment-highlight-selected` | `#22564f` | `#b3e5dd` |
+| Underline                  | `--co-comment-underline`          | `#3ec7b5` | `#0b7a6d` |
+
 A status color appears only next to words that say the same thing (§5).
 
 ### 3.3 The document page

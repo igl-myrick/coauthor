@@ -7,6 +7,7 @@ import {
   Link,
   List,
   ListOrdered,
+  MessageSquarePlus,
   Underline,
   type LucideIcon,
 } from 'lucide-react';
@@ -47,20 +48,35 @@ const CONTROLS = [
   'bulletList',
   'orderedList',
   'link',
+  'comment',
   'more',
 ] as const;
 type Control = (typeof CONTROLS)[number];
 
 /**
  * The formatting toolbar above the page (formatting toolbar design): every format of the
- * content schema, both color pickers and the link field. Shown only to people who can edit;
- * the document screen decides. A `role="toolbar"` with roving focus: arrows move along it,
- * Tab leaves it. On phones it is fixed above the on-screen keyboard, shown only while editing.
+ * content schema, both color pickers and the link field, and Comment for those who may comment
+ * (comments design, 4.10c). Commenters see a toolbar with only Comment; the document screen
+ * decides. A `role="toolbar"` with roving focus: arrows move along it, Tab leaves it. On phones
+ * it is fixed above the on-screen keyboard, shown only while editing, or always with only Comment.
  */
-export function Toolbar({ editor }: { editor: Editor }) {
+export function Toolbar({
+  editor,
+  comment = null,
+  commentOnly = false,
+}: {
+  editor: Editor;
+  /** Comment's action, and whether a content error rules it out; null hides it. */
+  comment?: { onComment: () => void; blocked: boolean } | null;
+  /** Only Comment, for people who may comment but not edit. */
+  commentOnly?: boolean;
+}) {
   const state = useToolbarState(editor);
   const toolbarRef = useRef<HTMLDivElement>(null);
-  const [focused, setFocused] = useState<Control>('style');
+  const controls: readonly Control[] = commentOnly
+    ? ['comment']
+    : CONTROLS.filter((name) => name !== 'comment' || comment !== null);
+  const [focused, setFocused] = useState<Control>(commentOnly ? 'comment' : 'style');
   const [linkOpen, setLinkOpen] = useState(false);
   const linkRef = useRef<HTMLButtonElement | null>(null);
   const phone = useLayout() === 'phone';
@@ -119,9 +135,9 @@ export function Toolbar({ editor }: { editor: Editor }) {
 
   const onKeyDown = (event: KeyboardEvent) => {
     // Only between the bar's own controls: keys inside a menu or panel are theirs.
-    const index = CONTROLS.indexOf(controlOf(event.target) as Control);
+    const index = controls.indexOf(controlOf(event.target) as Control);
     if (index === -1) return;
-    const last = CONTROLS.length - 1;
+    const last = controls.length - 1;
     const moves: Record<string, number> = {
       ArrowRight: index === last ? 0 : index + 1,
       ArrowLeft: index === 0 ? last : index - 1,
@@ -131,7 +147,7 @@ export function Toolbar({ editor }: { editor: Editor }) {
     const next = moves[event.key];
     if (next === undefined) return;
     event.preventDefault();
-    const name = CONTROLS[next];
+    const name = controls[next];
     if (name === undefined) return;
     setFocused(name);
     toolbarRef.current?.querySelector<HTMLElement>(`[data-control="${name}"]`)?.focus();
@@ -168,6 +184,43 @@ export function Toolbar({ editor }: { editor: Editor }) {
     ? 'Code block'
     : (STYLES.find((style) => style.block === state.block)?.label ?? 'Normal text');
 
+  const commentButton =
+    comment === null ? null : (
+      <button
+        data-control="comment"
+        tabIndex={tabIndex('comment')}
+        type="button"
+        className="btn btn-ghost btn-icon toolbar-button"
+        aria-label="Comment"
+        title="Comment"
+        aria-keyshortcuts="Control+Alt+M Meta+Alt+M"
+        // Still focusable, so the arrow keys reach it, as in a toolbar they should.
+        aria-disabled={comment.blocked || !state.commentable}
+        onMouseDown={keepSelection}
+        onClick={() => {
+          if (!comment.blocked && state.commentable) comment.onComment();
+        }}
+      >
+        <MessageSquarePlus size={18} strokeWidth={1.75} aria-hidden />
+      </button>
+    );
+
+  if (commentOnly) {
+    return (
+      <div
+        ref={toolbarRef}
+        role="toolbar"
+        aria-label="Formatting"
+        className="toolbar"
+        data-variant={phone ? 'bottom' : 'top'}
+        style={phone ? ({ '--toolbar-inset': `${keyboardInset}px` } as CSSProperties) : undefined}
+        onKeyDown={onKeyDown}
+      >
+        <Group>{commentButton}</Group>
+      </div>
+    );
+  }
+
   return (
     <div
       ref={toolbarRef}
@@ -175,7 +228,7 @@ export function Toolbar({ editor }: { editor: Editor }) {
       aria-label="Formatting"
       className="toolbar"
       data-variant={phone ? 'bottom' : 'top'}
-      hidden={phone && !editing}
+      hidden={phone && !editing && !commentOnly}
       style={phone ? ({ '--toolbar-inset': `${keyboardInset}px` } as CSSProperties) : undefined}
       onKeyDown={onKeyDown}
       onFocus={(event) => {
@@ -301,6 +354,7 @@ export function Toolbar({ editor }: { editor: Editor }) {
             }}
           />
         )}
+        {commentButton}
       </Group>
       <Group>
         <Menu

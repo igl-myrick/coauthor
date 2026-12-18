@@ -470,3 +470,19 @@ test('before any move, the caret is at the first text of a document that starts 
   expect(coords).toHaveBeenLastCalledWith(3, 1);
   expect(carets()).toHaveLength(1);
 });
+
+test("where the browser doesn't move, at the edge of mixed-direction text, the caret stays", () => {
+  // "abc " runs left to right, "שלום" right to left: before ש (5) is the line's right edge.
+  const { editor, page } = setUp('<p>abc שלום</p>');
+  editor.commands.setTextSelection(5);
+  press(page, { key: 'ArrowRight' });
+  expect(editor.state.selection.head).toBe(5);
+});
+
+test("where the browser doesn't move before a line break, the caret goes on a whole letter", () => {
+  // WebKit stops before the last letter of a line when someone's caret is drawn after it.
+  const { editor, page } = setUp('<p>One😀<br>Two</p>');
+  editor.commands.setTextSelection(4);
+  press(page, { key: 'ArrowRight' });
+  expect(editor.state.selection.head).toBe(6);
+});

@@ -30,7 +30,8 @@ export function encodeChunk(moves: readonly Move[], day: number): Uint8Array {
   const out: number[] = [];
   const write = (value: number): void => writeNumber(out, value);
   write(CHUNK_FORMAT);
-  write(day);
+  // A device clock before 1970 gives a negative day, which the format can't hold.
+  write(Math.max(0, day));
   write(clients.length);
   clients.forEach(write);
   let fromEnd = 0;

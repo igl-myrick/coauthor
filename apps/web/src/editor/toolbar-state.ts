@@ -1,5 +1,6 @@
 import { toStoredColor, type StoredColor } from '@coauthor/editor';
 import { useEditorState, type Editor } from '@tiptap/react';
+import { draftFromSelection } from '../comments/start-comment';
 
 export type BlockStyle = 'paragraph' | 'heading1' | 'heading2' | 'heading3' | 'other';
 
@@ -22,6 +23,8 @@ export type ToolbarState = {
   highlight: StoredColor | null;
   /** The link's address at the selection, or null. */
   link: string | null;
+  /** The selection holds text a thread can be started on. */
+  commentable: boolean;
 };
 
 const storedOrNull = (value: unknown): StoredColor | null =>
@@ -55,6 +58,7 @@ export function readToolbarState(editor: Editor): ToolbarState {
       ? (storedOrNull(editor.getAttributes('highlight')['color']) ?? 'preset:yellow')
       : null,
     link: editor.isActive('link') && typeof href === 'string' ? href : null,
+    commentable: draftFromSelection(editor.state) !== null,
   };
 }
 

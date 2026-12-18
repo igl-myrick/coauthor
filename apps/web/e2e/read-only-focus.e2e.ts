@@ -337,3 +337,38 @@ test("the viewer's own caret follows its text, and goes when they can edit", asy
     await expect(editorA).toContainText('Second line from Ben');
   });
 });
+
+test("a click past a wrapped line's end puts the reader's caret on that line", async ({
+  browser,
+}) => {
+  await withViewer(browser, async ({ pageA, pageB, editorA, editorB }) => {
+    await editorA.click();
+    await pageA.keyboard.press('Control+End');
+    await pageA.keyboard.press('Enter');
+    // One long word, broken where the line ends: no space marks the wrap.
+    await pageA.keyboard.type(`Wrapping ${'abcdefghij'.repeat(30)}`);
+    const long = editorB.locator('p').last();
+    await expect(long).toContainText('Wrapping');
+    await pageA.getByRole('textbox', { name: 'Title', exact: true }).focus();
+
+    // The paragraph's first line, as laid out.
+    const first = await long.evaluate((paragraph) => {
+      const range = document.createRange();
+      range.selectNodeContents(paragraph);
+      const rects = [...range.getClientRects()];
+      const top = Math.min(...rects.map(({ top }) => top));
+      const line = rects.filter((rect) => Math.abs(rect.top - top) < 2);
+      return { top, middle: top + (line[0]?.height ?? 0) / 2 };
+    });
+    const page = await editorB.boundingBox();
+    if (page === null) throw new Error('no page');
+    // At the page's right edge: past the line's last letter, which wrapped before it.
+    const pastEnd = page.x + page.width - 4;
+
+    await pageB.mouse.click(pastEnd, first.middle);
+    const caret = pageB.locator('.read-only-caret');
+    await expect(caret).toHaveCount(1);
+    await expect.poll(() => topOf(caret)).toBeLessThan(first.top + 3);
+    expect(await topOf(caret)).toBeGreaterThan(first.top - 3);
+  });
+});

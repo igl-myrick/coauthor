@@ -1,0 +1,43 @@
+/* The comments margin beside the page (comments design, 4.10c). Cards are placed by script,
+   level with their text. Theme properties only. */
+
+.comments-margin {
+  position: relative;
+  flex: none;
+  width: 18.5rem;
+}
+
+.comments-margin-card,
+.comments-margin-off-page {
+  position: absolute;
+  inset-inline: 0;
+}
+
+.comments-margin-card {
+  transition: top 150ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .comments-margin-card {
+    transition: none;
+  }
+}
+
+.comments-off-page {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--ply-border-color);
+}
+
+.comments-off-page + .comments-off-page {
+  margin-top: 1rem;
+}
+
+.comments-off-page-heading {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--ply-color-secondary);
+}

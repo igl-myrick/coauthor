@@ -77,3 +77,30 @@
     border-inline: none;
   }
 }
+
+/* The page and, beside it, the comments margin or side panel (comments design, 4.10c). The page
+   moves left only while there is something in the margin. */
+.document-columns {
+  display: flex;
+  align-items: flex-start;
+  gap: 1.5rem;
+}
+
+.document-columns > .document-page {
+  flex: 1;
+  min-width: 0;
+}
+
+.document-body:has(> .document-columns > .comments-margin) {
+  max-width: calc(680px + 2rem + 18.5rem + 1.5rem);
+}
+
+.document-body:has(> .document-columns > .comments-panel) {
+  max-width: calc(680px + 2rem + 20rem + 1.5rem);
+}
+
+@media (max-width: 767px) {
+  .document-columns {
+    gap: 0;
+  }
+}

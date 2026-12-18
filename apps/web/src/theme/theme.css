@@ -211,6 +211,10 @@
   --co-highlight-purple: #43306b;
   --co-highlight-pink: #64284a;
   --co-highlight-gray: #3a3d44;
+  /* Comment highlights: teal, the accent, which no text highlight color uses. */
+  --co-comment-highlight: #163a36;
+  --co-comment-highlight-selected: #22564f;
+  --co-comment-underline: #3ec7b5;
 }
 
 [data-theme='coauthor-light'] {
@@ -396,6 +400,9 @@
   --co-highlight-purple: #e8dcff;
   --co-highlight-pink: #ffd9ea;
   --co-highlight-gray: #e6e7ea;
+  --co-comment-highlight: #d9f2ee;
+  --co-comment-highlight-selected: #b3e5dd;
+  --co-comment-underline: #0b7a6d;
 }
 
 /*

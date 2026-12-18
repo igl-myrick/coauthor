@@ -149,7 +149,7 @@ A thread is about the letters in its anchor, and any letter a chain of records j
 
 **Reading trusts nothing:** malformed records are skipped, and following them stops at a limit shared by all threads, so a modified client can't hang the editor.
 
-**Known limits, accepted:** cut and paste, and delete and retype, detach the thread. If identical letters sit side by side and one is deleted, Yjs can't tell which, so the highlight may be a letter off, or on the other of two identical words. **Left for 4.10c:** typing over a phrase with text that shares its first or last letter ("brave new" → "bold") leaves that letter highlighted, because the Yjs binding keeps it.
+**Known limits, accepted:** cut and paste, and delete and retype, detach the thread. If identical letters sit side by side and one is deleted, Yjs can't tell which, so the highlight may be a letter off, or on the other of two identical words. Typing over a phrase with text that shares its first or last letter ("brave new" → "bold"): the Yjs binding keeps those letters, so the editing device types them again and the thread detaches (4.10c). **Left for 4.10d and 4.10e:** someone typing into, or formatting, those letters at the same moment can see their word land outside where they typed it, or their formatting lost; devices still converge.
 
 ### Outdated apps and content errors
 
