@@ -4,7 +4,7 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 import { DEFAULT_THEME_SETTING, isThemeSetting, type ThemeSetting } from './theme/theme';
 
 // This device's UI preferences, persisted in localStorage as
-// { state: { theme, railCollapsed }, version }. public/theme-init.js reads only
+// { state: { theme, railCollapsed, showAllThreads }, version }. public/theme-init.js reads only
 // state.theme from this key before the app renders, so the key and that field
 // must not change without it.
 export const PREFERENCES_STORAGE_KEY = 'coauthor:preferences';
@@ -15,6 +15,9 @@ export interface PreferencesState {
   /** The user's choice to collapse the rail; `null` until they make one, so the layout decides. */
   railCollapsed: boolean | null;
   setRailCollapsed: (collapsed: boolean) => void;
+  /** Every thread beside the page, rather than one at a time (4.10f). Off by default. */
+  showAllThreads: boolean;
+  setShowAllThreads: (show: boolean) => void;
 }
 
 export type PreferencesStore = StoreApi<PreferencesState>;
@@ -31,20 +34,31 @@ export function createPreferencesStore(): PreferencesStore {
         setRailCollapsed: (railCollapsed) => {
           set({ railCollapsed });
         },
+        showAllThreads: false,
+        setShowAllThreads: (showAllThreads) => {
+          set({ showAllThreads });
+        },
       }),
       {
         name: PREFERENCES_STORAGE_KEY,
         storage: createJSONStorage(() => localStorage),
-        partialize: (state) => ({ theme: state.theme, railCollapsed: state.railCollapsed }),
+        partialize: (state) => ({
+          theme: state.theme,
+          railCollapsed: state.railCollapsed,
+          showAllThreads: state.showAllThreads,
+        }),
         // Stored data is untrusted: keep only known values.
         merge: (persisted, current) => {
           const stored = typeof persisted === 'object' && persisted !== null ? persisted : {};
           const theme: unknown = 'theme' in stored ? stored.theme : undefined;
           const railCollapsed: unknown = 'railCollapsed' in stored ? stored.railCollapsed : null;
+          const showAllThreads: unknown =
+            'showAllThreads' in stored ? stored.showAllThreads : false;
           return {
             ...current,
             theme: isThemeSetting(theme) ? theme : current.theme,
             railCollapsed: typeof railCollapsed === 'boolean' ? railCollapsed : null,
+            showAllThreads: showAllThreads === true,
           };
         },
       },

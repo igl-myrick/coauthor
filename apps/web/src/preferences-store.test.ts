@@ -17,7 +17,7 @@ test('railCollapsed starts as null', () => {
 
 test('setRailCollapsed persists with the theme', () => {
   createPreferencesStore().getState().setRailCollapsed(true);
-  expect(stored()).toEqual({ theme: 'dark', railCollapsed: true });
+  expect(stored()).toEqual({ theme: 'dark', railCollapsed: true, showAllThreads: false });
 });
 
 test('keeps the theme and drops a corrupt railCollapsed', () => {
@@ -45,4 +45,22 @@ test('keeps a stored choice to expand the rail', () => {
     '{"state":{"theme":"dark","railCollapsed":false},"version":0}',
   );
   expect(createPreferencesStore().getState().railCollapsed).toBe(false);
+});
+
+test('Show all threads is off until chosen, and remembered', () => {
+  const store = createPreferencesStore();
+  expect(store.getState().showAllThreads).toBe(false);
+  store.getState().setShowAllThreads(true);
+  expect(stored()).toMatchObject({ showAllThreads: true });
+  expect(createPreferencesStore().getState().showAllThreads).toBe(true);
+});
+
+test.each(['"yes"', '1', 'null', '{}'])('a stored Show all threads of %s is ignored', (value) => {
+  localStorage.setItem(
+    PREFERENCES_STORAGE_KEY,
+    `{"state":{"theme":"light","showAllThreads":${value}},"version":0}`,
+  );
+  const state = createPreferencesStore().getState();
+  expect(state.showAllThreads).toBe(false);
+  expect(state.theme).toBe('light');
 });
