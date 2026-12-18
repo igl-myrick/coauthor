@@ -997,6 +997,8 @@ describe('comments', () => {
 
     test('someone else’s new thread opens no card', async () => {
       const { lease } = await openCommented('commenter');
+      // Saving isn't what this is about (see 'posting focuses the new thread').
+      vi.spyOn(db.table('$contents.doc_updates'), 'add').mockResolvedValue(1);
       act(() => {
         createThread(lease.comments.session.doc, {
           id: 'theirs',
