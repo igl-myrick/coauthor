@@ -1,5 +1,5 @@
 // Steps a person takes in the app, found by role and accessible name.
-import { expect, type Page } from '@playwright/test';
+import { expect, type BrowserContext, type Page } from '@playwright/test';
 import type { TestUser } from './users';
 
 /** Signs in through the local-only email form and waits for the document list. */
@@ -50,4 +50,24 @@ export async function highestScrollDuring(
   await action();
   await page.waitForTimeout(300);
   return page.evaluate(() => (window as unknown as { highestScroll: number }).highestScroll);
+}
+
+/**
+ * Turns Show all threads on for every page `context` opens (4.10f): the preference this device
+ * keeps, set before the app reads it.
+ */
+export async function showAllThreads(context: BrowserContext): Promise<void> {
+  await context.addInitScript(() => {
+    // Only the app's own pages: frames such as about:blank may have no storage.
+    if (location.protocol !== 'http:') return;
+    const key = 'coauthor:preferences';
+    const stored = JSON.parse(localStorage.getItem(key) ?? '{"state":{},"version":0}') as {
+      state: Record<string, unknown>;
+      version: number;
+    };
+    localStorage.setItem(
+      key,
+      JSON.stringify({ ...stored, state: { ...stored.state, showAllThreads: true } }),
+    );
+  });
 }

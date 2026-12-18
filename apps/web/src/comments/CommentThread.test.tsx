@@ -193,10 +193,11 @@ test('Escape in the reply closes it and keeps focus in the thread', () => {
   expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Reply…' }));
 });
 
-test('posting a reply closes the field', () => {
+test('posting a reply closes the field and keeps focus in the thread', () => {
   const { rerender } = setup({ me: ben });
   fireEvent.change(openReply(), { target: { value: 'Yes' } });
   fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
   rerender();
   expect(screen.queryByRole('textbox')).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Reply…' }));
 });

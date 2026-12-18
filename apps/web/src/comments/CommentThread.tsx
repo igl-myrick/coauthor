@@ -49,7 +49,8 @@ export function CommentThread({
   const drafted = useUiStore((state) => (state.comments.drafts[replyKey] ?? '') !== '');
   const [replying, setReplying] = useState(false);
   const replyButton = useRef<HTMLButtonElement>(null);
-  // Closed by this person: focus goes to the field that replaces the composer, once it shows.
+  // Closed or posted by this person: focus goes to the field that replaces the composer, once it
+  // shows, so it stays in the thread (and Escape still leaves it).
   const refocus = useRef(false);
   const closeReply = () => {
     refocus.current = true;
@@ -105,7 +106,7 @@ export function CommentThread({
               });
               if (posted) {
                 announce('Reply posted');
-                setReplying(false);
+                closeReply();
               }
               return posted;
             }}
