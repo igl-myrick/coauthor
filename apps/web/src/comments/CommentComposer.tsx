@@ -14,9 +14,11 @@ export function CommentComposer({
   submitLabel,
   onSubmit,
   onCancel,
+  placeholder = label,
   autoFocus = false,
 }: {
   label: string;
+  placeholder?: string;
   draftKey: string;
   submitLabel: string;
   onSubmit: (body: string) => boolean;
@@ -63,7 +65,7 @@ export function CommentComposer({
         id={id}
         rows={2}
         maxLength={MAX_BODY}
-        placeholder={label}
+        placeholder={placeholder}
         value={draft}
         autoFocus={autoFocus}
         onChange={(event) => {
