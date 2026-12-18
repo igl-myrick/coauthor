@@ -560,6 +560,25 @@ describe('typed over', () => {
     },
   );
 
+  // Typing "brave" over "brave new": the binding keeps "brave " and the space ProseMirror kept
+  // before "world" goes, so the space after "brave" stands where ProseMirror kept one.
+  test.each([{ ids: [1, 2] }, { ids: [2, 1] }])(
+    'formatting a phrase while its own first word is pasted over it comes out like a replace (client IDs $ids)',
+    ({ ids }) => {
+      clientIds = ids;
+      const [a, b] = pairOf(online(2));
+      typeOver(a, 'brave new', 'brave');
+      const { from, to } = b.find('brave');
+      b.editor.chain().setTextSelection({ from, to }).toggleBold().run();
+      syncAll([a, b]);
+      const [one, two] = [a, b].map((on) => on.editor.getHTML());
+      expect(one).toBe(two);
+      expect(one).toContain('Hello brave world');
+      expect(one).not.toContain('<strong>');
+      expect(shown([a, b])).toEqual(['detached', 'detached']);
+    },
+  );
+
   test.each([{ ids: [1, 2] }, { ids: [2, 1] }])(
     'formatting the end of the phrase while it is typed over makes the replacement all bold or none (client IDs $ids)',
     ({ ids }) => {

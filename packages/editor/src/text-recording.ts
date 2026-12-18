@@ -223,8 +223,18 @@ function keptByBinding(
       const pos = run.pos + done;
       while ((kept[index]?.pos ?? Infinity) + (kept[index]?.length ?? 0) <= pos) index += 1;
       const covering = kept[index];
-      if (covering !== undefined && covering.pos <= pos) continue;
       const clock = run.clock + done;
+      // A letter ProseMirror kept is left, unless the binding put another old letter there: its
+      // diff runs over the whole text, so typing "brave" over "brave new" keeps the space after
+      // "brave" where ProseMirror kept the one before "world".
+      if (
+        covering !== undefined &&
+        covering.pos <= pos &&
+        covering.client === run.client &&
+        covering.clock + (pos - covering.pos) === clock
+      ) {
+        continue;
+      }
       if (!isOld(run.client, clock)) continue;
       const last = typedOver.at(-1);
       if (last?.client === run.client && last.clock + last.length === clock) last.length += 1;

@@ -37,10 +37,14 @@ Option 1 was chosen (maintainer, 2026-12-18). Rejected: copying next to the new 
 
 ## Design
 
-- **What is re-typed:** in each `Y.Text` where the edit left letters the binding kept (`keptByBinding`, unchanged), the region around them. It runs from the first such letter to the last, together with the letters this edit just typed that touch them (this device's client, clock from `this.clock` on). It is the stretch the binding's `simpleDiff` wrote. Letters ProseMirror kept are never in it; they keep their IDs and records as now.
+- **What is re-typed:** in each `Y.Text` where the edit left letters the binding kept (`keptByBinding`), the region around them. It runs from the first such letter to the last, together with the letters this edit just typed that touch them (this device's client, clock from `this.clock` on). It is the stretch the binding's `simpleDiff` wrote. Old letters ProseMirror kept are never in it; they keep their IDs and records as now. One exception, found in the final review: the binding's diff runs over the whole text, so typing "brave" over "brave new" keeps the space after "brave" where ProseMirror kept the one before "world". A letter at a place ProseMirror kept whose ID isn't the one ProseMirror kept there counts as kept by the binding.
 - **How:** in the existing `retype` transaction (binding origin, `addToHistory`, inside `binding.mux`), one `applyDelta` per text: `retain` to the region, `delete` its length, then `insert` its letters in formatting segments, each with the attributes it has now. That is the binding's own delete-then-insert. Yjs places the insert after the deleted letters, as in a plain replace.
 - **Unchanged:** `keptByBinding`, the moves record (still written from letters read after the re-type), undo as one step with the edit, and the ProseMirror document.
 - **Cost:** still one copy a region; the letters just typed are written a second time. A select-all paste over an 80,000-character essay must stay close to today's (below).
+
+## Known limit
+
+In the case above, the space ProseMirror kept is already deleted by the binding when re-typing runs. Someone typing or formatting at that space, or the letter after it, at the same moment can see their edit land at the other edge of the replacement. In the final review's fuzz, 15 of 1,728 runs differed from a plain replace, all of this kind; every device converges. Formatting the typed-over phrase itself comes out as with a replace.
 
 ## Tests
 
