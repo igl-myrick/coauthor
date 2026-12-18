@@ -385,6 +385,19 @@ describe('placements', () => {
     expect(threadPlacements(b.editor.state)).not.toBe(before);
   });
 
+  test('typing before a thread takes one transaction: the moved thread is where the change put it', () => {
+    const [, b] = pairOf(online(2));
+    let transactions = 0;
+    const count = () => {
+      transactions++;
+    };
+    b.editor.on('transaction', count);
+    b.editor.commands.insertContentAt(1, 'X');
+    b.editor.off('transaction', count);
+    expect(transactions).toBe(1);
+    expect(b.shows()).toBe('brave new');
+  });
+
   test('are empty without comments to track', () => {
     const a = open({ content: THREE_LINES });
     expect(threadPlacements(a.editor.state).size).toBe(0);

@@ -27,3 +27,32 @@ test('no editor, no placements', () => {
   const { result } = renderHook(() => usePlacements(null));
   expect(result.current.size).toBe(0);
 });
+
+test('typing that only shifts threads gives the same map, so nothing re-renders', () => {
+  on = device({ content: THREE_LINES });
+  const { result } = renderHook(() => usePlacements(on?.editor ?? null));
+  act(() => {
+    on?.comment('brave', 'a');
+    on?.comment('Last', 'b');
+  });
+  const before = result.current;
+  act(() => {
+    on?.editor.commands.insertContentAt(on.find('Hello').from, 'Oh, ');
+  });
+  expect(result.current).toBe(before);
+});
+
+test('a thread changing status gives a new map', () => {
+  on = device({ content: THREE_LINES });
+  const { result } = renderHook(() => usePlacements(on?.editor ?? null));
+  act(() => {
+    on?.comment('brave', 'a');
+    on?.comment('Last', 'b');
+  });
+  const before = result.current;
+  act(() => {
+    on?.editor.commands.deleteRange(on.find('brave'));
+  });
+  expect(result.current).not.toBe(before);
+  expect(result.current.get('a')).toEqual({ status: 'detached' });
+});

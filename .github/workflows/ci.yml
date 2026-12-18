@@ -92,7 +92,7 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ steps.playwright.outputs.version }}-${{ runner.os }}
 
-      - run: pnpm --filter @coauthor/web exec playwright install --with-deps chromium firefox
+      - run: pnpm --filter @coauthor/web exec playwright install --with-deps chromium firefox webkit
 
       - run: pnpm test:e2e
 

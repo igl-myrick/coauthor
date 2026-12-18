@@ -5,7 +5,8 @@ import type { Editor } from '@tiptap/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { HighlightView } from '@coauthor/editor/comments';
 import { arrangeThreads } from '../comments/arrange-threads';
-import { commentRights } from '../comments/comment-rights';
+import { rightsFor } from '../comments/comment-rights';
+import { mayWriteComments } from '../content/comment-access';
 import { CommentsArea } from '../comments/CommentsArea';
 import { CommentsButton } from '../comments/CommentsButton';
 import { draftFromSelection, draftPlace } from '../comments/start-comment';
@@ -153,12 +154,18 @@ export function DocumentScreen({
     [threads],
   );
   const commentPeople = useCommentPeople(db, authors);
-  const rights = commentRights({
+  // Kept while who may write stays the same: the connection changes on every edit (its count of
+  // unsynced changes), and new rights would re-render every thread on each keystroke.
+  const writeComments = mayWriteComments({
     role,
     trashed,
-    userId,
-    comments: { status: comments.status, connection: comments.connection },
+    loaded: comments.status === 'loaded',
+    connection: comments.connection,
   });
+  const rights = useMemo(
+    () => rightsFor({ role, userId, write: writeComments }),
+    [role, userId, writeComments],
+  );
   const preview = composer !== null && editor !== null ? draftPlace(editor.state, composer) : null;
   const previewFrom = preview?.from ?? null;
   const previewTo = preview?.to ?? null;

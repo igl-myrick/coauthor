@@ -88,7 +88,9 @@ function settle(doc: ProseMirrorNode, from: number, landed: number, key: Step): 
   else {
     ahead = (key.direction === 'right') !== readsRightToLeft($from.parent);
     const beside = ahead ? $from.nodeAfter : $from.nodeBefore;
-    if (beside?.isText) return landed;
+    // The browser didn't move, though there is text to go to: WebKit, where someone's caret is
+    // drawn beside a line break. One character on.
+    if (beside?.isText) return from + (ahead ? 1 : -1);
     if (beside) return from + (ahead ? beside.nodeSize : -beside.nodeSize);
   }
 
@@ -239,6 +241,12 @@ export const ReadOnlySelection = Extension.create({
             keydown(view, event) {
               // Focus on a link or a checkbox in the text is not focus on the page.
               if (editor.isEditable || !view.hasFocus()) return false;
+              // WebKit goes back in the history on Backspace outside editable text, leaving
+              // the document.
+              if (event.key === 'Backspace') {
+                event.preventDefault();
+                return true;
+              }
               const key = moveFor(event);
               if (key === null || !move(view, { key, extend: event.shiftKey })) return false;
               event.preventDefault();

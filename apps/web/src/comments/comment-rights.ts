@@ -37,6 +37,19 @@ export function commentRights({
     loaded: comments.status === 'loaded',
     connection: comments.connection,
   });
+  return rightsFor({ role, userId, write });
+}
+
+/** The rights of someone who may write comments now, or may not. */
+export function rightsFor({
+  role,
+  userId,
+  write,
+}: {
+  role: Role | null;
+  userId: Uuid;
+  write: boolean;
+}): CommentRights {
   const isEditor = role === 'editor' || role === 'owner';
   return {
     write,

@@ -43,8 +43,14 @@ export function CommentsMargin({
   useEffect(() => {
     const margin = marginRef.current;
     if (margin === null) return;
+    // Once a frame, before it is drawn: a keystroke isn't kept waiting on the margin, and edits
+    // arriving together are laid out once.
+    let frame: number | null = null;
     const layout = () => {
-      layoutMargin(margin, editor, arranged.open, composerFrom, selected);
+      frame ??= requestAnimationFrame(() => {
+        frame = null;
+        layoutMargin(margin, editor, arranged.open, composerFrom, selected);
+      });
     };
     editor.on('transaction', layout);
     const observer = new ResizeObserver(layout);
@@ -54,6 +60,7 @@ export function CommentsMargin({
     return () => {
       editor.off('transaction', layout);
       observer.disconnect();
+      if (frame !== null) cancelAnimationFrame(frame);
     };
   }, [editor, arranged.open, composerFrom, selected]);
 
@@ -114,19 +121,35 @@ function layoutMargin(
   if (composerFrom !== null) anchors.push({ id: COMPOSER, from: composerFrom });
   // Stable: equal starts keep the open threads' order, the composer after them.
   anchors.sort((a, b) => a.from - b.from);
+  // Each thread's highlight, where it has one: its top is cheaper to read than the text's.
+  const highlights = new Map<string, HTMLElement>();
+  for (const highlight of editor.view.dom.querySelectorAll<HTMLElement>('[data-thread-id]')) {
+    const id = highlight.dataset['threadId'] ?? '';
+    if (!highlights.has(id)) highlights.set(id, highlight);
+  }
   const boxes = anchors.flatMap(({ id, from }) => {
     const card = cards.get(id);
-    return card === undefined ? [] : [{ id, top: at(from), height: card.offsetHeight }];
+    const highlight = highlights.get(id);
+    const top =
+      highlight === undefined
+        ? at(from)
+        : Math.max(0, highlight.getBoundingClientRect().top - origin);
+    return card === undefined ? [] : [{ id, top, height: card.offsetHeight }];
   });
   const tops = layoutCards(boxes, composerFrom !== null ? COMPOSER : selected, GAP);
   let bottom = 0;
   for (const { id, height } of boxes) {
     const top = tops.get(id) ?? 0;
     const card = cards.get(id);
-    if (card !== undefined) card.style.top = `${top}px`;
+    if (card !== undefined) setStyle(card, 'top', `${top}px`);
     bottom = Math.max(bottom, top + height);
   }
   const offPage = margin.querySelector<HTMLElement>('.comments-margin-off-page');
-  if (offPage !== null) offPage.style.top = `${bottom + GAP * 2}px`;
-  margin.style.minHeight = `${bottom + (offPage?.offsetHeight ?? 0) + GAP * 2}px`;
+  if (offPage !== null) setStyle(offPage, 'top', `${bottom + GAP * 2}px`);
+  setStyle(margin, 'minHeight', `${bottom + (offPage?.offsetHeight ?? 0) + GAP * 2}px`);
+}
+
+/** Sets a style only when it changes: a write, even of the same value, has the page laid out again. */
+function setStyle(element: HTMLElement, property: 'top' | 'minHeight', value: string): void {
+  if (element.style[property] !== value) element.style[property] = value;
 }

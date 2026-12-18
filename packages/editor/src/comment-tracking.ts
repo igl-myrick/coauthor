@@ -110,8 +110,11 @@ class Tracker {
       }
       placements.set(thread.id, placeLetters(text, thread, traced));
     }
-    if (!samePlacements(placements, this.placements)) this.placements = placements;
-    if (threadPlacements(state) === this.placements) return;
+    // Usually where the change already mapped them: then nothing more to dispatch.
+    const mapped = threadPlacements(state);
+    if (samePlacements(placements, mapped)) this.placements = mapped;
+    else if (!samePlacements(placements, this.placements)) this.placements = placements;
+    if (mapped === this.placements) return;
     this.view.dispatch(state.tr.setMeta(trackingKey, this.placements));
   }
 }

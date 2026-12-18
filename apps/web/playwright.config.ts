@@ -1,7 +1,7 @@
 // End-to-end tests (task 2.5): `pnpm test:e2e`. Local Supabase must be running. Email sign-in
 // exists only in dev builds, so the app under test is `vite dev`.
 import { localProject, type LocalProject } from '@coauthor/server/local-stack';
-import { defineConfig } from '@playwright/test';
+import { defineConfig, devices } from '@playwright/test';
 import { E2E_COLLAB_PORT, E2E_WEB_PORT } from './e2e/ports';
 
 function readProject(): LocalProject {
@@ -47,6 +47,8 @@ export default defineConfig({
         'trash.e2e.ts',
         'rejected-changes.e2e.ts',
         'read-only-focus.e2e.ts',
+        'comments.e2e.ts',
+        'comments-typing.e2e.ts',
       ],
     },
     {
@@ -57,7 +59,20 @@ export default defineConfig({
         'account-menu.e2e.ts',
         'manage-collaborators.e2e.ts',
         'read-only-focus.e2e.ts',
+        'comments.e2e.ts',
       ],
+    },
+    // Compatibility with Safari's engine (maintainer, 2026-12-17). Playwright's WebKit is not
+    // Safari, and no Mac or iOS device checks it yet.
+    {
+      name: 'webkit',
+      use: { browserName: 'webkit' },
+      testMatch: ['comments.e2e.ts', 'read-only-focus.e2e.ts'],
+    },
+    {
+      name: 'webkit-phone',
+      use: { ...devices['iPhone 15'] },
+      testMatch: ['comments.e2e.ts'],
     },
   ],
   webServer: {

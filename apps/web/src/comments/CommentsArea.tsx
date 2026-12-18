@@ -1,6 +1,6 @@
 import { threadsAt } from '@coauthor/editor/comments';
 import type { Editor } from '@tiptap/react';
-import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import { useLayout } from '../shell/layout';
 import { useUiStore } from '../ui-store';
 import type { ArrangedThreads } from './arrange-threads';
@@ -24,7 +24,7 @@ const threadElement = (id: string) =>
  * selection, or from a caret in a highlight moves focus to its thread. Focus moves only on what
  * this person did: to a thread they posted, or past one they deleted.
  */
-export function CommentsArea({
+export const CommentsArea = memo(function CommentsArea({
   editor,
   arranged,
   selected,
@@ -229,4 +229,4 @@ export function CommentsArea({
       {...threadsShared}
     />
   );
-}
+});
