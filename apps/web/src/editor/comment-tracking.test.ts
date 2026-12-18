@@ -545,17 +545,22 @@ describe('typed over', () => {
     },
   );
 
-  test('undoing the typing over, with a letter typed into the retyped ones, leaves both the same', () => {
-    const [a, b] = pairOf(online(2));
-    typeOver(a, 'brave new', 'brand new');
-    b.editor.commands.insertContentAt(b.find('rave').from, 'Z');
-    syncAll([a, b]);
-    a.editor.commands.undo();
-    syncAll([a, b]);
-    const [one, two] = [a, b].map((on) => on.editor.getText({ blockSeparator: '|' }));
-    expect(one).toBe(two);
-    expect(one).toContain('Z');
-  });
+  test.each([{ ids: [1, 2] }, { ids: [2, 1] }])(
+    'undoing the typing over, with a letter typed into the retyped ones, brings the phrase and its thread back (client IDs $ids)',
+    ({ ids }) => {
+      clientIds = ids;
+      const [a, b] = pairOf(online(2));
+      typeOver(a, 'brave new', 'brand new');
+      b.editor.commands.insertContentAt(b.find('rave').from, 'Z');
+      syncAll([a, b]);
+      a.editor.commands.undo();
+      syncAll([a, b]);
+      const [one, two] = [a, b].map((on) => on.editor.getText({ blockSeparator: '|' }));
+      expect(one).toBe(two);
+      expect(one).toBe('First line|Hello bZrave new world|Last line');
+      expect(shown([a, b])).toEqual(['bZrave new', 'bZrave new']);
+    },
+  );
 });
 
 describe('telling what detached a thread (4.10f)', () => {
