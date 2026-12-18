@@ -129,3 +129,10 @@ test('a click outside while choosing a custom color keeps the panel, so the colo
   fireEvent.change(input, { target: { value: '#336699' } });
   expect(onPick).toHaveBeenCalledWith('#336699');
 });
+
+test('Shift+Tab out of the color panel closes it', () => {
+  const { open, name } = renderPicker();
+  open();
+  fireEvent.focusOut(swatch('Red'), { relatedTarget: screen.getByRole('button', { name }) });
+  expect(screen.queryByRole('dialog')).toBeNull();
+});

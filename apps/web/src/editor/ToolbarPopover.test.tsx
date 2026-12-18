@@ -145,3 +145,55 @@ test('off phones its backdrop is hidden, so one click outside both dismisses and
   renderAt(100);
   expect(document.querySelector<HTMLElement>('.menu-backdrop')?.hidden).toBe(true);
 });
+
+describe('Tab out', () => {
+  function renderPanel() {
+    const anchorRef = createRef<HTMLButtonElement>();
+    const onDismiss = vi.fn();
+    render(
+      <>
+        <button ref={anchorRef} type="button">
+          Anchor
+        </button>
+        <ToolbarPopover anchorRef={anchorRef} label="Link" onDismiss={onDismiss}>
+          <input aria-label="Inside" />
+          <button type="button">Last</button>
+        </ToolbarPopover>
+        <button type="button">After</button>
+      </>,
+    );
+    return { onDismiss };
+  }
+
+  test('focus leaving the panel for the page closes it, and focus goes on', () => {
+    const { onDismiss } = renderPanel();
+    const after = screen.getByRole('button', { name: 'After' });
+    fireEvent.focusOut(screen.getByRole('button', { name: 'Last' }), { relatedTarget: after });
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).not.toBe(screen.getByRole('button', { name: 'Anchor' }));
+  });
+
+  test('focus moving inside the panel keeps it open', () => {
+    const { onDismiss } = renderPanel();
+    fireEvent.focusOut(screen.getByRole('textbox', { name: 'Inside' }), {
+      relatedTarget: screen.getByRole('button', { name: 'Last' }),
+    });
+    expect(onDismiss).not.toHaveBeenCalled();
+  });
+
+  test('focus going to the browser color picker, or out of the window, keeps it open', () => {
+    const { onDismiss } = renderPanel();
+    fireEvent.focusOut(screen.getByRole('textbox', { name: 'Inside' }), { relatedTarget: null });
+    expect(onDismiss).not.toHaveBeenCalled();
+  });
+
+  test('at phone width, Tab out of a sheet closes it', () => {
+    installMatchMedia(false, 375);
+    const { onDismiss } = renderPanel();
+    fireEvent.focusOut(screen.getByRole('button', { name: 'Last' }), {
+      relatedTarget: screen.getByRole('button', { name: 'After' }),
+    });
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    installMatchMedia(false, 1280);
+  });
+});
