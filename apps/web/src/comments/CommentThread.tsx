@@ -46,7 +46,8 @@ export function CommentThread({
   const authorName = author === null ? 'Unknown user' : (author?.displayName ?? '');
   const resolvable = rights.mayResolve(thread);
   const replyKey = `reply:${thread.id}`;
-  const drafted = useUiStore((state) => (state.comments.drafts[replyKey] ?? '') !== '');
+  // Only spaces is nothing written, as the card that holds the thread also counts it.
+  const drafted = useUiStore((state) => (state.comments.drafts[replyKey] ?? '').trim() !== '');
   const [replying, setReplying] = useState(false);
   const replyButton = useRef<HTMLButtonElement>(null);
   // Closed or posted by this person: focus goes to the field that replaces the composer, once it

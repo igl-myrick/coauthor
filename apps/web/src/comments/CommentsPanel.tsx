@@ -157,7 +157,7 @@ export function CommentsPanel({
         ) : view === 'lost' ? (
           <>
             <OffPageThreads arranged={arranged} {...common} />
-            {nothingLost && <p className="comments-panel-empty">No lost comments</p>}
+            {nothingLost && <p className="comments-panel-empty">No lost threads</p>}
           </>
         ) : (
           <>

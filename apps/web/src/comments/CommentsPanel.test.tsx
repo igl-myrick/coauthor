@@ -18,7 +18,8 @@ import { CommentsPanel } from './CommentsPanel';
 
 const me = '00000000-0000-7000-8000-00000000000a' as Uuid;
 
-function threads(arrived = false) {
+/** The threads; with `lost` false, the detached and waiting ones are on the page too. */
+function threads(arrived = false, lost = true) {
   const doc = new Y.Doc();
   const add = (id: string, quote: string) => {
     createThread(doc, {
@@ -42,8 +43,8 @@ function threads(arrived = false) {
     ['new', { status: 'placed', from: 1, to: 4 }],
     ['late', { status: 'placed', from: 50, to: 55 }],
     ['early', { status: 'placed', from: 5, to: 9 }],
-    ['gone', { status: 'detached' }],
-    ['wait', { status: 'waiting' }],
+    ['gone', lost ? { status: 'detached' } : { status: 'placed', from: 60, to: 64 }],
+    ['wait', lost ? { status: 'waiting' } : { status: 'placed', from: 70, to: 74 }],
   ]);
   return {
     doc,
@@ -56,15 +57,17 @@ function Harness({
   arrived = false,
   only = null,
   onShowAll = () => undefined,
+  lost = true,
 }: {
   variant: 'panel' | 'sheet';
   arrived?: boolean;
+  lost?: boolean;
   only?: string | null;
   onShowAll?: () => void;
 }) {
   const [open, setOpen] = useState(true);
   const button = useRef<HTMLButtonElement>(null);
-  const { doc, arranged } = threads(arrived);
+  const { doc, arranged } = threads(arrived, lost);
   return (
     <PreferencesStoreContext value={preferences}>
       <UiStoreContext value={store}>
@@ -120,7 +123,7 @@ let store = createUiStore();
 let preferences = createPreferencesStore();
 function setup(
   variant: 'panel' | 'sheet' = 'panel',
-  props: { only?: string; onShowAll?: () => void } = {},
+  props: { only?: string; onShowAll?: () => void; lost?: boolean } = {},
 ) {
   store = createUiStore();
   localStorage.clear();
@@ -174,6 +177,13 @@ test('Lost lists detached, then waiting threads, under their headings', () => {
     .getAllByRole('heading')
     .map((heading) => heading.textContent);
   expect(headings).toEqual(['Text no longer in the document', 'Waiting for this text to sync']);
+});
+
+test('with nothing lost, Lost says so', () => {
+  const panel = setup('panel', { lost: false });
+  fireEvent.click(within(panel).getByRole('button', { name: 'Lost' }));
+  expect(within(panel).queryAllByRole('article')).toEqual([]);
+  expect(within(panel).getByText('No lost threads')).toBeDefined();
 });
 
 test('Show all threads is a switch at the top of the panel', () => {

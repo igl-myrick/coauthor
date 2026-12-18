@@ -201,3 +201,13 @@ test('posting a reply closes the field and keeps focus in the thread', () => {
   expect(screen.queryByRole('textbox')).toBeNull();
   expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Reply…' }));
 });
+
+test('a reply of only spaces counts as empty: the field stays closed', () => {
+  const { store, rerender } = setup({ me: ben });
+  act(() => {
+    store.getState().setDraft('reply:t', '   ');
+  });
+  rerender();
+  expect(screen.queryByRole('textbox', { name: 'Reply' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Reply…' })).toBeDefined();
+});

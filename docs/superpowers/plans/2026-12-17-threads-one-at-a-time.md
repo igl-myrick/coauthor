@@ -16,7 +16,7 @@
 - No new dependency, migration, or content schema change. If one turns out to be needed, stop and ask.
 - Styling with ply only (`PLY.md`); custom CSS uses ply's custom properties, never hard-coded colors. No switch class exists in ply: the setting is a labelled `<input type="checkbox" role="switch">`.
 - Animation by `opacity` and `transform` only, about 150 ms; none under `prefers-reduced-motion: reduce`.
-- Copy, exactly: view names **Open**, **Lost**, **Resolved**; setting **Show all threads**; message **Thread moved to Lost.** or **{n} threads moved to Lost.** with a button **Undo**; reply field placeholder **Reply…**; phone sheet button **All comments**; empty Lost view **No lost comments**.
+- Copy, exactly: view names **Open**, **Lost**, **Resolved**; setting **Show all threads**; message **Thread moved to Lost.** or **{n} threads moved to Lost.** with a button **Undo**; reply field placeholder **Reply…**; phone sheet button **All comments**; empty Lost view **No lost threads**.
 - Code and docs say "detached thread"; "Lost" is only the word users see (glossary). Never "orphaned"; never "deleted" for a thread.
 - Nothing moves focus or scrolls except what this person did (4.10c rule stands). The message never takes focus.
 - Popovers close when Tab moves focus out of them; one holding unposted text stays open (comments design, "Popovers and Tab").
@@ -150,7 +150,7 @@ Expected: FAIL, `showAllThreads` is undefined.
 - [ ] **Step 1: Write the failing panel tests**
   - `'the views are Open, Lost and Resolved'`: three `aria-pressed` buttons with those names.
   - `'Open lists only threads on the page'`: with one placed and one detached thread, Open shows one `article`; no "Text no longer in the document" heading.
-  - `'Lost lists detached, then waiting threads, under their headings'`: after clicking **Lost**, both headings in that order, each with its thread; with none, **No lost comments**.
+  - `'Lost lists detached, then waiting threads, under their headings'`: after clicking **Lost**, both headings in that order, each with its thread; with none, **No lost threads**.
   - `'Show all threads is a switch at the top of the panel'`: `getByRole('switch', { name: 'Show all threads' })` is unchecked; clicking it sets the preference to `true`.
   - `'the sheet can show one thread, and All comments shows the rest'`: `variant="sheet" only="a"` shows one `article`; clicking **All comments** calls `onShowAll`.
 
