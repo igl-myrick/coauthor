@@ -400,3 +400,69 @@ describe('placements', () => {
     expect(threadPlacements(b.editor.state).has('second')).toBe(false);
   });
 });
+
+// Typing over a phrase: the binding keeps letters the new text shares at either end, which the
+// editing device then types again, so none of them stays highlighted (4.10c, note 1).
+describe('typed over', () => {
+  const typeOver = (on: Device, phrase: string, typed: string) => {
+    const { from, to } = on.find(phrase);
+    on.editor.view.dispatch(on.editor.state.tr.insertText(typed, from, to));
+  };
+
+  test.each([
+    ['bold', 'the first letter'],
+    ['snow', 'the last letter'],
+    ['brew', 'both'],
+  ])('with %j, which shares %s, detaches the thread', (typed) => {
+    const [a, b] = pairOf(online(2));
+    typeOver(b, 'brave new', typed);
+    expect(b.editor.getText({ blockSeparator: '|' })).toContain(`Hello ${typed} world`);
+    syncAll([a, b]);
+    expect(shown([a, b])).toEqual(['detached', 'detached']);
+  });
+
+  test('and undone, the whole phrase is highlighted again', () => {
+    const [a, b] = pairOf(online(2));
+    typeOver(b, 'brave new', 'bold');
+    syncAll([a, b]);
+    b.editor.commands.undo();
+    expect(b.editor.getText({ blockSeparator: '|' })).toContain('Hello brave new world');
+    syncAll([a, b]);
+    expect(shown([a, b])).toEqual(['brave new', 'brave new']);
+  });
+
+  test('in part, the rest stays highlighted', () => {
+    const [a, b] = pairOf(online(2));
+    typeOver(b, 'brave', 'bold');
+    syncAll([a, b]);
+    expect(shown([a, b])).toEqual([' new', ' new']);
+  });
+
+  test('typing letters like the first, just before it, leaves them out of the highlight', () => {
+    const [a, b] = pairOf(online(2));
+    // The binding keeps the phrase's "b" for the first one typed, and adds a new one after it.
+    for (const letter of 'bbb') b.editor.commands.insertContentAt(b.find('brave').from, letter);
+    expect(b.editor.getText({ blockSeparator: '|' })).toContain('Hello bbbbrave new world');
+    syncAll([a, b]);
+    expect(shown([a, b])).toEqual(['brave new', 'brave new']);
+  });
+
+  test.each([{ first: 'a' }, { first: 'b' }])(
+    'while another device types beside the kept letter, both agree ($first syncs first)',
+    ({ first }) => {
+      const [a, b] = pairOf(online(2));
+      typeOver(a, 'brave new', 'bold');
+      // b, apart: "Y" just before "brave", "X" just after its "b".
+      b.editor.commands.insertContentAt(b.find('brave').from, 'Y');
+      b.editor.commands.insertContentAt(b.find('rave').from, 'X');
+      if (first === 'a') send('content', a, b);
+      else send('content', b, a);
+      syncAll([a, b]);
+      const [one, two] = [a, b].map((on) => on.editor.getText({ blockSeparator: '|' }));
+      expect(one).toBe(two);
+      // Nothing is scrambled. The "Y" and the typed-again "b" went in at the same place at the
+      // same time, so Yjs puts them in either order; "old" stays whole after the "b".
+      expect(one).toMatch(/Hello (Yb|bY)X?oldX? world/);
+    },
+  );
+});

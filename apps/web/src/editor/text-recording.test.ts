@@ -8,6 +8,7 @@ import * as Y from 'yjs';
 import {
   device,
   EDITS,
+  forgetUndo,
   newUndoStep,
   send,
   THREE_LINES,
@@ -93,13 +94,6 @@ describe('records nothing', () => {
       },
     ],
     [
-      'typing letters like the next one',
-      (on) => {
-        const { from } = on.find('brave');
-        for (const letter of 'bbb') on.editor.commands.insertContentAt(from, letter);
-      },
-    ],
-    [
       'typing over text',
       (on) => {
         on.editor.commands.insertContentAt(on.find('brave new'), 'old');
@@ -170,4 +164,38 @@ test('a record is not a step to undo', () => {
   expect(on.editor.can().redo()).toBe(true);
   on.editor.commands.redo();
   expect(on.editor.getText({ blockSeparator: '|' })).toContain('Hello |brave new world');
+});
+
+describe('typing over text', () => {
+  const typeOver = (on: Device, phrase: string, typed: string) => {
+    const { from, to } = on.find(phrase);
+    on.editor.view.dispatch(on.editor.state.tr.insertText(typed, from, to));
+  };
+
+  test('types the kept letters again, keeping their formatting, and the docs still match', () => {
+    const on = open('<p>Hello <strong>brave</strong> new</p>');
+    typeOver(on, 'brave', 'bold');
+    expect(on.editor.getHTML()).toBe('<p>Hello <strong>bold</strong> new</p>');
+    // A second editor on the same content shows the same.
+    const other = open();
+    send('content', on, other);
+    expect(other.editor.getHTML()).toBe(on.editor.getHTML());
+  });
+
+  test('is one undo step', () => {
+    const on = open(THREE_LINES);
+    forgetUndo(on);
+    typeOver(on, 'brave new', 'bold');
+    on.editor.commands.undo();
+    expect(on.editor.getText({ blockSeparator: '|' })).toBe(
+      'First line|Hello brave new world|Last line',
+    );
+    expect(on.editor.can().undo()).toBe(false);
+  });
+
+  test('records no move', () => {
+    const on = open(THREE_LINES);
+    typeOver(on, 'brave new', 'bold');
+    expect(moves(on)).toEqual([]);
+  });
 });

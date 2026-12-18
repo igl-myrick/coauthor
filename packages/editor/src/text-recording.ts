@@ -15,7 +15,7 @@ import {
   type DocumentLetters,
   type PlacedRun,
 } from './document-letters';
-import { recordMoves, TextMoves, type Move } from './text-moves';
+import { recordMoves, TextMoves, type LetterRun, type Move } from './text-moves';
 
 /** What an editor knows about its document's text, for placing comments. */
 export type DocumentText = {
@@ -81,6 +81,8 @@ class Recorder {
   private readonly bound: ReturnType<typeof contentOf>;
   private readonly moves: TextMoves | null = null;
   private seen: Change | null;
+  /** This device's next Yjs clock when the view last looked: letters from before are older. */
+  private clock = 0;
 
   constructor(view: EditorView) {
     this.bound = contentOf(view.state);
@@ -91,6 +93,7 @@ class Recorder {
     state.shared.moves = this.moves;
     state.shared.letters = readLetters(view.state.doc, this.bound.fragment);
     this.bound.doc.on('afterTransaction', this.onContent);
+    this.clock = ownClock(this.bound.doc);
   }
 
   update(view: EditorView): void {
@@ -107,16 +110,24 @@ class Recorder {
     if (this.seen !== null) this.seen.earlier = null;
 
     const before = state.shared.letters;
-    const after = readLetters(view.state.doc, this.bound.fragment, before);
-    state.shared.letters = after;
+    const { doc, fragment } = this.bound;
+    let after = readLetters(view.state.doc, fragment, before);
     // Someone else's edit is for them to record, and an undo is recorded from the Y.Doc.
-    if (transactions.some(isFromContent)) return;
-    const { doc } = this.bound;
-    const moves = movesBetween(before, after, transactions);
-    recordMoves(
-      doc,
-      moves.flatMap((move) => ofDeleted(doc, move)),
-    );
+    if (!transactions.some(isFromContent)) {
+      const kept = keptLetters(before, after, transactions);
+      // First, so that a letter the binding kept in the wrong place is deleted by now, and what
+      // the edit kept is recorded as moved to where it is.
+      if (retype(view.state, keptByBinding(after, kept, doc.clientID, this.clock))) {
+        after = readLetters(view.state.doc, fragment, before);
+      }
+      const now = runsOfBlocks(after, after.sameBefore, after.blocks.length - after.sameAfter);
+      recordMoves(
+        doc,
+        movesByPlace(kept, now).flatMap((move) => ofDeleted(doc, move)),
+      );
+    }
+    state.shared.letters = after;
+    this.clock = ownClock(doc);
   }
 
   destroy(): void {
@@ -142,12 +153,12 @@ function isFromContent(transaction: Transaction): boolean {
   return synced?.isChangeOrigin === true;
 }
 
-/** The letters that these edits kept in the document and that have another Yjs ID since. */
-function movesBetween(
+/** Where the letters that these edits kept in the document are now. */
+function keptLetters(
   before: DocumentLetters,
   after: DocumentLetters,
   transactions: readonly Transaction[],
-): Move[] {
+): PlacedRun[] {
   const { sameBefore, sameAfter } = after;
   let kept = runsOfBlocks(before, sameBefore, before.blocks.length - sameAfter);
   // Some commands take blocks out and put the same ones back elsewhere, as Tab after a list does.
@@ -160,7 +171,102 @@ function movesBetween(
       if (returned.length > 0) kept = [...kept, ...returned].sort((a, b) => a.pos - b.pos);
     }
   }
-  return movesByPlace(kept, runsOfBlocks(after, sameBefore, after.blocks.length - sameAfter));
+  return kept;
+}
+
+function ownClock(doc: Y.Doc): number {
+  return Y.getState(doc.store, doc.clientID);
+}
+
+/**
+ * Letters already in the document before the edit, at places where the edit put new text. The
+ * binding saves typing over a phrase by keeping the letters the new text shares at either end
+ * ("brave new" to "bold" keeps the "b"), so a comment on the phrase would stay on them.
+ */
+function keptByBinding(
+  after: DocumentLetters,
+  kept: readonly PlacedRun[],
+  ownClient: number,
+  clockBefore: number,
+): LetterRun[] {
+  const { sameBefore, sameAfter } = after;
+  const typedOver: LetterRun[] = [];
+  const isOld = (client: number, clock: number) => client !== ownClient || clock < clockBefore;
+  let index = 0;
+  for (const run of runsOfBlocks(after, sameBefore, after.blocks.length - sameAfter)) {
+    for (let done = 0; done < run.length; done++) {
+      const pos = run.pos + done;
+      while ((kept[index]?.pos ?? Infinity) + (kept[index]?.length ?? 0) <= pos) index += 1;
+      const covering = kept[index];
+      if (covering !== undefined && covering.pos <= pos) continue;
+      const clock = run.clock + done;
+      if (!isOld(run.client, clock)) continue;
+      const last = typedOver.at(-1);
+      if (last?.client === run.client && last.clock + last.length === clock) last.length += 1;
+      else typedOver.push({ client: run.client, clock, length: 1 });
+    }
+  }
+  return typedOver;
+}
+
+/**
+ * Types these letters again, with the same formatting, so the old ones are deleted. Each copy
+ * goes just before its letter, which is then deleted: in the other order, Yjs would put the copy
+ * after the deleted letter, among what others typed there at the same time. With the binding's
+ * origin, so it is part of the edit's undo step, and inside its mutex, since its document already
+ * shows this text.
+ */
+function retype(state: EditorState, runs: readonly LetterRun[]): boolean {
+  if (runs.length === 0) return false;
+  const sync = ySyncPluginKey.getState(state) as
+    { doc?: Y.Doc; binding?: { mux: (run: () => void) => void } } | undefined;
+  const { doc, binding } = sync ?? {};
+  if (doc === undefined || binding === undefined) return false;
+  binding.mux(() => {
+    doc.transact(() => {
+      for (const run of runs) retypeRun(doc, run);
+    }, ySyncPluginKey);
+  });
+  return true;
+}
+
+function retypeRun(doc: Y.Doc, { client, clock, length }: LetterRun): void {
+  const structs = doc.store.clients.get(client);
+  if (structs === undefined) return;
+  let at = clock;
+  while (at < clock + length) {
+    const item = structs[Y.findIndexSS(structs, at)];
+    if (!(item instanceof Y.Item) || !(item.parent instanceof Y.Text)) return;
+    const end = Math.min(clock + length, item.id.clock + item.length);
+    if (!item.deleted && item.content instanceof Y.ContentString) {
+      const offset = at - item.id.clock;
+      const text = item.content.str.slice(offset, offset + end - at);
+      const { index, attributes } = placeIn(item.parent, item);
+      item.parent.insert(index + offset, text, attributes);
+      item.parent.delete(index + offset + text.length, text.length);
+    }
+    at = end;
+  }
+}
+
+/** Where an item starts in its text, and the formatting there. */
+function placeIn(
+  text: Y.Text,
+  target: Y.Item,
+): { index: number; attributes: Record<string, unknown> } {
+  let index = 0;
+  const attributes = new Map<string, unknown>();
+  for (let item = text._start; item !== null && item !== target; item = item.right) {
+    if (item.deleted) continue;
+    if (item.content instanceof Y.ContentFormat) {
+      const { key, value } = item.content;
+      if (value === null) attributes.delete(key);
+      else attributes.set(key, value);
+    } else if (item.countable) {
+      index += item.length;
+    }
+  }
+  return { index, attributes: Object.fromEntries(attributes) };
 }
 
 /** The moves that turn letters into those now at the same places. */
