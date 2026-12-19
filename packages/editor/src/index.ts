@@ -18,3 +18,4 @@ export {
   type PresenceSource,
 } from './presence-cursors';
 export { ReadOnlySelection } from './read-only-selection';
+export { rebuildContent } from './rebuild-content';
