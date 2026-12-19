@@ -327,10 +327,8 @@ function retypeIn(
   };
   const add = (letters: string, kept: boolean) => {
     const here = Object.fromEntries(attributes);
-    if (open === null || open.index + open.length !== index) {
-      close();
-      open = { index, length: 0, segments: [], keeps: false, before: new Set(attributes.keys()) };
-    }
+    // Any letter left out has closed the stretch before, so an open one ends just here.
+    open ??= { index, length: 0, segments: [], keeps: false, before: new Set(attributes.keys()) };
     const last = open.segments.at(-1);
     if (last !== undefined && sameAttributes(last.attributes, here)) last.text += letters;
     else open.segments.push({ text: letters, attributes: here });
