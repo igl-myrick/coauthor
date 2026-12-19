@@ -117,7 +117,14 @@ class Recorder {
       const kept = keptLetters(before, after, transactions);
       // First, so that a letter the binding kept in the wrong place is deleted by now, and what
       // the edit kept is recorded as moved to where it is.
-      if (retype(view.state, keptByBinding(after, kept, doc.clientID, this.clock))) {
+      if (
+        retype(
+          view.state,
+          keptByBinding(after, kept, doc.clientID, this.clock),
+          doc.clientID,
+          this.clock,
+        )
+      ) {
         after = readLetters(view.state.doc, fragment, before);
       }
       const now = runsOfBlocks(after, after.sameBefore, after.blocks.length - after.sameAfter);
@@ -216,8 +223,18 @@ function keptByBinding(
       const pos = run.pos + done;
       while ((kept[index]?.pos ?? Infinity) + (kept[index]?.length ?? 0) <= pos) index += 1;
       const covering = kept[index];
-      if (covering !== undefined && covering.pos <= pos) continue;
       const clock = run.clock + done;
+      // A letter ProseMirror kept is left, unless the binding put another old letter there: its
+      // diff runs over the whole text, so typing "brave" over "brave new" keeps the space after
+      // "brave" where ProseMirror kept the one before "world".
+      if (
+        covering !== undefined &&
+        covering.pos <= pos &&
+        covering.client === run.client &&
+        covering.clock + (pos - covering.pos) === clock
+      ) {
+        continue;
+      }
       if (!isOld(run.client, clock)) continue;
       const last = typedOver.at(-1);
       if (last?.client === run.client && last.clock + last.length === clock) last.length += 1;
@@ -228,23 +245,30 @@ function keptByBinding(
 }
 
 /**
- * Types these letters again, with the same formatting, so the old ones are deleted. Each copy
- * goes just before its letter, which is then deleted: in the other order, Yjs would put the copy
- * after the deleted letter, among what others typed there at the same time. With the binding's
- * origin and its `addToHistory`, so it is part of the edit's undo step, or of none as the edit
- * is; inside its mutex, since its document already shows this text.
+ * Types again what the edit wrote where it kept these letters: the letters, with the letters this
+ * device just typed beside them, with the same formatting. The binding saves typing over a phrase
+ * by keeping letters, so this deletes the stretch and types it after the deleted letters, as the
+ * binding's own delete-then-insert does: the edit then merges with others' like a plain replace.
+ * With the binding's origin and its `addToHistory`, so it is part of the edit's undo step, or of
+ * none as the edit is; inside its mutex, since its document already shows this text.
  */
-function retype(state: EditorState, runs: readonly LetterRun[]): boolean {
+function retype(
+  state: EditorState,
+  runs: readonly LetterRun[],
+  ownClient: number,
+  clockBefore: number,
+): boolean {
   if (runs.length === 0) return false;
   const sync = ySyncPluginKey.getState(state) as
     | { doc?: Y.Doc; addToHistory?: boolean; binding?: { mux: (run: () => void) => void } }
     | undefined;
   const { doc, binding, addToHistory = true } = sync ?? {};
   if (doc === undefined || binding === undefined) return false;
+  const isNew = (client: number, clock: number) => client === ownClient && clock >= clockBefore;
   binding.mux(() => {
     doc.transact((transaction) => {
       transaction.meta.set('addToHistory', addToHistory);
-      for (const [text, pieces] of piecesByText(doc, runs)) retypeIn(text, pieces);
+      for (const [text, pieces] of piecesByText(doc, runs)) retypeIn(text, pieces, isNew);
     }, ySyncPluginKey);
   });
   return true;
@@ -274,15 +298,43 @@ function piecesByText(
   return texts;
 }
 
+type Segment = { text: string; attributes: Record<string, unknown> };
+type Region = {
+  index: number;
+  length: number;
+  segments: Segment[];
+  keeps: boolean;
+  before: Set<string>;
+};
+
 /**
- * Types pieces of one text again. One pass finds where each is and its formatting, joining those
- * side by side with the same formatting; the last is typed first, so the places of those before
- * it stay as they were.
+ * Types again, in one text, each stretch of letters next to each other that are these pieces or
+ * new, if it holds a piece. One pass finds the stretches and their formatting; the last is typed
+ * first, so the places of those before it stay as they were.
  */
-function retypeIn(text: Y.Text, pieces: ReadonlyMap<Y.Item, { offset: number; length: number }>) {
-  const found: { index: number; text: string; attributes: Record<string, unknown> }[] = [];
+function retypeIn(
+  text: Y.Text,
+  pieces: ReadonlyMap<Y.Item, { offset: number; length: number }>,
+  isNew: (client: number, clock: number) => boolean,
+) {
+  const regions: Region[] = [];
   const attributes = new Map<string, unknown>();
+  let open: Region | null = null;
   let index = 0;
+  const close = () => {
+    if (open?.keeps === true) regions.push(open);
+    open = null;
+  };
+  const add = (letters: string, kept: boolean) => {
+    const here = Object.fromEntries(attributes);
+    // Any letter left out has closed the stretch before, so an open one ends just here.
+    open ??= { index, length: 0, segments: [], keeps: false, before: new Set(attributes.keys()) };
+    const last = open.segments.at(-1);
+    if (last !== undefined && sameAttributes(last.attributes, here)) last.text += letters;
+    else open.segments.push({ text: letters, attributes: here });
+    open.length += letters.length;
+    open.keeps ||= kept;
+  };
   for (let item = text._start; item !== null; item = item.right) {
     if (item.deleted) continue;
     if (item.content instanceof Y.ContentFormat) {
@@ -291,32 +343,36 @@ function retypeIn(text: Y.Text, pieces: ReadonlyMap<Y.Item, { offset: number; le
       else attributes.set(key, value);
       continue;
     }
-    const piece = pieces.get(item);
-    if (piece !== undefined && item.content instanceof Y.ContentString) {
-      const letters = item.content.str.slice(piece.offset, piece.offset + piece.length);
-      const here = {
-        index: index + piece.offset,
-        text: letters,
-        attributes: Object.fromEntries(attributes),
-      };
-      const last = found.at(-1);
-      if (
-        last !== undefined &&
-        last.index + last.text.length === here.index &&
-        sameAttributes(last.attributes, here.attributes)
-      ) {
-        last.text += letters;
-      } else {
-        found.push(here);
+    if (item.content instanceof Y.ContentString) {
+      const str = item.content.str;
+      const piece = pieces.get(item);
+      // Letter by letter: Yjs joins one device's letters typed one after another into one item.
+      for (let at = 0; at < item.length; at++) {
+        const kept = piece !== undefined && at >= piece.offset && at < piece.offset + piece.length;
+        if (kept || isNew(item.id.client, item.id.clock + at)) add(str.charAt(at), kept);
+        else close();
+        index += 1;
       }
+      continue;
     }
+    close();
     if (item.countable) index += item.length;
   }
-  for (let at = found.length - 1; at >= 0; at--) {
-    const piece = found[at];
-    if (piece === undefined) continue;
-    text.insert(piece.index, piece.text, piece.attributes);
-    text.delete(piece.index + piece.text.length, piece.text.length);
+  close();
+  for (let at = regions.length - 1; at >= 0; at--) {
+    const region = regions[at];
+    if (region === undefined) continue;
+    // Formatting a segment hasn't is unset, or the insert would take on what is before it.
+    const keys = new Set(region.before);
+    for (const { attributes: those } of region.segments) for (const key in those) keys.add(key);
+    text.applyDelta([
+      ...(region.index > 0 ? [{ retain: region.index }] : []),
+      { delete: region.length },
+      ...region.segments.map(({ text: letters, attributes: those }) => ({
+        insert: letters,
+        attributes: Object.fromEntries([...keys].map((key) => [key, those[key] ?? null])),
+      })),
+    ]);
   }
 }
 

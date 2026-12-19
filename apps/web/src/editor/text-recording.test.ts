@@ -252,4 +252,28 @@ describe('typing over text', () => {
     typeOver(on, 'brave new', 'bold');
     expect(moves(on)).toEqual([]);
   });
+
+  test('typing over letters whose formatting changes keeps each part’s formatting', () => {
+    const on = open('<p>Hello <strong>bra</strong>ve new world</p>');
+    // Keeps the bold "bra" and the plain " new"; ProseMirror makes all it types bold, like "bra".
+    typeOver(on, 'brave new', 'brand new');
+    const html = on.editor.getHTML();
+    expect(html).toBe('<p>Hello <strong>brand new</strong> world</p>');
+    const other = open();
+    send('content', on, other);
+    expect(other.editor.getHTML()).toBe(html);
+  });
+
+  test('typing over letters this device typed earlier types none of the rest again', () => {
+    const on = open();
+    on.editor.commands.insertContent('Hello brave new world');
+    newUndoStep(on);
+    typeOver(on, 'brave new', 'bold');
+    expect(on.editor.getText()).toBe('Hello bold world');
+    // "Hello " and " world" are this device's too, but older: they keep their letters.
+    expect(moves(on)).toEqual([]);
+    const other = open();
+    send('content', on, other);
+    expect(other.editor.getHTML()).toBe(on.editor.getHTML());
+  });
 });

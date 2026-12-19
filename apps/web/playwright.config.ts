@@ -49,6 +49,7 @@ export default defineConfig({
         'read-only-focus.e2e.ts',
         'comments.e2e.ts',
         'comments-typing.e2e.ts',
+        'paste-typing.e2e.ts',
       ],
     },
     {

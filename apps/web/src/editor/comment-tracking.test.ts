@@ -512,17 +512,15 @@ describe('typed over', () => {
       syncAll([a, b]);
       const [one, two] = [a, b].map((on) => on.editor.getText({ blockSeparator: '|' }));
       expect(one).toBe(two);
-      // Nothing is scrambled. The "Y" and the typed-again "b" went in at the same place at the
-      // same time, so Yjs puts them in either order; "old" stays whole after the "b", and the
-      // "X" is kept, once.
-      expect(one).toMatch(/Hello (Yb|bY)(Xold|oldX) world/);
+      // As with a replace: both letters were typed where the old text is, so both go before the
+      // replacement, which stays whole.
+      expect(one).toBe('First line|Hello YXbold world|Last line');
     },
   );
 
-  // a, typing "brand new" over "brave new", types the kept "bra" again in one copy; b, apart,
-  // types "Z" inside it. Where b typed is gone, so "Z" goes to the edge of the copy, as a letter
-  // typed into replaced text goes to an edge of the replacement in Yjs
-  // (4.10d, maintainer 2026-12-18: copying each letter on its own was too slow for large pastes).
+  // a types "brand new" over "brave new"; b, apart, types "Z" inside the letters the binding kept.
+  // a types the whole replacement again after the deleted letters (4.10e), so "Z" goes where it
+  // goes with a plain replace in Yjs: before the replacement.
   test.each(
     [
       { gap: 'b|r', at: 'rave' },
@@ -532,7 +530,7 @@ describe('typed over', () => {
       { ...each, ids: [2, 1] },
     ]),
   )(
-    'a letter typed inside the retyped letters at $gap goes to their edge (client IDs $ids)',
+    'a letter typed inside the typed-over letters goes before the replacement, as with a replace (gap $gap, client IDs $ids)',
     ({ at, ids }) => {
       clientIds = ids;
       const [a, b] = pairOf(online(2));
@@ -541,7 +539,58 @@ describe('typed over', () => {
       syncAll([a, b]);
       const [one, two] = [a, b].map((on) => on.editor.getText({ blockSeparator: '|' }));
       expect(one).toBe(two);
-      expect(one).toContain('Hello braZnd new world');
+      expect(one).toContain('Hello Zbrand new world');
+    },
+  );
+
+  // Formatting made while a phrase is typed over comes out as with a plain replace (4.10e).
+  test.each([{ ids: [1, 2] }, { ids: [2, 1] }])(
+    'formatting the kept letters while they are typed over comes out like a replace (client IDs $ids)',
+    ({ ids }) => {
+      clientIds = ids;
+      const [a, b] = pairOf(online(2));
+      typeOver(a, 'brave new', 'bold');
+      const { from, to } = b.find('brave');
+      b.editor.chain().setTextSelection({ from, to }).toggleBold().run();
+      syncAll([a, b]);
+      const [one, two] = [a, b].map((on) => on.editor.getHTML());
+      expect(one).toBe(two);
+      expect(one).toContain('Hello bold world');
+      expect(one).not.toContain('<strong>');
+    },
+  );
+
+  // Typing "brave" over "brave new": the binding keeps "brave " and the space ProseMirror kept
+  // before "world" goes, so the space after "brave" stands where ProseMirror kept one.
+  test.each([{ ids: [1, 2] }, { ids: [2, 1] }])(
+    'formatting a phrase while its own first word is pasted over it comes out like a replace (client IDs $ids)',
+    ({ ids }) => {
+      clientIds = ids;
+      const [a, b] = pairOf(online(2));
+      typeOver(a, 'brave new', 'brave');
+      const { from, to } = b.find('brave');
+      b.editor.chain().setTextSelection({ from, to }).toggleBold().run();
+      syncAll([a, b]);
+      const [one, two] = [a, b].map((on) => on.editor.getHTML());
+      expect(one).toBe(two);
+      expect(one).toContain('Hello brave world');
+      expect(one).not.toContain('<strong>');
+      expect(shown([a, b])).toEqual(['detached', 'detached']);
+    },
+  );
+
+  test.each([{ ids: [1, 2] }, { ids: [2, 1] }])(
+    'formatting the end of the phrase while it is typed over makes the replacement all bold or none (client IDs $ids)',
+    ({ ids }) => {
+      clientIds = ids;
+      const [a, b] = pairOf(online(2));
+      typeOver(a, 'brave new', 'snow');
+      const { from, to } = b.find('new');
+      b.editor.chain().setTextSelection({ from, to }).toggleBold().run();
+      syncAll([a, b]);
+      const [one, two] = [a, b].map((on) => on.editor.getHTML());
+      expect(one).toBe(two);
+      expect(one).toMatch(/Hello (<strong>snow<\/strong>|snow) world/);
     },
   );
 
