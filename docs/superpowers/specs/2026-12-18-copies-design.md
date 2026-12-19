@@ -70,11 +70,11 @@ Most of the groundwork exists:
 
 ### How the copy is built (one sensible way, agreed 2026-12-18)
 
-|            | Approach                                                             | Why                                                                                                                           |
-| ---------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| **Chosen** | **On the client, content saved before the row (spec §7.3).**         | Matches the spec; an interrupted copy leaves only unreferenced content, never a visible empty document.                       |
-| Rejected   | **Create the row, fill content when the copy's editor first opens.** | The JSON would wait in UI state (breaks single data ownership) and is lost if the tab closes.                                 |
-| Rejected   | **Copy on the server.**                                              | Writes content outside the Yjs path and, unless rebuilt there, carries the source's history. The spec rebuilds on the client. |
+|            | Approach                                                                 | Why                                                                                                                           |
+| ---------- | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| **Chosen** | **On the client, content and row saved in one transaction (spec §7.3).** | Matches the spec; an interrupted copy leaves nothing behind.                                                                  |
+| Rejected   | **Create the row, fill content when the copy's editor first opens.**     | The JSON would wait in UI state (breaks single data ownership) and is lost if the tab closes.                                 |
+| Rejected   | **Copy on the server.**                                                  | Writes content outside the Yjs path and, unless rebuilt there, carries the source's history. The spec rebuilds on the client. |
 
 ## Design
 
@@ -104,15 +104,11 @@ The local `allowCopies` can be stale; the server's answer from `authorize_copy` 
 A function in `apps/web/src/editor/` (e.g. `make-copy.ts`), taking the source's content `Y.Doc`, its title, and the dependencies it needs (`db`, the Supabase client), and returning the new document's ID. 5.3 will call it with the local state that the server refused.
 
 1. Call `authorize_copy(sourceId)`. `false` → fail with "The owner has turned off copying" (or "You no longer have access to this document" if the row shows access is gone; builder's call on how finely to tell these apart). A network error → "Couldn't make a copy. Check your connection and try again."
-2. Read the source's current content as ProseMirror JSON from its `Y.Doc` (`yXmlFragmentToProsemirrorJSON` on the content fragment). This includes the user's own edits not yet synced, as the spec says.
-3. Build a fresh `Y.Doc` with `prosemirrorJSONToYDoc(contentSchema, json, CONTENT_FIELD)`.
-4. Generate the new ID (UUIDv7). Encode the fresh doc's state as one update and save it with `saveContent(db, id, update)` (below), which resolves once the write is committed. Only the content doc is written: the copy has no comments.
-5. Call `createDocument(db, { id, title })`, which enqueues `document.create` as today. `allowCopies` takes its default (`true`) **(call)**.
-6. Navigate to the copy. Opening it connects it, so its content uploads once the create is applied (spec §7.2).
+2. Rebuild the source's current content into a fresh `Y.Doc` with `rebuildContent` (below): ProseMirror JSON from the source's content fragment, then `prosemirrorJSONToYDoc` through `contentSchema`. This includes the user's own edits not yet synced, as the spec says.
+3. Call `createDocument(db, { title, content })` (below), which saves the content and the row in one transaction and enqueues `document.create` as today. Only the content doc is written: the copy has no comments. `allowCopies` takes its default (`true`) **(call)**.
+4. Navigate to the copy. Opening it connects it, so its content uploads once the create is applied (spec §7.2).
 
 **Title:** `Copy of {displayTitle(title)}` ("Copy of Untitled document" for an untitled source) **(call)**, cut to the 500-character limit the `documents.title` check enforces. Cut on a code point boundary, not inside a surrogate pair.
-
-**Failure after step 4:** the saved content has no row. Nothing shows it; it is small and is cleared by sign-out's `clearAllPersistence`. No extra cleanup **(call)**.
 
 **While copying:** the item reads "Making a copy…" and is disabled; the screen's existing `sr-only` status announces "Making a copy". A second click can't start a second copy.
 
@@ -122,13 +118,15 @@ A function in `apps/web/src/editor/` (e.g. `make-copy.ts`), taking the source's 
 
 `attachPersistence` can't say when a save has finished: `whenSynced` means stored content has loaded, and `y-dexie` saves in the background with no promise to wait on. The content and the document row go to different Dexie tables, so IndexedDB doesn't order them either. Without a way to wait, the row could commit before the content, and an interrupted copy could leave an empty "Copy of …".
 
-Add to `packages/editor/src/persistence.ts` (the only module that imports `y-dexie`) a function such as `saveContent(db, key, update): Promise<void>` that stores a Yjs update under a content key in the form `y-dexie` reads back, and resolves only once that write's transaction has committed. It's for content no doc has open yet (a new copy). Whether it writes through `y-dexie`'s API or its table directly is the builder's call, as long as `attachPersistence` on that key afterwards loads exactly that content. A `fake-indexeddb` test checks both: the write has committed when the promise resolves, and attaching later loads the content.
+Add to `packages/editor/src/persistence.ts` (the only module that imports `y-dexie`) `saveContent(db: ContentDatabase, key: string, doc: Y.Doc): Promise<void>`, for content no doc has open yet (a new copy). It is `y-dexie`'s own way to store a new row with content: `db.contents.add({ key, doc })` writes the row and the doc's state as one update in the same Dexie transaction. Like `clearPersistence`, it joins a surrounding transaction that includes `contentTables(db)`, so the content and the document row commit together or not at all **(call, while planning: stronger than content-first ordering, and no unreferenced content is ever left)**.
 
-This is the one change to `packages/editor`; the content interface in CLAUDE.md ("Content persistence goes through the `packages/editor` interface") gains this function.
+Also in `packages/editor` (which already depends on `@tiptap/y-tiptap`): `rebuildContent(source: Y.Doc): Y.Doc`, which reads the source's content fragment as ProseMirror JSON and builds a fresh doc through `contentSchema`. `apps/web` gains no dependency.
 
-### `createDocument` takes an optional ID
+This is the one change to `packages/editor`; the content interface in CLAUDE.md ("Content persistence goes through the `packages/editor` interface") gains `saveContent`.
 
-`createDocument(db, { id?, title, allowCopies? })`: when `id` is given it's used instead of generating one. Needed so content can be saved before the row. A change to `packages/sync` that the copy needs; no new Dexie version (no shape change).
+### `createDocument` takes the content
+
+`createDocument(db, { title, allowCopies?, content? })`: when `content` (a `Y.Doc`) is given, the transaction also includes `contentTables(db)` and saves it with `saveContent` under the new ID, so the row, the owner grant, the outbox entry and the content commit as one. Without `content`, nothing changes (content still initializes lazily). No new Dexie version (no shape change). **(call, while planning; replaces the optional ID this design first had.)**
 
 ### The share dialog checkbox
 
@@ -157,16 +155,16 @@ Update the slice plan's 4.11 row with a pointer to this design.
 
 ## Tests
 
-| What                                                                                                                                                                                                                          | Layer                                                |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| `saveContent`: committed when it resolves; `attachPersistence` then loads it                                                                                                                                                  | Vitest, `fake-indexeddb` (`packages/editor`)         |
-| `createDocument` with a given ID                                                                                                                                                                                              | Vitest, `fake-indexeddb` (`packages/sync`)           |
-| Copy flow: content matches the source's JSON; history isn't carried (a deleted word in the source isn't in the copy's update); content saved before the row; title cut at 500; refused and network-error paths create nothing | Vitest, `fake-indexeddb`, a stubbed `authorize_copy` |
-| `DocumentMenu`: each disabled reason in order; "Making a copy…"; not shown in Trash or for a rejected create                                                                                                                  | Vitest + React Testing Library                       |
-| `Menu` hint is read as the item's description                                                                                                                                                                                 | Vitest + React Testing Library                       |
-| Share dialog checkbox: owner only, reflects the row, calls `setAllowCopies`; wording                                                                                                                                          | Vitest + React Testing Library                       |
-| `authorize_copy`: already covered in `packages/db-tests` (check, add any missing case: viewer with copies off, owner with copies off, trashed)                                                                                | Integration, local Supabase                          |
-| A viewer copies a shared document online and lands in the copy, which reaches the server; with copying turned off by the owner the viewer sees the reason                                                                     | Playwright, two browser contexts                     |
+| What                                                                                                                                                      | Layer                                                |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| `saveContent`: `attachPersistence` then loads it; rolls back with a surrounding transaction; `rebuildContent` keeps every feature and drops history       | Vitest, `fake-indexeddb` (`packages/editor`)         |
+| `createDocument` with content: row and content together; a failure keeps neither                                                                          | Vitest, `fake-indexeddb` (`packages/sync`)           |
+| Copy flow: content matches the source's; title cut at 500; refused and network-error paths create nothing                                                 | Vitest, `fake-indexeddb`, a stubbed `authorize_copy` |
+| `DocumentMenu`: each disabled reason in order; "Making a copy…"; not shown in Trash or for a rejected create                                              | Vitest + React Testing Library                       |
+| `Menu` hint is read as the item's description                                                                                                             | Vitest + React Testing Library                       |
+| Share dialog checkbox: owner only, reflects the row, calls `setAllowCopies`; wording                                                                      | Vitest + React Testing Library                       |
+| `authorize_copy`: already covered in `packages/db-tests` (check, add any missing case: viewer with copies off, owner with copies off, trashed)            | Integration, local Supabase                          |
+| A viewer copies a shared document online and lands in the copy, which reaches the server; with copying turned off by the owner the viewer sees the reason | Playwright, two browser contexts                     |
 
 ## Left to the builder
 
