@@ -46,14 +46,23 @@
   line-height: 1.35;
 }
 
+/* Indentation is on each item, not the list, so it follows the item's own direction
+   (`dir="auto"` from `BlockDirection`): an Arabic item is indented from the right. */
 .content-editor ul,
 .content-editor ol {
-  padding-inline-start: 1.5em;
+  padding-inline-start: 0;
+}
+
+.content-editor :is(ul, ol) > li {
+  margin-inline-start: 1.5em;
 }
 
 .content-editor ul[data-type='taskList'] {
   list-style: none;
-  padding-inline-start: 0;
+}
+
+.content-editor ul[data-type='taskList'] > li {
+  margin-inline-start: 0;
 }
 
 .content-editor ul[data-type='taskList'] li {

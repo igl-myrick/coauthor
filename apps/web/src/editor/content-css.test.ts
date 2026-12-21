@@ -31,3 +31,12 @@ test("the reader's caret lies over the page, takes no clicks, and blinks only wh
   )?.[1];
   expect(motion).toMatch(/\.read-only-caret\s*\{[^}]*animation/);
 });
+
+test('list indentation follows each item', () => {
+  const lists = /\n\.content-editor ul,\n\.content-editor ol\s*\{([^}]*)\}/.exec(css)?.[1];
+  expect(lists).toMatch(/padding-inline-start:\s*0/);
+  const items = /\n\.content-editor :is\(ul, ol\) > li\s*\{([^}]*)\}/.exec(css)?.[1];
+  expect(items).toMatch(/margin-inline-start:\s*1\.5em/);
+  const tasks = /\n\.content-editor ul\[data-type='taskList'\] > li\s*\{([^}]*)\}/.exec(css)?.[1];
+  expect(tasks).toMatch(/margin-inline-start:\s*0/);
+});

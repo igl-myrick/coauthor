@@ -1,6 +1,7 @@
 import type { Extensions } from '@tiptap/core';
 import { Collaboration } from '@tiptap/extension-collaboration';
 import type * as Y from 'yjs';
+import { BlockDirection } from './block-direction';
 import { CommentHighlights } from './comment-highlights';
 import { CommentTracking, type CommentTrackingOptions } from './comment-tracking';
 import { CONTENT_FIELD, contentExtensions } from './content-extensions';
@@ -24,6 +25,7 @@ export function editorExtensions(
     ...contentExtensions,
     Collaboration.configure({ document: doc, field: CONTENT_FIELD }),
     ReadOnlySelection,
+    BlockDirection,
     // Never optional: text whose move isn't recorded is lost to its comments (docs/adr/0006).
     TextRecording,
   ];
