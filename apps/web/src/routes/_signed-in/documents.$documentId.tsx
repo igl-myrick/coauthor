@@ -18,6 +18,7 @@ export const Route = createFileRoute('/_signed-in/documents/$documentId')({
 function DocumentPage() {
   const { documentId } = Route.useParams();
   const { db, userId, content, outdated, syncNow } = useRouteContext({ from: '/_signed-in' });
+  const { supabase } = useRouteContext({ from: '__root__' });
   const document = useDocumentRow(db, documentId);
   const role = useOwnRole(db, documentId, userId);
   const { selected, select } = useSelectedThread();
@@ -35,6 +36,7 @@ function DocumentPage() {
     <DocumentScreen
       key={documentId}
       db={db}
+      supabase={supabase}
       content={content}
       outdated={outdated}
       userId={userId}

@@ -1,5 +1,6 @@
 import type { Role, Uuid } from '@coauthor/shared';
 import type { DocumentRecord, LocalDatabase } from '@coauthor/sync';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { useNavigate } from '@tanstack/react-router';
 import type { Editor } from '@tiptap/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -26,13 +27,16 @@ import { useNotSaved, type NotSaved } from '../rejected/use-rejected-changes';
 import { useAnnouncement } from '../sharing/use-announcement';
 import { useUiStore } from '../ui-store';
 import { ContentEditor } from './ContentEditor';
+import { copyAvailability } from './copy-availability';
 import { DocumentBanner, type BannerKind } from './DocumentBanner';
 import { DocumentHeader } from './DocumentHeader';
+import { DocumentMenu } from './DocumentMenu';
 import { DocumentStatus } from './DocumentStatus';
 import { PresenceAvatars } from './PresenceAvatars';
 import { ShareButton } from './ShareButton';
 import { TitleField } from './TitleField';
 import { Toolbar } from './Toolbar';
+import { useMakeCopy } from './use-make-copy';
 import { useContentLease } from './use-content-lease';
 import { usePresencePeople } from './use-presence-people';
 import { useRecordOpened } from './use-record-opened';
@@ -54,6 +58,7 @@ const update = () => {
  */
 export function DocumentScreen({
   db,
+  supabase,
   content,
   outdated: outdatedStore,
   userId,
@@ -64,6 +69,7 @@ export function DocumentScreen({
   onSelectThread = () => undefined,
 }: {
   db: LocalDatabase;
+  supabase: SupabaseClient;
   content: ContentManager;
   outdated: OutdatedStore;
   /** The device's signed-in user, whom the content is borrowed for. */
@@ -99,6 +105,17 @@ export function DocumentScreen({
   const announceInApp = useUiStore((state) => state.announceInApp);
   const notSaved = useNotSaved(db, document);
   const createRejected = notSaved === 'create';
+  const copy = useMakeCopy({
+    db,
+    supabase,
+    document,
+    source: lease.content.status === 'loaded' ? lease.content.doc : null,
+    role,
+    announce,
+    onCopied: (copyId) => {
+      void navigate({ to: '/documents/$documentId', params: { documentId: copyId } });
+    },
+  });
   const [detailsOpen, setDetailsOpen] = useState(false);
 
   // The server has the document once its create has synced; connecting may start.
@@ -239,12 +256,37 @@ export function DocumentScreen({
           trashed={trashed}
           createRejected={createRejected}
         />
+        <DocumentMenu
+          title={document.title}
+          availability={copyAvailability({
+            trashed,
+            createRejected,
+            appOutdated,
+            contentError,
+            online,
+            connection,
+            allowCopies: document.allowCopies,
+            role,
+            copying: copy.copying,
+          })}
+          onCopy={copy.copy}
+        />
       </DocumentHeader>
       <p className="sr-only" role="status">
         {spoken}
       </p>
       {/* Focusable, so focus has somewhere to go when a banner goes with its button. */}
       <div ref={bodyRef} className="document-body" tabIndex={-1}>
+        {copy.failure !== null && (
+          <DocumentBanner
+            kind="copy-failed"
+            message={copy.failure}
+            onDismiss={() => {
+              copy.dismiss();
+              bodyRef.current?.focus();
+            }}
+          />
+        )}
         {rules.banners.map((kind) => (
           <DocumentBanner
             // One banner for both, so Details keeps focus when a Retry leaves rejected changes.

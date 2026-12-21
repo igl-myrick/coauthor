@@ -17,13 +17,15 @@
 
 .document-banner[data-kind='outdated'],
 .document-banner[data-kind='not-saved-offline'],
-.document-banner[data-kind='not-saved-online'] {
+.document-banner[data-kind='not-saved-online'],
+.document-banner[data-kind='copy-failed'] {
   border-color: var(--co-warning);
 }
 
 .document-banner[data-kind='outdated'] svg,
 .document-banner[data-kind='not-saved-offline'] svg,
-.document-banner[data-kind='not-saved-online'] svg {
+.document-banner[data-kind='not-saved-online'] svg,
+.document-banner[data-kind='copy-failed'] svg {
   color: var(--co-warning);
 }
 
