@@ -4,7 +4,7 @@ import { createDocument, type LocalDatabase } from '@coauthor/sync';
 import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js';
 import type * as Y from 'yjs';
 import { displayTitle } from '../documents/display-title';
-import { MAX_TITLE_LENGTH } from './TitleField';
+import { MAX_TITLE_LENGTH } from '@coauthor/shared';
 
 /** The server said no: copying is off and the caller isn't the owner, or access is gone. */
 export class CopyRefusedError extends Error {

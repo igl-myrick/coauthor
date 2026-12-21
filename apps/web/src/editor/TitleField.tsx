@@ -1,4 +1,4 @@
-import type { Uuid } from '@coauthor/shared';
+import { limitTitle, type Uuid } from '@coauthor/shared';
 import { renameDocument, type LocalDatabase } from '@coauthor/sync';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { displayTitle } from '../documents/display-title';
@@ -6,9 +6,6 @@ import './TitleField.css';
 
 /** How long after the last keystroke the title is written. */
 export const RENAME_DELAY_MS = 500;
-
-/** The `documents.title` limit (`char_length(title) <= 500`). */
-export const MAX_TITLE_LENGTH = 500;
 
 /**
  * The document's title: an input for editors and owners, a heading otherwise. A rename is
@@ -34,6 +31,9 @@ export function TitleField({
   const [focused, setFocused] = useState(false);
   const [seenTitle, setSeenTitle] = useState(title);
   const [seenEditable, setSeenEditable] = useState(editable);
+  // While an input method is composing (Japanese, Chinese, Korean), cutting could replace the
+  // candidate being chosen, so the field waits for the text to be confirmed.
+  const composing = useRef(false);
   const pending = useRef<{ value: string; timer: ReturnType<typeof setTimeout> } | null>(null);
   const latest = useRef({ db, documentId, title });
   useEffect(() => {
@@ -96,8 +96,9 @@ export function TitleField({
   const value = draft ?? title;
 
   const onChange = (next: string) => {
-    const limited = next.slice(0, MAX_TITLE_LENGTH);
-    setDraft(limited);
+    // What is written is always within the limit, even mid-composition.
+    const limited = limitTitle(next);
+    setDraft(composing.current ? next : limited);
     if (pending.current !== null) clearTimeout(pending.current.timer);
     pending.current = { value: limited, timer: setTimeout(flush, RENAME_DELAY_MS) };
   };
@@ -117,10 +118,16 @@ export function TitleField({
       // Right-to-left titles (Arabic, Hebrew) take their direction from their own text.
       dir="auto"
       placeholder="Untitled document"
-      maxLength={MAX_TITLE_LENGTH}
       value={value}
       onChange={(event) => {
         onChange(event.target.value);
+      }}
+      onCompositionStart={() => {
+        composing.current = true;
+      }}
+      onCompositionEnd={(event) => {
+        composing.current = false;
+        onChange(event.currentTarget.value);
       }}
       onFocus={() => {
         setFocused(true);
