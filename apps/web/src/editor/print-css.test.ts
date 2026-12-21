@@ -15,7 +15,7 @@ test.each([
   '.rail',
   '.app-top-bar',
   '.app-drawer',
-  '.document-header > :not(.title-field)',
+  '.document-header',
   '.toolbar',
   '.document-banner',
   '.comments-margin',
@@ -44,4 +44,14 @@ test('the page prints as plain paper', () => {
 
 test('no hard-coded colors', () => {
   expect(css).not.toMatch(/#[0-9a-f]{3,8}\b|rgb\(/i);
+});
+
+test('the title prints whole, from a heading shown only in print', () => {
+  const screenRule = css.slice(0, css.indexOf('@media print'));
+  expect(screenRule).toMatch(/\.print-title\s*\{[^}]*display:\s*none/);
+  expect(print).toMatch(/\.print-title\s*\{[^}]*display:\s*block/);
+});
+
+test('every declaration is valid CSS', () => {
+  expect(css).not.toMatch(/background-color:\s*none/);
 });

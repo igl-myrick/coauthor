@@ -6,6 +6,9 @@
 
 type Declarations = Map<string, string>;
 
+/** A class's declarations, each with the position of its rule in the sheets (later wins). */
+type ClassRule = Map<string, { value: string; order: number }>;
+
 const MONOSPACE = new Set([
   'courier new',
   'consolas',
@@ -18,34 +21,64 @@ const NO_COLOR = 'h1, h2, h3, h4, h5, h6, .title, .subtitle, a';
 
 const LIST_CLASS = /^lst-kix_(.+)-(\d+)$/;
 
-/** Single-class rules (`.c3{font-weight:700}`), in sheet order; other selectors are skipped. */
-function classRules(page: Document): Map<string, Declarations> {
-  const rules = new Map<string, Declarations>();
+/**
+ * The rules whose selector is one class (`.c3{font-weight:700}`), as Google writes them, by
+ * class. Comments, at-rules (`@media`, `@import`) with their blocks, and any other selector
+ * are skipped, so a descendant or compound rule never applies to every element of its class.
+ */
+function classRules(page: Document): Map<string, ClassRule> {
+  const rules = new Map<string, ClassRule>();
+  let order = 0;
   for (const style of page.querySelectorAll('style')) {
-    for (const [, name = '', body = ''] of style.textContent.matchAll(
-      /\.([\w-]+)\s*\{([^}]*)\}/g,
-    )) {
-      const declarations = rules.get(name) ?? new Map<string, string>();
-      for (const declaration of body.split(';')) {
-        const colon = declaration.indexOf(':');
-        if (colon === -1) continue;
-        const property = declaration.slice(0, colon).trim().toLowerCase();
-        declarations.set(property, declaration.slice(colon + 1).trim());
+    const css = style.textContent.replace(/\/\*[\s\S]*?\*\//g, '');
+    let at = 0;
+    while (at < css.length) {
+      const open = css.indexOf('{', at);
+      if (open === -1) break;
+      const selector = css.slice(at, open).trim();
+      if (selector.startsWith('@')) {
+        // Skips the at-rule's whole block, nested rules included.
+        let depth = 1;
+        let end = open + 1;
+        for (; end < css.length && depth > 0; end++) {
+          if (css[end] === '{') depth++;
+          else if (css[end] === '}') depth--;
+        }
+        at = end;
+        continue;
       }
-      rules.set(name, declarations);
+      const close = css.indexOf('}', open);
+      const body = css.slice(open + 1, close === -1 ? css.length : close);
+      at = close === -1 ? css.length : close + 1;
+      order++;
+      for (const part of selector.split(',')) {
+        const name = /^\.([\w-]+)$/.exec(part.trim())?.[1];
+        if (name === undefined) continue;
+        const rule: ClassRule =
+          rules.get(name) ?? new Map<string, { value: string; order: number }>();
+        for (const declaration of body.split(';')) {
+          const colon = declaration.indexOf(':');
+          if (colon === -1) continue;
+          const property = declaration.slice(0, colon).trim().toLowerCase();
+          rule.set(property, { value: declaration.slice(colon + 1).trim(), order });
+        }
+        rules.set(name, rule);
+      }
     }
   }
   return rules;
 }
 
-/** What an element's classes say, later rules winning as in CSS. */
-function declarationsFor(element: Element, rules: Map<string, Declarations>): Declarations {
-  const result: Declarations = new Map();
-  for (const [name, declarations] of rules) {
-    if (!element.classList.contains(name)) continue;
-    for (const [property, value] of declarations) result.set(property, value);
+/** What an element's classes say, the later rule winning as in CSS. */
+function declarationsFor(element: Element, rules: Map<string, ClassRule>): Declarations {
+  const winners = new Map<string, { value: string; order: number }>();
+  for (const name of element.classList) {
+    for (const [property, entry] of rules.get(name) ?? []) {
+      const current = winners.get(property);
+      if (current === undefined || entry.order > current.order) winners.set(property, entry);
+    }
   }
-  return result;
+  return new Map([...winners].map(([property, { value }]) => [property, value]));
 }
 
 function firstFamily(value: string): string {
@@ -67,10 +100,11 @@ function inlineFormatting(element: HTMLElement, declarations: Declarations): voi
   }
   if (declarations.get('font-style') === 'italic') set('font-style', 'italic');
   const decoration = `${declarations.get('text-decoration') ?? ''} ${declarations.get('text-decoration-line') ?? ''}`;
-  const lines = ['underline', 'line-through'].filter((line) => decoration.includes(line));
   // A link's underline is how links look, not formatting.
   const link = element.closest('a') !== null || element.querySelector('a') !== null;
-  if (link) lines.splice(lines.indexOf('underline') >>> 0, lines.includes('underline') ? 1 : 0);
+  const lines = ['underline', 'line-through'].filter(
+    (line) => decoration.includes(line) && !(link && line === 'underline'),
+  );
   if (lines.length > 0) set('text-decoration', lines.join(' '));
   const color = declarations.get('color');
   // Headings' colors are Google's style defaults; links' are how links look.
@@ -152,7 +186,7 @@ function rebuildLists(page: Document): void {
 }
 
 /** A list with checked items: Google strikes them through on the item itself (design, step 4). */
-function findLostChecklists(page: Document, rules: Map<string, Declarations>): boolean {
+function findLostChecklists(page: Document, rules: Map<string, ClassRule>): boolean {
   return [...page.body.querySelectorAll('li[class]')].some((item) => {
     const decoration = declarationsFor(item, rules);
     return `${decoration.get('text-decoration') ?? ''} ${decoration.get('text-decoration-line') ?? ''}`.includes(

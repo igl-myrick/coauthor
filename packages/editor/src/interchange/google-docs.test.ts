@@ -195,6 +195,38 @@ describe('the Google pass, by hand', () => {
     const link = texts(jsonOf(imported.content))[0]?.marks?.find((m) => m.type === 'link');
     expect(link?.attrs?.href).toBe('https://ex.com/a?b=1');
   });
+  test('reads only rules for one class, as Google writes them', () => {
+    const doc = jsonOf(
+      importHtml(
+        page(
+          '/* .gone{font-weight:700} */ .a .b{color:#ff0000} p.c{font-weight:700} ' +
+            '@media print{.d{font-style:italic}} .e, .f{text-decoration:line-through}',
+          '<p><span class="b">descendant</span></p><p class="c">compound</p>' +
+            '<p><span class="d">media</span></p><p><span class="gone">comment</span></p>' +
+            '<p><span class="f">listed</span></p>',
+        ),
+        'f.html',
+      ).content,
+    );
+    expect(marksOn(doc, 'descendant')).toEqual([]);
+    expect(marksOn(doc, 'compound')).toEqual([]);
+    expect(marksOn(doc, 'media')).toEqual([]);
+    expect(marksOn(doc, 'comment')).toEqual([]);
+    expect(marksOn(doc, 'listed')).toEqual(['strike']);
+  });
+
+  test('a later rule wins over an earlier one, whatever the class order', () => {
+    const doc = jsonOf(
+      importHtml(
+        page(
+          '.p{color:#111111} .q{color:#222222} .p{font-style:italic}',
+          '<p><span class="q p">both</span></p>',
+        ),
+        'f.html',
+      ).content,
+    );
+    expect(marksOn(doc, 'both').sort()).toEqual(['italic', 'textStyle:#222222']);
+  });
 
   test("doesn't override inline styles", () => {
     const doc = jsonOf(

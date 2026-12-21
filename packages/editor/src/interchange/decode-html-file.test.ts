@@ -49,3 +49,18 @@ test("refuses what isn't HTML", () => {
   expect(decodeHtmlFile(utf8('plain text'))).toBeNull();
   expect(decodeHtmlFile(utf8('  <!-- c -->\n<HTML><body>x</body></HTML>'))).not.toBeNull();
 });
+
+test('a declared utf-16 with no byte-order mark reads as utf-8, as browsers do', () => {
+  const html = '<html><head><meta charset="utf-16"></head><body>שלום</body></html>';
+  expect(decodeHtmlFile(utf8(html))).toBe(html);
+  const le = '<html><head><meta charset="UTF-16LE"></head><body>a</body></html>';
+  expect(decodeHtmlFile(utf8(le))).toBe(le);
+});
+
+test('a declared x-user-defined reads as windows-1252, as browsers do', () => {
+  const bytes = join(
+    latin('<html><head><meta charset="x-user-defined"></head><body>'),
+    Uint8Array.of(0xe9, 0x80),
+  );
+  expect(decodeHtmlFile(bytes)?.endsWith('<body>é€')).toBe(true);
+});

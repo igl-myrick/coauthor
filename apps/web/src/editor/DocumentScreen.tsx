@@ -35,6 +35,7 @@ import { DocumentMenu } from './DocumentMenu';
 import { downloadHtml } from './download-html';
 import { exportAvailability } from './export-availability';
 import { importIncompleteText } from './import-incomplete';
+import { useClearImportNotice } from './use-clear-import-notice';
 import { DocumentStatus } from './DocumentStatus';
 import { PresenceAvatars } from './PresenceAvatars';
 import { ShareButton } from './ShareButton';
@@ -114,6 +115,7 @@ export function DocumentScreen({
   usePrintInLight();
   const importNotice = useUiStore((state) => state.importNotices[document.id]);
   const clearImportNotice = useUiStore((state) => state.clearImportNotice);
+  useClearImportNotice(document.id);
   const copy = useMakeCopy({
     db,
     supabase,
@@ -352,6 +354,11 @@ export function DocumentScreen({
           )}
         <div className="document-columns">
           <article className="document-page" aria-busy={lease.content.status === 'loading'}>
+            {/* Printed in place of the title field, which cuts a long title to one line; on
+                screen it never shows, so screen readers keep the field as the title. */}
+            <h1 className="print-title" dir="auto" aria-hidden>
+              {displayTitle(document.title)}
+            </h1>
             {lease.content.status === 'loading' && (
               <div className="document-skeleton" aria-hidden>
                 {SKELETON_WIDTHS.map((width, index) => (

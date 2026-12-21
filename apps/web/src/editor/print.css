@@ -1,11 +1,16 @@
 /* Printing a document (import/export design, "Print"): the title and the page, nothing of the
    app around them. Colors come from the light theme, which `usePrintInLight` applies. */
 
+/* The whole title, on paper only: the header's title field cuts a long one to one line. */
+.print-title {
+  display: none;
+}
+
 @media print {
   .rail,
   .app-top-bar,
   .app-drawer,
-  .document-header > :not(.title-field),
+  .document-header,
   .toolbar,
   .document-banner,
   .comments-margin,
@@ -20,11 +25,10 @@
     display: none !important;
   }
 
-  .document-header {
-    position: static;
-    background: none;
-    backdrop-filter: none;
-    border: none;
+  .print-title {
+    display: block;
+    margin: 0 0 var(--ply-space-md);
+    overflow-wrap: anywhere;
   }
 
   .document-page {
@@ -36,7 +40,6 @@
 
   .content-editor .comment-highlight,
   .content-editor .comment-highlight-selected {
-    background-color: none;
     background: none;
     text-decoration-line: none;
     cursor: auto;

@@ -10,6 +10,18 @@ function byteOrderMark(bytes: Uint8Array): { label: string; skip: number } | nul
   return null;
 }
 
+/**
+ * A label from `<meta charset>`, as browsers take it: a meta can't really declare UTF-16 (its
+ * own bytes would already be unreadable), so it means UTF-8; `x-user-defined` means
+ * windows-1252.
+ */
+function declared(label: string): string {
+  const name = label.toLowerCase();
+  if (name.startsWith('utf-16')) return 'utf-8';
+  if (name === 'x-user-defined') return 'windows-1252';
+  return name;
+}
+
 function decoder(label: string): TextDecoder {
   try {
     return new TextDecoder(label);
@@ -38,7 +50,7 @@ export function decodeHtmlFile(bytes: Uint8Array): string | null {
     text = decoder(mark.label).decode(bytes.subarray(mark.skip));
   } else {
     const head = new TextDecoder('latin1').decode(bytes.subarray(0, SNIFF_BYTES));
-    text = decoder(CHARSET.exec(head)?.[1] ?? 'utf-8').decode(bytes);
+    text = decoder(declared(CHARSET.exec(head)?.[1] ?? 'utf-8')).decode(bytes);
   }
   return looksLikeHtml(text) ? text : null;
 }

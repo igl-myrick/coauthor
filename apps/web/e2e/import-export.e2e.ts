@@ -67,3 +67,27 @@ test('refuses a zip', async ({ page }) => {
     'Choose an .html file',
   );
 });
+
+test('prints the whole title and none of the app', async ({ page }) => {
+  const { ana } = readUsers();
+  const title =
+    `Print ${randomBytes(3).toString('hex')} ${'with a title long enough to wrap '.repeat(4)}`.trim();
+  await signIn(page, ana);
+  await createDocument(page, title);
+  await editorOf(page, title).click();
+  await page.keyboard.type('Printed words');
+  await page.emulateMedia({ media: 'print' });
+  const heading = page.locator('.print-title');
+  await expect(heading).toBeVisible();
+  await expect(heading).toHaveText(title);
+  expect(
+    await heading.evaluate((element) => element.getBoundingClientRect().height),
+  ).toBeGreaterThan(
+    await heading.evaluate((element) => parseFloat(getComputedStyle(element).lineHeight) * 1.5),
+  );
+  await expect(page.locator('.document-header')).toBeHidden();
+  await expect(page.getByRole('navigation', { name: 'Main' })).toBeHidden();
+  await expect(editorOf(page, title)).toContainText('Printed words');
+  await page.emulateMedia({ media: 'screen' });
+  await expect(heading).toBeHidden();
+});

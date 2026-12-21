@@ -1240,6 +1240,23 @@ describe('Export and Print', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Print or save as PDF' }));
     expect(print).toHaveBeenCalledTimes(1);
   });
+  test('the page carries the whole title for printing', async () => {
+    const title = `A long title ${'that goes on '.repeat(12)}to the end`;
+    const document = await putDocument(db, { title });
+    renderScreen(document);
+    await screen.findByRole('textbox', { name: title });
+    const heading = window.document.querySelector('.document-page > .print-title');
+    expect(heading?.textContent).toBe(title);
+    expect(heading?.getAttribute('dir')).toBe('auto');
+    expect(heading?.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  test('an untitled document prints as Untitled document', async () => {
+    const document = await putDocument(db, { title: '' });
+    renderScreen(document);
+    await screen.findByRole('textbox', { name: 'Untitled document' });
+    expect(window.document.querySelector('.print-title')?.textContent).toBe('Untitled document');
+  });
 });
 
 describe('After an import', () => {
