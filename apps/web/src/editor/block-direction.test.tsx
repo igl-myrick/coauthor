@@ -1,5 +1,5 @@
 import { CONTENT_FIELD } from '@coauthor/editor';
-import type { Editor } from '@tiptap/react';
+import type { Editor, JSONContent } from '@tiptap/react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { expect, test, vi } from 'vitest';
 import * as Y from 'yjs';
@@ -8,7 +8,7 @@ import { ContentEditor } from './ContentEditor';
 const text = (value: string) => ({ type: 'text', text: value });
 const para = (value: string) => ({ type: 'paragraph', content: [text(value)] });
 
-async function renderContent(content: unknown[]) {
+async function renderContent(content: JSONContent[]) {
   const doc = new Y.Doc();
   let editor: Editor | undefined;
   render(

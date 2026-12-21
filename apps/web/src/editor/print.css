@@ -1,0 +1,44 @@
+/* Printing a document (import/export design, "Print"): the title and the page, nothing of the
+   app around them. Colors come from the light theme, which `usePrintInLight` applies. */
+
+@media print {
+  .rail,
+  .app-top-bar,
+  .app-drawer,
+  .document-header > :not(.title-field),
+  .toolbar,
+  .document-banner,
+  .comments-margin,
+  .comments-panel,
+  .comments-sheet,
+  .thread-card,
+  .lost-notice-region,
+  .presence-caret,
+  .presence-label,
+  .presence-selection,
+  .read-only-caret {
+    display: none !important;
+  }
+
+  .document-header {
+    position: static;
+    background: none;
+    backdrop-filter: none;
+    border: none;
+  }
+
+  .document-page {
+    box-shadow: none;
+    border: none;
+    padding: 0;
+    max-width: none;
+  }
+
+  .content-editor .comment-highlight,
+  .content-editor .comment-highlight-selected {
+    background-color: none;
+    background: none;
+    text-decoration-line: none;
+    cursor: auto;
+  }
+}

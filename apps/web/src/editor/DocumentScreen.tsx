@@ -4,6 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { useNavigate } from '@tanstack/react-router';
 import type { Editor } from '@tiptap/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { exportFileName, exportHtml } from '@coauthor/editor/interchange';
 import type { HighlightView } from '@coauthor/editor/comments';
 import { arrangeThreads } from '../comments/arrange-threads';
 import { rightsFor } from '../comments/comment-rights';
@@ -31,17 +32,21 @@ import { copyAvailability } from './copy-availability';
 import { DocumentBanner, type BannerKind } from './DocumentBanner';
 import { DocumentHeader } from './DocumentHeader';
 import { DocumentMenu } from './DocumentMenu';
+import { downloadHtml } from './download-html';
+import { exportAvailability } from './export-availability';
 import { DocumentStatus } from './DocumentStatus';
 import { PresenceAvatars } from './PresenceAvatars';
 import { ShareButton } from './ShareButton';
 import { TitleField } from './TitleField';
 import { Toolbar } from './Toolbar';
 import { useMakeCopy } from './use-make-copy';
+import { usePrintInLight } from './use-print-in-light';
 import { useContentLease } from './use-content-lease';
 import { usePresencePeople } from './use-presence-people';
 import { useRecordOpened } from './use-record-opened';
 import { useRestore } from './use-restore';
 import './DocumentScreen.css';
+import './print.css';
 
 const SKELETON_WIDTHS = ['92%', '100%', '85%', '96%', '60%'];
 
@@ -105,6 +110,7 @@ export function DocumentScreen({
   const announceInApp = useUiStore((state) => state.announceInApp);
   const notSaved = useNotSaved(db, document);
   const createRejected = notSaved === 'create';
+  usePrintInLight();
   const copy = useMakeCopy({
     db,
     supabase,
@@ -271,6 +277,20 @@ export function DocumentScreen({
             loaded: lease.content.status === 'loaded',
           })}
           onCopy={copy.copy}
+          exportAvailability={exportAvailability({
+            loaded: lease.content.status === 'loaded',
+            refused: connection.kind === 'refused',
+            appOutdated,
+            contentError,
+          })}
+          onExport={() => {
+            if (lease.content.status !== 'loaded') return;
+            const shown = displayTitle(document.title);
+            downloadHtml(exportHtml(lease.content.doc, shown), exportFileName(shown));
+          }}
+          onPrint={() => {
+            window.print();
+          }}
         />
       </DocumentHeader>
       <p className="sr-only" role="status">
