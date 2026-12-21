@@ -11,7 +11,12 @@ const bytesOf = (doc: Y.Doc) => new TextDecoder().decode(Y.encodeStateAsUpdate(d
 
 test('rebuildContent keeps every feature', () => {
   const source = prosemirrorJSONToYDoc(contentSchema, EVERY_FEATURE_DOC, CONTENT_FIELD);
-  expect(pm(rebuildContent(source))).toEqual(pm(source));
+  const copy = rebuildContent(source);
+  expect(pm(copy)).toEqual(pm(source));
+  // Against the fixture itself too, so a loss in the conversion both sides share still shows.
+  // Compared as schema nodes, which fill in default attributes the same way on both.
+  const fixture = contentSchema.nodeFromJSON(EVERY_FEATURE_DOC);
+  expect(contentSchema.nodeFromJSON(pm(copy)).eq(fixture)).toBe(true);
 });
 
 test('rebuildContent leaves history behind', () => {

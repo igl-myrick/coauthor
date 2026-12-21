@@ -160,9 +160,9 @@ Each document has two Yjs docs (content and comments), and the document lifecycl
   - Renaming or removing nodes, marks, or attributes requires an explicit migration plan approved by the maintainer.
   - Every editor sets Tiptap's `enableContentCheck` and handles `contentError` by making the editor non-editable, never by discarding content.
 - **Never write document content outside the Yjs update path.** No direct database writes of document state; no replacing a document's content wholesale on the client.
-- **Content persistence goes through the `packages/editor` interface** (`attachPersistence(db, doc, key)`, `clearPersistence(db, docId)`, and `clearAllPersistence(db)` for sign-out; spec §5). Content is stored by `y-dexie` in the same Dexie database as metadata (`docs/adr/0005-content-persistence-on-y-dexie.md`). Do not import `y-dexie` elsewhere.
+- **Content persistence goes through the `packages/editor` interface** (`attachPersistence(db, doc, key)`, `saveContent(db, key, doc)` for content no doc has open yet, such as a new copy, `clearPersistence(db, docId)`, and `clearAllPersistence(db)` for sign-out; spec §5). `saveContent` joins a surrounding transaction, so `createDocument` saves a copy's content with its row. Content is stored by `y-dexie` in the same Dexie database as metadata (`docs/adr/0005-content-persistence-on-y-dexie.md`). Do not import `y-dexie` elsewhere.
 - **Purge, revocation, and leaving clear local content** for both Yjs docs via `clearPersistence`, **in the same Dexie transaction** that removes the metadata. Trashing does not; see spec §2.
-- Creating a document writes the Dexie row first; content initializes lazily.
+- Creating a document writes the Dexie row first; content initializes lazily. A copy is the exception: its content is saved in the same transaction as its row.
 - The PWA calls `navigator.storage.persist()` so local data is less likely to be evicted.
 
 ## Auth and permissions
