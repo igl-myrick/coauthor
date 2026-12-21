@@ -143,6 +143,28 @@ describe('the Google Docs fixture', () => {
       .map((t) => t.text);
     expect(struck).toEqual(['Item two', 'Item five', 'Item six']);
   });
+  test('a highlight and monospace text from class rules', () => {
+    expect(marksOn(doc, 'esse cillum dolore eu fugiat nulla')).toEqual(['highlight:#ffff00']);
+    expect(marksOn(doc, 'Lorem ipsum dolor sit amet')).toEqual(['code']);
+    // The indent Google writes before it as no-break spaces stays, as typed.
+    const paragraph = find('paragraph', '\u00a0'.repeat(8) + 'Lorem ipsum dolor sit amet');
+    expect(paragraph).toBeDefined();
+  });
+
+  test('right-to-left lists keep their Arabic items in place', () => {
+    const lists = blocks.filter(
+      (b) =>
+        (b.type === 'bulletList' || b.type === 'orderedList') && textOf(b).startsWith('Item 1'),
+    );
+    expect(lists.map((list) => list.type)).toEqual(['bulletList', 'bulletList', 'orderedList']);
+    for (const list of lists) {
+      expect(items(list)).toEqual([
+        { text: 'Item 1', children: [] },
+        { text: 'البند الثاني', children: [] },
+        { text: 'Item 3', children: [] },
+      ]);
+    }
+  });
 
   test('rule, right-to-left text, and what was dropped', () => {
     expect(blocks.some((b) => b.type === 'horizontalRule')).toBe(true);
