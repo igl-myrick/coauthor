@@ -180,3 +180,16 @@ test('opening puts focus in the search field', async () => {
     expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Add people' }));
   });
 });
+
+test('the copy setting is the owner’s alone', async () => {
+  const id = await createDocument(db, { title: 'Notes' });
+  const { uiStore } = renderApp(db, '/');
+  await openFor(uiStore, id);
+  const setting = { name: 'Let people with access make a copy' };
+  expect(screen.getByRole('checkbox', setting)).toBeTruthy();
+
+  await db.accessGrants.update(['document', id, 'user', userId], { role: 'editor' });
+  await waitFor(() => {
+    expect(screen.queryByRole('checkbox', setting)).toBeNull();
+  });
+});
