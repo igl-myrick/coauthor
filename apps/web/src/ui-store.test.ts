@@ -27,3 +27,20 @@ test('setComments changes only what it is given', () => {
   store.getState().setComments({ panelView: 'resolved' });
   expect(store.getState().comments).toMatchObject({ panelView: 'resolved', drafts: { new: 'Hi' } });
 });
+
+test('an import notice is kept for its document until cleared', () => {
+  const store = createUiStore();
+  const id = '0190a000-0000-7000-8000-000000000001';
+  store.getState().setImportNotice(id, ['image', 'table']);
+  expect(store.getState().importNotices[id]).toEqual(['image', 'table']);
+  store.getState().clearImportNotice(id);
+  expect(store.getState().importNotices[id]).toBeUndefined();
+});
+
+test('one import at a time', () => {
+  const store = createUiStore();
+  expect(store.getState().startImportingDocument()).toBe(true);
+  expect(store.getState().startImportingDocument()).toBe(false);
+  store.getState().finishImportingDocument();
+  expect(store.getState().startImportingDocument()).toBe(true);
+});

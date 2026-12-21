@@ -34,6 +34,7 @@ import { DocumentHeader } from './DocumentHeader';
 import { DocumentMenu } from './DocumentMenu';
 import { downloadHtml } from './download-html';
 import { exportAvailability } from './export-availability';
+import { importIncompleteText } from './import-incomplete';
 import { DocumentStatus } from './DocumentStatus';
 import { PresenceAvatars } from './PresenceAvatars';
 import { ShareButton } from './ShareButton';
@@ -111,6 +112,8 @@ export function DocumentScreen({
   const notSaved = useNotSaved(db, document);
   const createRejected = notSaved === 'create';
   usePrintInLight();
+  const importNotice = useUiStore((state) => state.importNotices[document.id]);
+  const clearImportNotice = useUiStore((state) => state.clearImportNotice);
   const copy = useMakeCopy({
     db,
     supabase,
@@ -298,6 +301,16 @@ export function DocumentScreen({
       </p>
       {/* Focusable, so focus has somewhere to go when a banner goes with its button. */}
       <div ref={bodyRef} className="document-body" tabIndex={-1}>
+        {importNotice !== undefined && (
+          <DocumentBanner
+            kind="import-incomplete"
+            message={importIncompleteText(importNotice)}
+            onDismiss={() => {
+              clearImportNotice(document.id);
+              bodyRef.current?.focus();
+            }}
+          />
+        )}
         {copy.failure !== null && (
           <DocumentBanner
             kind="copy-failed"

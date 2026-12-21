@@ -1,4 +1,5 @@
 import type { Anchor } from '@coauthor/editor/comments';
+import type { DroppedKind } from '@coauthor/editor/interchange';
 import type { Uuid } from '@coauthor/shared';
 import { createContext, useContext } from 'react';
 import { createStore, useStore, type StoreApi } from 'zustand';
@@ -45,6 +46,18 @@ export type UiState = {
   /** Claims the create; `false` when one is already in progress. */
   startCreatingDocument: () => boolean;
   finishCreatingDocument: () => void;
+  /** An import is in progress; shared by every Import button, like `creatingDocument`. */
+  importingDocument: boolean;
+  /** Claims the import; `false` when one is already in progress. */
+  startImportingDocument: () => boolean;
+  finishImportingDocument: () => void;
+  /**
+   * What an import left out, for the new document's banner (import/export design, "The
+   * banner"). Shown once, in this tab; never stored.
+   */
+  importNotices: Readonly<Record<Uuid, readonly DroppedKind[]>>;
+  setImportNotice: (id: Uuid, dropped: readonly DroppedKind[]) => void;
+  clearImportNotice: (id: Uuid) => void;
   /**
    * Words for a screen reader that must outlast the screen they came from. A new object each
    * time, so the same words are said again.
@@ -78,6 +91,24 @@ export function createUiStore(): UiStore {
     },
     finishCreatingDocument: () => {
       set({ creatingDocument: false });
+    },
+    importingDocument: false,
+    startImportingDocument: () => {
+      if (get().importingDocument) return false;
+      set({ importingDocument: true });
+      return true;
+    },
+    finishImportingDocument: () => {
+      set({ importingDocument: false });
+    },
+    importNotices: {},
+    setImportNotice: (id, dropped) => {
+      set({ importNotices: { ...get().importNotices, [id]: dropped } });
+    },
+    clearImportNotice: (id) => {
+      const notices = { ...get().importNotices };
+      delete notices[id];
+      set({ importNotices: notices });
     },
     appAnnouncement: null,
     announceInApp: (text) => {

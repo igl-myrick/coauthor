@@ -36,6 +36,7 @@ export function Rail({
   onCollapsedChange,
   onNavigate,
   newDocument,
+  importDocument,
   account,
 }: {
   collapsed: boolean;
@@ -45,6 +46,8 @@ export function Rail({
   onNavigate?: (() => void) | undefined;
   /** New document; absent in the phone drawer, where it is the list header's "+". */
   newDocument?: ReactNode;
+  /** Import, after New document; in the phone drawer too. */
+  importDocument?: ReactNode;
   account: ReactNode;
 }) {
   return (
@@ -53,6 +56,7 @@ export function Rail({
         <span className="rail-label">coauthor</span>
       </p>
       {newDocument}
+      {importDocument}
       <ul className="rail-links">
         {LISTS.map(({ to, title, Icon }) => (
           <li key={to}>

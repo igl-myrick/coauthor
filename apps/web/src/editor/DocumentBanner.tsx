@@ -12,7 +12,8 @@ export type BannerKind =
   | 'trashed'
   | 'viewer'
   | 'commenter'
-  | 'copy-failed';
+  | 'copy-failed'
+  | 'import-incomplete';
 
 const BANNERS = {
   'not-saved-offline': {
@@ -32,6 +33,8 @@ const BANNERS = {
   commenter: { text: 'You can view and comment on this document', Icon: Eye },
   // The words come with it (`message`): why the copy failed.
   'copy-failed': { text: "Couldn't make a copy", Icon: TriangleAlert },
+  // The words come with it (`message`): what the import left out.
+  'import-incomplete': { text: "Some content wasn't imported", Icon: TriangleAlert },
 } as const;
 
 /**
@@ -87,7 +90,7 @@ export function DocumentBanner({
           Details
         </button>
       )}
-      {kind === 'copy-failed' && onDismiss !== undefined && (
+      {(kind === 'copy-failed' || kind === 'import-incomplete') && onDismiss !== undefined && (
         <button type="button" className="btn btn-sm" onClick={onDismiss}>
           Dismiss
         </button>

@@ -1241,3 +1241,27 @@ describe('Export and Print', () => {
     expect(print).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('After an import', () => {
+  test('the banner names what was left out, until dismissed', async () => {
+    const document = await putDocument(db);
+    renderScreen(document);
+    await screen.findByRole('textbox', { name: 'Notes' });
+    act(() => {
+      store.getState().setImportNotice(document.id, ['image', 'table']);
+    });
+    const banner = await screen.findByText("Some content wasn't imported: images, tables.");
+    const region = banner.closest('.document-banner');
+    if (!(region instanceof HTMLElement)) throw new Error('no banner');
+    fireEvent.click(within(region).getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByText(/Some content wasn't imported/)).toBeNull();
+    expect(store.getState().importNotices[document.id]).toBeUndefined();
+  });
+
+  test('no notice, no banner', async () => {
+    const document = await putDocument(db);
+    renderScreen(document);
+    await screen.findByRole('textbox', { name: 'Notes' });
+    expect(screen.queryByText(/Some content wasn't imported/)).toBeNull();
+  });
+});
