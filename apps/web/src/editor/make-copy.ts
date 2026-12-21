@@ -1,0 +1,50 @@
+import { rebuildContent } from '@coauthor/editor';
+import type { Uuid } from '@coauthor/shared';
+import { createDocument, type LocalDatabase } from '@coauthor/sync';
+import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js';
+import type * as Y from 'yjs';
+import { displayTitle } from '../documents/display-title';
+import { MAX_TITLE_LENGTH } from './TitleField';
+
+/** The server said no: copying is off and the caller isn't the owner, or access is gone. */
+export class CopyRefusedError extends Error {
+  constructor() {
+    super('Copying this document was refused');
+    this.name = 'CopyRefusedError';
+  }
+}
+
+/** "Copy of {title}", cut to the title limit on a whole character (copies design). */
+export function copyTitle(title: string): string {
+  return Array.from(`Copy of ${displayTitle(title)}`)
+    .slice(0, MAX_TITLE_LENGTH)
+    .join('');
+}
+
+/**
+ * Makes a copy of a document from `source`, its content as it is on this device (unsynced
+ * edits included): asks the server whether copying is allowed, rebuilds the content without
+ * its history, and creates the copy with that content in one transaction (spec §7.3). Returns
+ * the copy's ID. Throws `CopyRefusedError` when the server says no, or the call's own error.
+ */
+export async function makeCopy({
+  db,
+  supabase,
+  sourceId,
+  title,
+  source,
+}: {
+  db: LocalDatabase;
+  supabase: SupabaseClient;
+  sourceId: Uuid;
+  title: string;
+  source: Y.Doc;
+}): Promise<Uuid> {
+  const { data, error } = (await supabase.rpc('authorize_copy', { p_source_id: sourceId })) as {
+    data: boolean | null;
+    error: PostgrestError | null;
+  };
+  if (error !== null) throw error;
+  if (data !== true) throw new CopyRefusedError();
+  return createDocument(db, { title: copyTitle(title), content: rebuildContent(source) });
+}

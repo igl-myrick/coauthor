@@ -8,7 +8,7 @@ import './TitleField.css';
 export const RENAME_DELAY_MS = 500;
 
 /** The `documents.title` limit (`char_length(title) <= 500`). */
-const MAX_TITLE_LENGTH = 500;
+export const MAX_TITLE_LENGTH = 500;
 
 /**
  * The document's title: an input for editors and owners, a heading otherwise. A rename is
