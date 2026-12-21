@@ -12,7 +12,8 @@
   "dependencies": {
     "@coauthor/editor": "workspace:*",
     "@coauthor/shared": "workspace:*",
-    "dexie": "4.4.7"
+    "dexie": "4.4.7",
+    "yjs": "13.6.33"
   },
   "devDependencies": {
     "fake-indexeddb": "6.2.8"

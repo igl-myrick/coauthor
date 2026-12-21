@@ -1,13 +1,15 @@
 // Repository functions for documents (spec §6.2). Each call changes the local rows and
 // queues its outbox entry in one transaction; the UI never waits on the network.
 
-import { clearPersistence, contentTables } from '@coauthor/editor/persistence';
+import type { Table } from 'dexie';
+import { clearPersistence, contentTables, saveContent } from '@coauthor/editor/persistence';
 import { uuidv7, type Timestamp, type Uuid } from '@coauthor/shared';
 import { currentUserId, pending, timestamp, withSync } from './context';
 import type { LocalDatabase } from './database';
 import { DocumentNotFoundError } from './errors';
 import { enqueue } from './outbox';
 import type { DocumentRecord } from './records';
+import type * as Y from 'yjs';
 
 /**
  * The document, read inside the caller's transaction. Throws `DocumentNotFoundError` if
@@ -64,12 +66,18 @@ export function purgeDocument(db: LocalDatabase, id: Uuid): Promise<void> {
   });
 }
 
-/** Creates a document and its owner grant. Content initializes lazily. Returns the new ID. */
+/**
+ * Creates a document and its owner grant. Content initializes lazily, unless `content` is given
+ * (a copy): then it is saved in the same transaction, so the document and its content are stored
+ * together or not at all. Returns the new ID.
+ */
 export function createDocument(
   db: LocalDatabase,
-  input: { title: string; allowCopies?: boolean },
+  input: { title: string; allowCopies?: boolean; content?: Y.Doc },
 ): Promise<Uuid> {
-  return db.transaction('rw', [db.documents, db.accessGrants, db.outbox, db.syncMeta], async () => {
+  const tables: Table[] = [db.documents, db.accessGrants, db.outbox, db.syncMeta];
+  if (input.content) tables.push(...contentTables(db));
+  return db.transaction('rw', tables, async () => {
     const userId = await currentUserId(db);
     const now = timestamp();
     const id = uuidv7();
@@ -107,6 +115,7 @@ export function createDocument(
       changeSeq: null,
       ...pending(),
     });
+    if (input.content) await saveContent(db, id, input.content);
     await enqueue(
       db,
       {

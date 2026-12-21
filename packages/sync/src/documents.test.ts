@@ -1,6 +1,8 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { attachPersistence } from '@coauthor/editor/persistence';
 import { uuidv7 } from '@coauthor/shared';
+import * as Y from 'yjs';
 import { createLocalDatabase, type LocalDatabase } from './database';
 import {
   createDocument,
@@ -82,6 +84,32 @@ describe('createDocument', () => {
       attempts: 0,
     });
     expect(await db.contents.get(id)).toBeUndefined();
+  });
+
+  it('saves given content with the row', async () => {
+    const content = new Y.Doc();
+    content.getText('t').insert(0, 'hello');
+    const id = await createDocument(db, { title: 'Copy of Plan', content });
+
+    const doc = new Y.Doc();
+    const handle = attachPersistence(db, doc, id);
+    await handle.whenSynced;
+    await handle.detach();
+    expect(doc.getText('t').toJSON()).toBe('hello');
+    expect(await db.documents.get(id)).toMatchObject({ title: 'Copy of Plan', allowCopies: true });
+    expect(await db.outbox.count()).toBe(1);
+  });
+
+  it('keeps neither the row nor the content when the create fails', async () => {
+    const content = new Y.Doc();
+    content.getText('t').insert(0, 'hello');
+    db.outbox.hook('creating', () => {
+      throw new Error('full');
+    });
+
+    await expect(createDocument(db, { title: 'X', content })).rejects.toThrow('full');
+    expect(await db.documents.count()).toBe(0);
+    expect(await db.contents.count()).toBe(0);
   });
 
   it('keeps allowCopies false', async () => {
