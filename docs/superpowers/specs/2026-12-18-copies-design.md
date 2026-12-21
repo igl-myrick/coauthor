@@ -95,6 +95,8 @@ Enabled only when all hold, checked in this order; the first that fails gives th
 | The local row says `allowCopies`, or the user is the owner                  | "The owner has turned off copying"     |
 | No copy is already being made                                               | (item reads "Making a copy…")          |
 
+**As built (final review, 2026-12-21):** the menu is also hidden until the content has loaded (a failed load left an item that did nothing) and once the server has refused the connection (its banner says why). With no session (`paused`), the reason is "Sign in again to make a copy". A failure on this device after the server allowed the copy (storage full) says "Couldn't make a copy on this device." instead of blaming the connection.
+
 The local `allowCopies` can be stale; the server's answer from `authorize_copy` decides (below).
 
 `Menu` items have no place for a reason today. Add an optional `hint` to item entries: a second, muted line under the label, tied to the item with `aria-describedby` so screen readers read it **(call)**. Disabled items stay focusable, as `Menu` already does.

@@ -19,14 +19,21 @@ export function copyAvailability(input: {
   allowCopies: boolean;
   role: Role | null;
   copying: boolean;
+  /** The open content has loaded: there is something to copy. */
+  loaded: boolean;
 }): CopyAvailability {
-  // Not live on the server, so `authorize_copy` can't pass.
-  if (input.trashed || input.createRejected) return { kind: 'hidden' };
+  // Nothing to copy yet, or not live on the server, so `authorize_copy` can't pass. A refusal's
+  // own banner says why.
+  if (!input.loaded || input.trashed || input.createRejected) return { kind: 'hidden' };
+  if (input.connection.kind === 'refused') return { kind: 'hidden' };
   // Content this app can't read in full would be copied with parts missing (ADR 0004).
   if (input.appOutdated || input.contentError) {
     return { kind: 'blocked', reason: 'Update the app to make a copy' };
   }
   const { connection } = input;
+  if (connection.kind === 'paused') {
+    return { kind: 'blocked', reason: 'Sign in again to make a copy' };
+  }
   if (!input.online || connection.kind !== 'connected' || !connection.synced) {
     return { kind: 'blocked', reason: 'You need to be online to make a copy' };
   }

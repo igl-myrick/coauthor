@@ -14,6 +14,14 @@ export class CopyRefusedError extends Error {
   }
 }
 
+/** The server allowed it, but this device couldn't build or save the copy (storage full, say). */
+export class CopySaveError extends Error {
+  constructor(cause: unknown) {
+    super('Saving the copy on this device failed', { cause });
+    this.name = 'CopySaveError';
+  }
+}
+
 /** "Copy of {title}", cut to the title limit on a whole character (copies design). */
 export function copyTitle(title: string): string {
   return Array.from(`Copy of ${displayTitle(title)}`)
@@ -25,7 +33,8 @@ export function copyTitle(title: string): string {
  * Makes a copy of a document from `source`, its content as it is on this device (unsynced
  * edits included): asks the server whether copying is allowed, rebuilds the content without
  * its history, and creates the copy with that content in one transaction (spec §7.3). Returns
- * the copy's ID. Throws `CopyRefusedError` when the server says no, or the call's own error.
+ * the copy's ID. Throws `CopyRefusedError` when the server says no, or the call's own error, or
+ * `CopySaveError` when this device couldn't make it.
  */
 export async function makeCopy({
   db,
@@ -46,5 +55,9 @@ export async function makeCopy({
   };
   if (error !== null) throw error;
   if (data !== true) throw new CopyRefusedError();
-  return createDocument(db, { title: copyTitle(title), content: rebuildContent(source) });
+  try {
+    return await createDocument(db, { title: copyTitle(title), content: rebuildContent(source) });
+  } catch (cause) {
+    throw new CopySaveError(cause);
+  }
 }

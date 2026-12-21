@@ -4,7 +4,7 @@ import { act, renderHook } from '@testing-library/react';
 import { beforeEach, expect, test, vi } from 'vitest';
 import * as Y from 'yjs';
 import { fakeSupabase } from '../test/fake-supabase';
-import { CopyRefusedError, makeCopy } from './make-copy';
+import { CopyRefusedError, CopySaveError, makeCopy } from './make-copy';
 import { useMakeCopy } from './use-make-copy';
 
 vi.mock('./make-copy', async (original) => ({
@@ -164,4 +164,11 @@ test('does nothing before the content has loaded', () => {
     result.current.copy();
   });
   expect(vi.mocked(makeCopy)).not.toHaveBeenCalled();
+});
+
+test("says so when the copy couldn't be saved on this device", async () => {
+  vi.mocked(makeCopy).mockRejectedValue(new CopySaveError(new Error('QuotaExceededError')));
+  const { result } = renderCopy();
+  await chooseAndSettle(result.current.copy);
+  expect(result.current.failure).toBe("Couldn't make a copy on this device.");
 });

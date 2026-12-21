@@ -6,7 +6,7 @@ import { bindUser, createLocalDatabase, type LocalDatabase } from '@coauthor/syn
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import * as Y from 'yjs';
 import { fakeSupabase } from '../test/fake-supabase';
-import { copyTitle, CopyRefusedError, makeCopy } from './make-copy';
+import { copyTitle, CopyRefusedError, CopySaveError, makeCopy } from './make-copy';
 
 let db: LocalDatabase;
 const sourceId = uuidv7();
@@ -90,4 +90,17 @@ test('creates nothing when the call fails', async () => {
     }),
   ).rejects.toBe(failure);
   expect(await db.documents.count()).toBe(0);
+});
+
+test("a failure on this device isn't taken for the connection's", async () => {
+  db.close();
+  await expect(
+    makeCopy({
+      db,
+      supabase: answering(true).client,
+      sourceId,
+      title: 'Plan',
+      source: contentHolding('hello'),
+    }),
+  ).rejects.toBeInstanceOf(CopySaveError);
 });

@@ -3,7 +3,7 @@ import type { DocumentRecord, LocalDatabase } from '@coauthor/sync';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type * as Y from 'yjs';
-import { CopyRefusedError, makeCopy } from './make-copy';
+import { CopyRefusedError, CopySaveError, makeCopy } from './make-copy';
 
 /**
  * Makes a copy of the open document from the document menu (copies design, "The copy flow"):
@@ -59,7 +59,9 @@ export function useMakeCopy({
               ? role === null
                 ? 'You no longer have access to this document'
                 : 'The owner has turned off copying'
-              : "Couldn't make a copy. Check your connection and try again.",
+              : error instanceof CopySaveError
+                ? "Couldn't make a copy on this device."
+                : "Couldn't make a copy. Check your connection and try again.",
           );
         },
       )

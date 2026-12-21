@@ -268,6 +268,7 @@ export function DocumentScreen({
             allowCopies: document.allowCopies,
             role,
             copying: copy.copying,
+            loaded: lease.content.status === 'loaded',
           })}
           onCopy={copy.copy}
         />

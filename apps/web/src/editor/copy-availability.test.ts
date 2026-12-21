@@ -17,6 +17,7 @@ const READY = {
   connection: SYNCED,
   allowCopies: true,
   role: 'viewer' as const,
+  loaded: true,
   copying: false,
 };
 const UPDATE = { kind: 'blocked', reason: 'Update the app to make a copy' };
@@ -39,6 +40,17 @@ describe('copyAvailability', () => {
     ['copies off for an editor', { allowCopies: false, role: 'editor' }, OFF],
     ['copies off, but the owner', { allowCopies: false, role: 'owner' }, { kind: 'ready' }],
     ['copying', { copying: true }, { kind: 'busy' }],
+    ['hidden until the content has loaded', { loaded: false }, { kind: 'hidden' }],
+    [
+      'hidden once the server has refused',
+      { connection: { kind: 'refused', reason: 'forbidden' } },
+      { kind: 'hidden' },
+    ],
+    [
+      'no session',
+      { connection: { kind: 'paused' } },
+      { kind: 'blocked', reason: 'Sign in again to make a copy' },
+    ],
   ] as const)('%s', (_name, overrides, expected) => {
     expect(copyAvailability({ ...READY, ...overrides })).toEqual(expected);
   });
