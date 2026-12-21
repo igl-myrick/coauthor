@@ -35,7 +35,7 @@ Most of the groundwork exists:
 - Copying offline (spec §2: copying requires being online).
 - 5.3's "Save your changes as a new document". This task provides the function it will call.
 - Uploading a copy that is never opened (5.8). Opening the copy right away covers it here.
-- Other items in the "⋯" menu (Export is Milestone 7, Move to trash stays in lists per 4.8).
+- Other items in the "⋯" menu (Export is 4.12, Move to trash stays in lists per 4.8).
 - Toasts (5.5).
 
 ## Anti-goals

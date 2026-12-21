@@ -7,7 +7,6 @@ import { CONTENT_FIELD } from '../content-extensions';
 import FIXTURE from './fixtures/google-docs.html?raw';
 import { importHtml } from './import-html';
 
-
 const jsonOf = (doc: Y.Doc) =>
   yXmlFragmentToProsemirrorJSON(doc.getXmlFragment(CONTENT_FIELD)) as JSONContent;
 

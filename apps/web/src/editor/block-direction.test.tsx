@@ -28,10 +28,10 @@ async function renderContent(content: JSONContent[]) {
   act(() => {
     editor?.commands.setContent({ type: 'doc', content });
   });
-  return { doc, textbox: screen.getByRole('textbox', { name: 'Notes' }) };
+  return { doc, editor, textbox: screen.getByRole('textbox', { name: 'Notes' }) };
 }
 
-test('every block carries dir auto', async () => {
+test('list items and quotes carry dir auto; other blocks take it from CSS', async () => {
   const { textbox } = await renderContent([
     para('One'),
     { type: 'heading', attrs: { level: 2 }, content: [text('Two')] },
@@ -43,9 +43,12 @@ test('every block carries dir auto', async () => {
     { type: 'blockquote', content: [para('Five')] },
     { type: 'codeBlock', content: [text('six()')] },
   ]);
-  const blocks = textbox.querySelectorAll('p, h2, li, blockquote, pre');
-  expect(blocks.length).toBeGreaterThanOrEqual(9);
-  for (const block of blocks) expect(block.getAttribute('dir')).toBe('auto');
+  const decorated = textbox.querySelectorAll('li, blockquote');
+  expect(decorated.length).toBe(3);
+  for (const block of decorated) expect(block.getAttribute('dir')).toBe('auto');
+  for (const block of textbox.querySelectorAll('p, h2, pre')) {
+    expect(block.hasAttribute('dir')).toBe(false);
+  }
 });
 
 test('list items carry dir auto', async () => {
@@ -56,9 +59,25 @@ test('list items carry dir auto', async () => {
 });
 
 test('stores no direction', async () => {
-  const { doc, textbox } = await renderContent([para('مرحبا'), para('Hello')]);
-  expect(textbox.querySelector('p')?.getAttribute('dir')).toBe('auto');
+  const { doc, textbox } = await renderContent([
+    { type: 'bulletList', content: [{ type: 'listItem', content: [para('مرحبا')] }] },
+  ]);
+  expect(textbox.querySelector('li')?.getAttribute('dir')).toBe('auto');
   const stored = doc.getXmlFragment(CONTENT_FIELD).toJSON();
   expect(stored).toContain('مرحبا');
   expect(stored).not.toContain('dir');
+});
+
+test('list items made while editing carry dir auto', async () => {
+  const { editor, textbox } = await renderContent([
+    { type: 'bulletList', content: [{ type: 'listItem', content: [para('one')] }] },
+    para('after'),
+  ]);
+  act(() => {
+    // Inside the item, after "one": position 1 (list) + 1 (item) + 1 (paragraph) + 3.
+    editor?.chain().setTextSelection(6).splitListItem('listItem').insertContent('two').run();
+  });
+  const items = textbox.querySelectorAll('li');
+  expect([...items].map((item) => item.textContent)).toEqual(['one', 'two']);
+  for (const item of items) expect(item.getAttribute('dir')).toBe('auto');
 });
