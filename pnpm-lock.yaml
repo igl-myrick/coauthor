@@ -367,6 +367,9 @@ importers:
 
   packages/editor:
     dependencies:
+      '@coauthor/shared':
+        specifier: workspace:*
+        version: link:../shared
       '@tiptap/core':
         specifier: 3.35.1
         version: 3.35.1(@tiptap/pm@3.35.1)
