@@ -233,3 +233,14 @@ Downloaded as File → Download → Web page, unzipped, with the `.html` committ
 - Where Import sits on phones, within the design system.
 - The file name's length limit.
 - Adjusting `importHtml` steps 3–6 to what the fixture shows.
+
+## As built
+
+What the maintainer's Google Docs fixture (`packages/editor/src/interchange/fixtures/google-docs.html`, 2026-12-21) showed, and what changed:
+
+- **Checklists:** Google writes a checklist as an ordinary bullet list (the same `●` marker, `list-style-type: none`); a checked item is struck through on the `<li>` itself, and nothing else marks the list. So a list with any item struck through on the `<li>` is taken as a checklist: it imports as bullets, checked items keep their strikethrough, and `'checklist'` is reported. A checklist with nothing checked can't be told from a bullet list and imports as one without a word; a bullet list struck through on an item is reported as a checklist **(call)**.
+- **Colors:** class colors are not carried onto heading, title or subtitle text (Google's style defaults, `#434343` and `#666666`, would be nearly invisible on the dark page) or onto links (`#1155cc` and the underline are how Google shows links) **(call)**. Near-black from text pasted into Google (`#202122` from Wikipedia) is kept as a custom color: only exact `#000000` is dropped, as on paste.
+- **Class rules** are read with a small parser of single-class `.name{…}` rules, always, rather than the CSSOM: Google's sheet is only that shape, and the result is the same in jsdom and browsers **(call)**.
+- **Not in the fixture:** monospace text and highlights. Hand-written tests in Google's class format cover them.
+- **No `<title>`** in an untitled Google export: the title comes from the file name.
+- Any span with a `style` parses as a text style with no color (as on paste); it shows nothing.
