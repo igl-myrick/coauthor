@@ -5,6 +5,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./comments": "./src/comments.ts",
+    "./interchange": "./src/interchange/index.ts",
     "./persistence": "./src/persistence.ts",
     "./version": "./src/version.ts"
   },
@@ -27,6 +28,7 @@
     "yjs": "13.6.33"
   },
   "devDependencies": {
-    "fake-indexeddb": "6.2.8"
+    "fake-indexeddb": "6.2.8",
+    "jsdom": "31.0.1"
   }
 }
