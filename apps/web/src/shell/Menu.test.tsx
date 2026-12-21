@@ -541,3 +541,30 @@ describe('tone', () => {
     expect(item('Make owner').dataset.tone).toBeUndefined();
   });
 });
+
+test("an item's hint is shown and read as its description, not its name", () => {
+  render(
+    <Menu
+      label="Options"
+      button="Open"
+      entries={[
+        {
+          kind: 'item',
+          label: 'Make a copy',
+          disabled: true,
+          hint: 'You need to be online to make a copy',
+          onSelect: vi.fn(),
+        },
+      ]}
+    />,
+  );
+  fireEvent.click(menuButton());
+  // The name is the label alone; the hint is the description.
+  const entry = item('Make a copy');
+  const describedBy = entry.getAttribute('aria-describedby');
+  if (describedBy === null) throw new Error('no description');
+  expect(document.getElementById(describedBy)?.textContent).toBe(
+    'You need to be online to make a copy',
+  );
+  expect(entry.textContent).toContain('You need to be online to make a copy');
+});

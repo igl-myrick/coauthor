@@ -9,6 +9,7 @@ import {
   CONTENT_STORES,
   contentAddon,
   contentTables,
+  saveContent,
   type ContentRow,
 } from './persistence';
 
@@ -396,5 +397,36 @@ describe('content persistence', () => {
       await wait();
       expect(errors).toEqual([]);
     });
+  });
+});
+
+describe('saveContent', () => {
+  const docHolding = (value: string) => {
+    const doc = new Y.Doc();
+    doc.getText('t').insert(0, value);
+    return doc;
+  };
+
+  it('stores content a later attach loads', async () => {
+    const id = crypto.randomUUID();
+    await saveContent(db, id, docHolding('hello'));
+    expect(await read(id)).toBe('hello');
+  });
+
+  it('rolls back with a surrounding transaction', async () => {
+    const id = crypto.randomUUID();
+    await expect(
+      db.transaction('rw', contentTables(db), async () => {
+        await saveContent(db, id, docHolding('hello'));
+        throw new Error('abort');
+      }),
+    ).rejects.toThrow('abort');
+    expect(await db.contents.get(id)).toBeUndefined();
+    expect(await updateRowsFor(id)).toBe(0);
+  });
+
+  it('rejects keys that are not a document’s', async () => {
+    await expect(saveContent(db, 'not-a-uuid', docHolding('x'))).rejects.toThrow(/key/);
+    expect(await db.contents.count()).toBe(0);
   });
 });

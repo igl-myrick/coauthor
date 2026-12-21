@@ -16,7 +16,8 @@ export const contentAddon = yDexie;
 // `y-dexie` keeps each row's updates in a table named after the table and its Y.Doc property.
 const UPDATES_TABLE = '$contents.doc_updates';
 
-export type ContentRow = { key: string };
+/** `doc` is only ever given on `add` (`saveContent`); `y-dexie` stores it as an update, not in the row. */
+export type ContentRow = { key: string; doc?: Y.Doc };
 
 export type ContentDatabase = Dexie & { contents: Table<ContentRow, string> };
 
@@ -152,6 +153,17 @@ export function attachPersistence(db: ContentDatabase, doc: Y.Doc, key: string):
       };
     },
   };
+}
+
+/**
+ * Stores `doc` as the content under `key`, for content no doc has open yet (a new copy). The
+ * row and the doc's state go in as one write: `y-dexie` turns a `Y.Doc` given on `add` into an
+ * update in the same transaction. Inside a transaction that includes `contentTables(db)` it
+ * joins that transaction and rolls back with it. Rejects if `key` already holds content.
+ */
+export async function saveContent(db: ContentDatabase, key: string, doc: Y.Doc): Promise<void> {
+  if (!KEY.test(key)) throw new Error(`Not a content key: ${JSON.stringify(key)}`);
+  await db.contents.add({ key, doc });
 }
 
 /** Deletes the update rows left for `key`, unless its row exists again (it was re-attached). */

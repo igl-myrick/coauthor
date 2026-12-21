@@ -105,6 +105,18 @@
   cursor: default;
 }
 
+/* A label with a hint under it (`MenuEntry.hint`). */
+.menu-item-text {
+  display: flex;
+  flex-direction: column;
+  padding-block: var(--ply-space-xs);
+}
+
+.menu-hint {
+  color: var(--ply-color-secondary);
+  font-size: 0.8125rem;
+}
+
 /* A check before the chosen radio or checkbox; aria-checked carries the state for screen
    readers. */
 .menu-item:is([role='menuitemradio'], [role='menuitemcheckbox'])::before {

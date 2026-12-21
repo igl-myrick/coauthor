@@ -10,6 +10,7 @@ import { useOwnRole } from '../editor/use-own-role';
 import { useLayout } from '../shell/layout';
 import { useUiStore } from '../ui-store';
 import { AddPeople } from './AddPeople';
+import { AllowCopies } from './AllowCopies';
 import { CollaboratorList } from './CollaboratorList';
 import { ConfirmDialog } from './ConfirmDialog';
 import { leaveAndGo } from './leave';
@@ -235,6 +236,9 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
         )}
         {owner && (
           <ShareLinks db={db} documentId={documentId} shareLinks={shareLinks} announce={announce} />
+        )}
+        {owner && (
+          <AllowCopies db={db} documentId={documentId} allowCopies={document.allowCopies} />
         )}
         {role !== null && role !== undefined && role !== 'owner' && (
           <LeaveSection

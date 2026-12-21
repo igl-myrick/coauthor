@@ -21,6 +21,8 @@ export type MenuEntry =
       onSelect: () => void;
       /** Shown and focusable, but not selectable (`aria-disabled`). */
       disabled?: boolean | undefined;
+      /** A second line under the label, read as its description (why it is disabled, say). */
+      hint?: string | undefined;
       /** `danger` for an action that takes something away (Revoke access). */
       tone?: 'danger' | undefined;
     }
@@ -251,6 +253,8 @@ export function Menu({
         );
       }
       const index = position++;
+      const hint = entry.kind === 'item' ? entry.hint : undefined;
+      const hintId = hint === undefined ? undefined : `${menuId}-hint-${String(index)}`;
       return (
         <button
           key={`${entry.kind}:${entry.label}`}
@@ -263,6 +267,7 @@ export function Menu({
           aria-checked={entry.kind === 'item' ? undefined : entry.checked}
           aria-disabled={entry.kind === 'item' && entry.disabled === true ? true : undefined}
           data-tone={entry.kind === 'item' ? entry.tone : undefined}
+          aria-describedby={hintId}
           tabIndex={index === active ? 0 : -1}
           onClick={() => {
             select(entry);
@@ -271,7 +276,17 @@ export function Menu({
             onItemKeyDown(event, index, entry);
           }}
         >
-          {entry.label}
+          {hint === undefined ? (
+            entry.label
+          ) : (
+            <span className="menu-item-text">
+              <span>{entry.label}</span>
+              {/* Hidden from the name; read through aria-describedby. */}
+              <span id={hintId} className="menu-hint" aria-hidden="true">
+                {hint}
+              </span>
+            </span>
+          )}
         </button>
       );
     });

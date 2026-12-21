@@ -10,6 +10,7 @@ import { createOutdatedStore, type OutdatedStore } from '../content/outdated-sto
 import { device } from '../test/comment-devices';
 import { installMatchMedia } from '../test/match-media';
 import { fakeContentManager } from '../test/fake-content';
+import { fakeSupabase } from '../test/fake-supabase';
 import { memoryStorage, testDatabase } from '../test/render-app';
 import { putDocument, putRejectedRename } from '../test/seed';
 import { openContentSession } from './content-session';
@@ -27,6 +28,7 @@ let userId: Uuid;
 let fake: ReturnType<typeof fakeContentManager>;
 let outdated: OutdatedStore;
 let syncNow: ReturnType<typeof vi.fn<() => void>>;
+let supabase: ReturnType<typeof fakeSupabase>;
 
 beforeEach(async () => {
   db = testDatabase();
@@ -34,6 +36,7 @@ beforeEach(async () => {
   await bindUser(db, userId);
   fake = fakeContentManager(db);
   syncNow = vi.fn<() => void>();
+  supabase = fakeSupabase();
   outdated = createOutdatedStore({ storage: memoryStorage(), window: undefined });
   // jsdom lays nothing out, and has no scrollIntoView.
   Element.prototype.scrollIntoView = () => undefined;
@@ -66,6 +69,7 @@ function Selecting(props: { document: DocumentRecord; role: Role | null; initial
   return (
     <DocumentScreen
       db={db}
+      supabase={supabase.client}
       content={fake.manager}
       outdated={outdated}
       userId={userId}
@@ -1172,5 +1176,41 @@ describe('comments', () => {
     expect(await screen.findByText('Saved')).toBeDefined();
     expect(area.getAttribute('contenteditable')).toBe('true');
     expect(bannerTexts()).toEqual([]);
+  });
+});
+
+describe('Make a copy', () => {
+  const SYNCED: ConnectionState = {
+    kind: 'connected',
+    readOnly: false,
+    synced: true,
+    unsyncedChanges: 0,
+  };
+
+  test("the document's menu follows Share in the header", async () => {
+    const document = await putDocument(db);
+    renderScreen(document);
+    await screen.findByRole('textbox', { name: 'Notes' });
+    const buttons = within(screen.getByRole('banner')).getAllByRole('button');
+    const share = buttons.findIndex((button) => button.textContent === 'Share');
+    expect(buttons[share + 1]?.getAttribute('aria-label')).toBe('More actions for "Notes"');
+  });
+
+  test('a failed copy is an alert, until dismissed', async () => {
+    supabase.rpc.mockResolvedValue({ data: null, error: new Error('Failed to fetch') } as never);
+    const document = await putDocument(db);
+    renderScreen(document);
+    await screen.findByRole('textbox', { name: 'Notes' });
+    setState(document.id, SYNCED);
+
+    fireEvent.click(screen.getByRole('button', { name: 'More actions for "Notes"' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Make a copy' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain(
+      "Couldn't make a copy. Check your connection and try again.",
+    );
+    fireEvent.click(within(alert).getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });
