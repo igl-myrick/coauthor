@@ -29,26 +29,30 @@ function decorationsBetween(doc: ProseMirrorNode, from: number, to: number): Dec
  * includes their ancestors) are dropped and decorated again.
  */
 function update(set: DecorationSet, tr: Transaction): DecorationSet {
-  let next = set.map(tr.mapping, tr.doc);
-  const ranges: [number, number][] = [];
-  tr.mapping.maps.forEach((map, index) => {
-    const rest = tr.mapping.slice(index + 1);
+  // One range covering every step's change, carried forward through the later steps: linear
+  // in the number of steps, where mapping each step's range through the rest is quadratic.
+  let from = Infinity;
+  let to = -Infinity;
+  for (const map of tr.mapping.maps) {
+    if (from <= to) {
+      from = map.map(from, -1);
+      to = map.map(to, 1);
+    }
     map.forEach((_oldStart, _oldEnd, newStart, newEnd) => {
-      ranges.push([rest.map(newStart, -1), rest.map(newEnd, 1)]);
+      from = Math.min(from, newStart);
+      to = Math.max(to, newEnd);
     });
-  });
-  const size = tr.doc.content.size;
-  for (const [start, end] of ranges) {
-    const from = Math.max(0, Math.min(start, size));
-    const to = Math.max(from, Math.min(end, size));
-    // `find` also returns blocks that only touch the range, so those are drawn again too.
-    next = next.remove(next.find(from, to));
-    next = next.add(
-      tr.doc,
-      decorationsBetween(tr.doc, Math.max(0, from - 1), Math.min(size, to + 1)),
-    );
   }
-  return next;
+  const next = set.map(tr.mapping, tr.doc);
+  if (from > to) return next;
+  const size = tr.doc.content.size;
+  const start = Math.max(0, Math.min(from, size) - 1);
+  const end = Math.min(size, Math.max(to, start) + 1);
+  // Drops exactly the blocks `nodesBetween` visits (those overlapping the range, not only
+  // touching it) and draws them again: `find` alone also returns a block that ends at `start`,
+  // which would be dropped and never drawn again.
+  const stale = next.find(start, end).filter((old) => old.to > start && old.from < end);
+  return next.remove(stale).add(tr.doc, decorationsBetween(tr.doc, start, end));
 }
 
 /**

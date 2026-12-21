@@ -81,3 +81,16 @@ test('list items made while editing carry dir auto', async () => {
   expect([...items].map((item) => item.textContent)).toEqual(['one', 'two']);
   for (const item of items) expect(item.getAttribute('dir')).toBe('auto');
 });
+
+test('a list item turned back into a paragraph loses dir auto', async () => {
+  const { editor, textbox } = await renderContent([
+    { type: 'bulletList', content: [{ type: 'listItem', content: [para('one')] }] },
+  ]);
+  act(() => {
+    editor?.chain().setTextSelection(4).toggleBulletList().run();
+  });
+  expect(textbox.querySelector('li')).toBeNull();
+  const paragraph = textbox.querySelector('p');
+  expect(paragraph?.textContent).toBe('one');
+  expect(paragraph?.hasAttribute('dir')).toBe(false);
+});
