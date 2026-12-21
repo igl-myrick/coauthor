@@ -49,6 +49,11 @@ test('copyTitle cuts at 500 characters, on a code point', () => {
   expect(copyTitle('a'.repeat(492) + '😀')).toBe('Copy of ' + 'a'.repeat(492));
 });
 
+test('copyTitle drops a joined emoji whole', () => {
+  // 8 + 489 + 5 code points: the family would end at 502.
+  expect(copyTitle('x'.repeat(489) + '👨‍👩‍👧')).toBe('Copy of ' + 'x'.repeat(489));
+});
+
 test("makes a copy with the source's content", async () => {
   const supabase = answering(true);
   const source = contentHolding('hello');
