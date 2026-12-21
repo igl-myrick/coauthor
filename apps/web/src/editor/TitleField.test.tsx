@@ -42,10 +42,11 @@ function typeKeys(text: string) {
   }
 }
 
-test('is an input named Title with the placeholder and the limit', () => {
+test('is an input named Title with the placeholder', () => {
   renderField({ title: 'Plan' });
   expect(input().getAttribute('placeholder')).toBe('Untitled document');
-  expect(input().getAttribute('maxlength')).toBe('500');
+  // Browsers count maxlength in UTF-16 units; the field cuts by the database's count instead.
+  expect(input().hasAttribute('maxlength')).toBe(false);
   expect((input() as HTMLInputElement).value).toBe('Plan');
 });
 
@@ -199,4 +200,107 @@ test('a title that looks like markup is shown as text', () => {
   const { container } = renderField({ title: MARKUP, editable: false });
   expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(MARKUP);
   expect(container.querySelector('script, b')).toBeNull();
+});
+
+const FAMILY = '👨‍👩‍👧'; // 5 code points, one character
+const value = () => (input() as HTMLInputElement).value;
+
+test('300 emoji fit', async () => {
+  renderField();
+  input().focus();
+  const emoji = '😀'.repeat(300);
+  fireEvent.change(input(), { target: { value: emoji } });
+  expect(value()).toBe(emoji);
+  fireEvent.blur(input());
+  await waitFor(async () => {
+    expect(await storedTitle()).toBe(emoji);
+  });
+});
+
+test('a pasted title over the limit keeps whole characters', () => {
+  renderField();
+  input().focus();
+  fireEvent.change(input(), { target: { value: 'x'.repeat(497) + FAMILY } });
+  expect(value()).toBe('x'.repeat(497));
+});
+
+test('a full title of emoji keeps every one', () => {
+  const full = '😀'.repeat(500);
+  renderField({ title: full });
+  input().focus();
+  fireEvent.change(input(), { target: { value: full + 'a' } });
+  expect(value()).toBe(full);
+});
+
+test("doesn't cut while composing", () => {
+  renderField();
+  input().focus();
+  fireEvent.compositionStart(input());
+  fireEvent.change(input(), { target: { value: 'x'.repeat(510) } });
+  expect(value()).toHaveLength(510);
+});
+
+test('cuts what composition confirmed', async () => {
+  renderField();
+  input().focus();
+  fireEvent.compositionStart(input());
+  fireEvent.change(input(), { target: { value: 'x'.repeat(510) } });
+  fireEvent.compositionEnd(input());
+  expect(value()).toBe('x'.repeat(500));
+  fireEvent.blur(input());
+  await waitFor(async () => {
+    expect(await storedTitle()).toBe('x'.repeat(500));
+  });
+});
+
+test('never stores more than the limit, even mid-composition', async () => {
+  renderField();
+  input().focus();
+  fireEvent.compositionStart(input());
+  fireEvent.change(input(), { target: { value: 'x'.repeat(510) } });
+  fireEvent.blur(input());
+  await waitFor(async () => {
+    expect(await storedTitle()).toBe('x'.repeat(500));
+  });
+});
+
+test('typing in the middle of a full title keeps its end', () => {
+  const full = 'a'.repeat(250) + 'b'.repeat(250);
+  renderField({ title: full });
+  input().focus();
+  fireEvent.change(input(), { target: { value: 'a'.repeat(250) + 'X' + 'b'.repeat(250) } });
+  expect(value()).toBe(full);
+  expect((input() as HTMLInputElement).selectionStart).toBe(250);
+});
+
+test('a paste in the middle keeps the end and as much of the paste as fits', () => {
+  renderField({ title: 'a'.repeat(240) + 'b'.repeat(250) });
+  input().focus();
+  fireEvent.change(input(), {
+    target: { value: 'a'.repeat(240) + 'P'.repeat(20) + 'b'.repeat(250) },
+  });
+  expect(value()).toBe('a'.repeat(240) + 'P'.repeat(10) + 'b'.repeat(250));
+  expect((input() as HTMLInputElement).selectionStart).toBe(250);
+});
+
+test('text confirmed in the middle keeps the end', () => {
+  renderField({ title: 'a'.repeat(250) + 'b'.repeat(248) });
+  input().focus();
+  fireEvent.compositionStart(input());
+  fireEvent.change(input(), { target: { value: 'a'.repeat(250) + 'にほん' + 'b'.repeat(248) } });
+  fireEvent.compositionEnd(input());
+  expect(value()).toBe('a'.repeat(250) + 'にほ' + 'b'.repeat(248));
+});
+
+test('leaving mid-composition shows what is written, and typing after cuts again', () => {
+  renderField();
+  input().focus();
+  fireEvent.compositionStart(input());
+  fireEvent.change(input(), { target: { value: 'x'.repeat(510) } });
+  // No compositionend: the input method was interrupted.
+  fireEvent.blur(input());
+  expect(value()).toBe('x'.repeat(500));
+  input().focus();
+  fireEvent.change(input(), { target: { value: 'x'.repeat(500) + 'y' } });
+  expect(value()).toBe('x'.repeat(500));
 });

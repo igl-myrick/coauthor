@@ -1,10 +1,9 @@
 import { rebuildContent } from '@coauthor/editor';
-import type { Uuid } from '@coauthor/shared';
+import { limitTitle, type Uuid } from '@coauthor/shared';
 import { createDocument, type LocalDatabase } from '@coauthor/sync';
 import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js';
 import type * as Y from 'yjs';
 import { displayTitle } from '../documents/display-title';
-import { MAX_TITLE_LENGTH } from './TitleField';
 
 /** The server said no: copying is off and the caller isn't the owner, or access is gone. */
 export class CopyRefusedError extends Error {
@@ -22,11 +21,9 @@ export class CopySaveError extends Error {
   }
 }
 
-/** "Copy of {title}", cut to the title limit on a whole character (copies design). */
+/** "Copy of {title}", cut to the title limit between whole characters (copies design). */
 export function copyTitle(title: string): string {
-  return Array.from(`Copy of ${displayTitle(title)}`)
-    .slice(0, MAX_TITLE_LENGTH)
-    .join('');
+  return limitTitle(`Copy of ${displayTitle(title)}`);
 }
 
 /**
