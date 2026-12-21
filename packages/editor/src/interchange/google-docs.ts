@@ -137,6 +137,9 @@ function rebuildLists(page: Document): void {
       let target = stack[level];
       if (target === undefined || target.tagName !== flat.tagName) {
         target = page.createElement(flat.tagName.toLowerCase());
+        // Google numbers a list that continues after other blocks with `start`.
+        const start = flat.getAttribute('start');
+        if (flat.tagName === 'OL' && start !== null) target.setAttribute('start', start);
         const parent = level === 0 ? null : stack[level - 1]?.lastElementChild;
         if (parent) parent.append(target);
         else flat.before(target);

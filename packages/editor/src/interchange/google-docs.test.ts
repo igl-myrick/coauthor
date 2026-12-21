@@ -201,6 +201,28 @@ describe('the Google pass, by hand', () => {
       { text: 'three', children: [] },
     ]);
   });
+  test('a numbered list split by a paragraph keeps counting', () => {
+    const doc = jsonOf(
+      importHtml(
+        page(
+          '',
+          '<ol class="lst-kix_n-0 start" start="1"><li>one</li><li>two</li></ol><p>Between</p>' +
+            '<ol class="lst-kix_n-0" start="3"><li>three</li></ol>',
+        ),
+        'f.html',
+      ).content,
+    );
+    expect(
+      doc.content?.map((node): [string | undefined, unknown] => [
+        node.type,
+        node.attrs?.['start'] ?? null,
+      ]),
+    ).toEqual([
+      ['orderedList', 1],
+      ['paragraph', null],
+      ['orderedList', 3],
+    ]);
+  });
 
   test('monospace text becomes inline code', () => {
     const doc = jsonOf(

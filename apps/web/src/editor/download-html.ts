@@ -10,6 +10,9 @@ export function downloadHtml(html: string, fileName: string): void {
     link.click();
   } finally {
     link.remove();
-    URL.revokeObjectURL(url);
+    // Later, not in this task: Safari cancels a download whose file is let go at once.
+    setTimeout(() => {
+      URL.revokeObjectURL(url);
+    }, 0);
   }
 }
