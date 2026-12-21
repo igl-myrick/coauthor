@@ -291,3 +291,16 @@ test('text confirmed in the middle keeps the end', () => {
   fireEvent.compositionEnd(input());
   expect(value()).toBe('a'.repeat(250) + 'にほ' + 'b'.repeat(248));
 });
+
+test('leaving mid-composition shows what is written, and typing after cuts again', () => {
+  renderField();
+  input().focus();
+  fireEvent.compositionStart(input());
+  fireEvent.change(input(), { target: { value: 'x'.repeat(510) } });
+  // No compositionend: the input method was interrupted.
+  fireEvent.blur(input());
+  expect(value()).toBe('x'.repeat(500));
+  input().focus();
+  fireEvent.change(input(), { target: { value: 'x'.repeat(500) + 'y' } });
+  expect(value()).toBe('x'.repeat(500));
+});

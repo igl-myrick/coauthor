@@ -149,9 +149,14 @@ export function TitleField({
       }}
       onBlur={() => {
         setFocused(false);
-        // Nothing sent: show the row (it may have been renamed meanwhile). Sent: the draft
-        // stays until the write lands, or stays put if it fails.
+        // Leaving ends composing even if the input method never said so; the field then shows
+        // what is written, which is always within the limit.
+        composing.current = false;
+        const written = pending.current?.value ?? null;
+        // Nothing sent: show the row (it may have been renamed meanwhile). Sent: what was
+        // written stays until the write lands, or stays put if it fails.
         if (!flush()) setDraft(null);
+        else setDraft(written);
       }}
       onKeyDown={onKeyDown}
     />

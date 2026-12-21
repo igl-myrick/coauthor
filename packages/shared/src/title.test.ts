@@ -40,3 +40,10 @@ test('is never over the limit', () => {
     expect(codePoints(limitTitle('x'.repeat(498) + tail.repeat(3)))).toBeLessThanOrEqual(500);
   }
 });
+
+test('a first character too long to fit is cut by code point rather than lost', () => {
+  // One grapheme: a letter with 600 accents stacked on it.
+  const glitch = 'a' + '\u0301'.repeat(600);
+  expect(limitTitle(glitch)).toBe('a' + '\u0301'.repeat(499));
+  expect(limitTitle('abc' + glitch)).toBe('abc');
+});

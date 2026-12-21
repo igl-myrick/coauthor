@@ -17,7 +17,12 @@ export function limitTitle(title: string, max: number = MAX_TITLE_LENGTH): strin
   let kept = 0;
   for (const { segment, index } of graphemes.segment(title)) {
     const size = Array.from(segment).length;
-    if (kept + size > max) return title.slice(0, index);
+    if (kept + size > max) {
+      // Not even the first character fits (hundreds of stacked accents): cut it by code point
+      // rather than lose the whole title.
+      if (index === 0) return Array.from(title).slice(0, max).join('');
+      return title.slice(0, index);
+    }
     kept += size;
   }
   return title;
