@@ -263,3 +263,31 @@ test('never stores more than the limit, even mid-composition', async () => {
     expect(await storedTitle()).toBe('x'.repeat(500));
   });
 });
+
+test('typing in the middle of a full title keeps its end', () => {
+  const full = 'a'.repeat(250) + 'b'.repeat(250);
+  renderField({ title: full });
+  input().focus();
+  fireEvent.change(input(), { target: { value: 'a'.repeat(250) + 'X' + 'b'.repeat(250) } });
+  expect(value()).toBe(full);
+  expect((input() as HTMLInputElement).selectionStart).toBe(250);
+});
+
+test('a paste in the middle keeps the end and as much of the paste as fits', () => {
+  renderField({ title: 'a'.repeat(240) + 'b'.repeat(250) });
+  input().focus();
+  fireEvent.change(input(), {
+    target: { value: 'a'.repeat(240) + 'P'.repeat(20) + 'b'.repeat(250) },
+  });
+  expect(value()).toBe('a'.repeat(240) + 'P'.repeat(10) + 'b'.repeat(250));
+  expect((input() as HTMLInputElement).selectionStart).toBe(250);
+});
+
+test('text confirmed in the middle keeps the end', () => {
+  renderField({ title: 'a'.repeat(250) + 'b'.repeat(248) });
+  input().focus();
+  fireEvent.compositionStart(input());
+  fireEvent.change(input(), { target: { value: 'a'.repeat(250) + 'にほん' + 'b'.repeat(248) } });
+  fireEvent.compositionEnd(input());
+  expect(value()).toBe('a'.repeat(250) + 'にほ' + 'b'.repeat(248));
+});
