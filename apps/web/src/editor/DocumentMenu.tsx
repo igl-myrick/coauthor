@@ -1,8 +1,7 @@
 import { Ellipsis } from 'lucide-react';
 import { displayTitle } from '../documents/display-title';
 import { Menu, type MenuEntry } from '../shell/Menu';
-import type { CopyAvailability } from './copy-availability';
-import type { ExportAvailability } from './export-availability';
+import type { CopyAvailability, ExportAvailability } from './document-rules';
 
 /**
  * The document header's "⋯" menu (design system §4.4): Make a copy (copies design), then Export

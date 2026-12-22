@@ -38,12 +38,8 @@ function setup({
   const announce = vi.fn();
   const rights = commentRights({
     role,
-    trashed: false,
     userId: me,
-    comments: {
-      status: 'loaded',
-      connection: { kind: 'connected', readOnly: false, synced: true, unsyncedChanges: 0 },
-    },
+    write: role !== 'viewer',
   });
   const store = createUiStore();
   const ui = () => (

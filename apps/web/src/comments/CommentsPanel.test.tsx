@@ -88,17 +88,8 @@ function Harness({
             people={new Map()}
             rights={commentRights({
               role: 'editor',
-              trashed: false,
               userId: me,
-              comments: {
-                status: 'loaded',
-                connection: {
-                  kind: 'connected',
-                  readOnly: false,
-                  synced: true,
-                  unsyncedChanges: 0,
-                },
-              },
+              write: true,
             })}
             comments={doc}
             userId={me}
