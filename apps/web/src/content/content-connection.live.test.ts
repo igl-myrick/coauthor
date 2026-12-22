@@ -380,6 +380,47 @@ test('demote, raise, then revoke while open', async () => {
   });
 });
 
+test('a demotion holds while disconnected, until the server answers again', async () => {
+  const port = await startServer();
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, 'editor');
+  const socket = socketTo(port);
+  const { connection } = connect(socket, documentId, tokenOf(other));
+  connection.start();
+  await until(connection, isSynced);
+  await setGrantRole(documentId, other.id, 'viewer');
+  await until(connection, (s) => s.kind === 'connected' && s.readOnly);
+
+  socket.disconnect();
+  expect(await until(connection, (s) => s.kind === 'offline')).toEqual({
+    kind: 'offline',
+    wasReadOnly: true,
+  });
+  connection.pause();
+  expect(connection.getState()).toEqual({ kind: 'paused', wasReadOnly: true });
+
+  await setGrantRole(documentId, other.id, 'editor');
+  void socket.connect();
+  connection.start();
+  expect(await until(connection, isSynced)).toMatchObject({ readOnly: false });
+  socket.disconnect();
+  expect(await until(connection, (s) => s.kind === 'offline')).toEqual({ kind: 'offline' });
+});
+
+test('a raise ends the read-only answer before the new connection is up', async () => {
+  const port = await startServer();
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, 'viewer');
+  const { connection } = connect(socketTo(port), documentId, tokenOf(other));
+  connection.start();
+  await until(connection, isSynced);
+  const states = recordStates(connection);
+
+  await setGrantRole(documentId, other.id, 'editor');
+  await until(connection, (s) => s.kind === 'connected' && !s.readOnly);
+  expect(states).toContainEqual({ kind: 'connecting' });
+});
+
 test('trash while open is refused as trashed', async () => {
   const port = await startServer();
   const documentId = await seedDocument(owner.id);

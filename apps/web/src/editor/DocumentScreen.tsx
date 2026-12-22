@@ -136,12 +136,12 @@ export function DocumentScreen({
     copying: copy.copying,
   });
 
-  // Sync now rather than at the next interval, and the row then decides what shows (Trash
-  // design, "Timing").
-  const { behindOnTrash } = rules;
+  // Sync now rather than at the next interval, and what is on this device then decides what shows
+  // (Trash design, "Timing"; access changes design, "Web").
+  const behind = rules.behindOnTrash || rules.behindOnRole;
   useEffect(() => {
-    if (behindOnTrash) syncNow();
-  }, [behindOnTrash, syncNow]);
+    if (behind) syncNow();
+  }, [behind, syncNow]);
 
   const onContentError = useCallback(() => {
     setContentError(true);

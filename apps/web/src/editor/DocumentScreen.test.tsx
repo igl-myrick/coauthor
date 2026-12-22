@@ -368,6 +368,23 @@ test('an owner made read-only by the server syncs once', async () => {
   expect(syncNow).toHaveBeenCalledTimes(1);
 });
 
+test('an editor made read-only syncs once, and stays locked when the connection drops', async () => {
+  const document = await putDocument(db);
+  const area = await openEditable(document, 'editor');
+  await waitFor(() => {
+    expect(area.getAttribute('contenteditable')).toBe('true');
+  });
+  setState(document.id, READ_ONLY);
+  setState(document.id, { ...READ_ONLY, synced: false });
+  expect(syncNow).toHaveBeenCalledTimes(1);
+
+  setState(document.id, { kind: 'offline', wasReadOnly: true });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  expect(area.getAttribute('contenteditable')).toBe('false');
+  expect(screen.queryByRole('textbox', { name: 'Title' })).toBeNull();
+  expect(bannerTexts()).toEqual([VIEWER]);
+});
+
 test('no sync for an owner who is outdated or already in Trash', async () => {
   const trashed = await trashedRow();
   await openEditable(trashed);
