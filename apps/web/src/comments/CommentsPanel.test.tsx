@@ -214,23 +214,36 @@ test('a sheet at phone width; Escape closes it and focus returns to the button',
   const sheet = setup('sheet');
   const dialog = sheet.closest('dialog');
   expect(dialog?.open).toBe(true);
-  fireEvent.keyDown(within(sheet).getByRole('button', { name: 'Open' }), { key: 'Escape' });
+  if (dialog === null) throw new Error('no dialog');
+  fireEvent(dialog, new Event('cancel', { cancelable: true }));
   expect(screen.queryByRole('complementary')).toBeNull();
   expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Comments,/ }));
+});
+
+test('a drag from the sheet onto the backdrop, as when selecting text, leaves it open', () => {
+  const sheet = setup('sheet');
+  const dialog = sheet.closest('dialog');
+  if (dialog === null) throw new Error('no dialog');
+  fireEvent.pointerDown(sheet);
+  fireEvent.click(dialog);
+  expect(dialog.open).toBe(true);
 });
 
 test('the backdrop closes the sheet', () => {
   const sheet = setup('sheet');
   const dialog = sheet.closest('dialog');
   if (dialog === null) throw new Error('no dialog');
+  fireEvent.pointerDown(dialog);
   fireEvent.click(dialog);
   expect(screen.queryByRole('complementary')).toBeNull();
 });
 
 test('Tab never reaches what is behind the sheet: it is a modal dialog', () => {
-  const sheet = setup('sheet');
   // showModal makes the rest of the page inert in a browser; jsdom's stand-in only opens it.
-  expect(sheet.closest('dialog')?.getAttribute('aria-modal')).toBe('true');
+  const showModal = vi.spyOn(HTMLDialogElement.prototype, 'showModal');
+  setup('sheet');
+  expect(showModal).toHaveBeenCalledTimes(1);
+  showModal.mockRestore();
 });
 
 test('Escape in a reply closes only the reply; the sheet stays open', () => {

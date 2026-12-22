@@ -1,5 +1,5 @@
-import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
-import { useLayout } from '../shell/layout';
+import { useId, useRef, type ReactNode } from 'react';
+import { ModalDialog } from '../shell/ModalDialog';
 import './ConfirmDialog.css';
 
 /**
@@ -27,46 +27,18 @@ export function ConfirmDialog({
 }) {
   const titleId = useId();
   const bodyId = useId();
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
-  const phone = useLayout() === 'phone';
-  // Read when closing, so the latest fallback is used.
-  const fallbackRef = useRef(fallbackFocus);
-  useLayoutEffect(() => {
-    fallbackRef.current = fallbackFocus;
-  });
-
-  useLayoutEffect(() => {
-    const opener = window.document.activeElement;
-    const dialog = dialogRef.current;
-    if (dialog !== null && !dialog.open) dialog.showModal();
-    cancelRef.current?.focus();
-    return () => {
-      // Closed first: while it is the top modal, everything under it is inert and can't take
-      // focus, and removing it from the page would then drop focus to the body.
-      if (dialog?.open === true) dialog.close();
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
-      else fallbackRef.current?.()?.focus();
-    };
-  }, []);
 
   return (
-    <dialog
-      ref={dialogRef}
+    <ModalDialog
       className="confirm-dialog"
       role="alertdialog"
-      aria-labelledby={titleId}
-      aria-describedby={bodyId}
-      data-layout={phone ? 'phone' : 'wide'}
-      onCancel={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        onCancel();
-      }}
-      // Never reaches the share dialog's backdrop handler.
-      onClick={(event) => {
-        event.stopPropagation();
-      }}
+      labelledBy={titleId}
+      describedBy={bodyId}
+      backdropCloses={false}
+      onClose={onCancel}
+      initialFocus={() => cancelRef.current}
+      {...(fallbackFocus !== undefined && { fallbackFocus })}
     >
       <div className="confirm-dialog-body">
         <h2 id={titleId}>{title}</h2>
@@ -85,6 +57,6 @@ export function ConfirmDialog({
           </button>
         </div>
       </div>
-    </dialog>
+    </ModalDialog>
   );
 }
