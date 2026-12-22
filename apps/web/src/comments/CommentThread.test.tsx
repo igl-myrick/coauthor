@@ -42,12 +42,8 @@ function setup({
   const onSelect = vi.fn();
   const rights = commentRights({
     role,
-    trashed: false,
     userId: me,
-    comments: {
-      status: 'loaded',
-      connection: { kind: 'connected', readOnly: false, synced: true, unsyncedChanges: 0 },
-    },
+    write: role !== 'viewer',
   });
   const ui = () => {
     const thread = read();

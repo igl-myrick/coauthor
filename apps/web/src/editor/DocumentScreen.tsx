@@ -7,8 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { exportFileName, exportHtml } from '@coauthor/editor/interchange';
 import type { HighlightView } from '@coauthor/editor/comments';
 import { arrangeThreads } from '../comments/arrange-threads';
-import { rightsFor } from '../comments/comment-rights';
-import { mayWriteComments } from '../content/comment-access';
+import { useCommentRights } from '../comments/use-comment-rights';
 import { CommentsArea } from '../comments/CommentsArea';
 import { CommentsButton } from '../comments/CommentsButton';
 import { LostNotice } from '../comments/LostNotice';
@@ -17,23 +16,21 @@ import { draftFromSelection } from '../comments/start-comment';
 import { useCommentPeople } from '../comments/use-comment-people';
 import { usePlacements } from '../comments/use-placements';
 import { useThreads } from '../comments/use-threads';
-import type { ConnectionState } from '../content/connection-state';
 import type { ContentManager } from '../content/content-manager';
 import { useIsOutdated, type OutdatedStore } from '../content/outdated-store';
 import { useOnline } from '../net/use-online';
 import { displayTitle } from '../documents/display-title';
 import { discardAndGo } from '../rejected/discard';
 import { NotSavedDialog } from '../rejected/NotSavedDialog';
-import { useNotSaved, type NotSaved } from '../rejected/use-rejected-changes';
+import { useNotSaved } from '../rejected/use-rejected-changes';
 import { useAnnouncement } from '../sharing/use-announcement';
 import { useUiStore } from '../ui-store';
 import { ContentEditor } from './ContentEditor';
-import { copyAvailability } from './copy-availability';
-import { DocumentBanner, type BannerKind } from './DocumentBanner';
+import { DocumentBanner } from './DocumentBanner';
 import { DocumentHeader } from './DocumentHeader';
 import { DocumentMenu } from './DocumentMenu';
+import { documentRules } from './document-rules';
 import { downloadHtml } from './download-html';
-import { exportAvailability } from './export-availability';
 import { importIncompleteText } from './import-incomplete';
 import { useClearImportNotice } from './use-clear-import-notice';
 import { DocumentStatus } from './DocumentStatus';
@@ -135,29 +132,26 @@ export function DocumentScreen({
     if (onServer) setOnServer();
   }, [onServer, setOnServer]);
 
-  // The server knows something about Trash that this device doesn't yet: sync now rather than at
-  // the next interval, and the row then decides what shows (Trash design, "Timing").
-  const behindOnTrash =
-    (connection.kind === 'refused' && connection.reason === 'trashed') ||
-    (role === 'owner' &&
-      !trashed &&
-      !appOutdated &&
-      connection.kind === 'connected' &&
-      connection.readOnly);
+  const rules = documentRules({
+    role,
+    trashed,
+    allowCopies: document.allowCopies,
+    notSaved,
+    appOutdated,
+    contentError,
+    online,
+    content: { loaded: lease.content.status === 'loaded', connection },
+    comments: { loaded: comments.status === 'loaded', connection: comments.connection },
+    saveFailed: lease.saveFailed,
+    copying: copy.copying,
+  });
+
+  // Sync now rather than at the next interval, and the row then decides what shows (Trash
+  // design, "Timing").
+  const { behindOnTrash } = rules;
   useEffect(() => {
     if (behindOnTrash) syncNow();
   }, [behindOnTrash, syncNow]);
-
-  const rules = screenRules({
-    role,
-    trashed,
-    appOutdated,
-    contentError,
-    notSaved,
-    connection,
-    saveFailed: lease.saveFailed,
-    offline: !online || connection.kind === 'offline',
-  });
 
   const onContentError = useCallback(() => {
     setContentError(true);
@@ -187,18 +181,7 @@ export function DocumentScreen({
     [threads],
   );
   const commentPeople = useCommentPeople(db, authors);
-  // Kept while who may write stays the same: the connection changes on every edit (its count of
-  // unsynced changes), and new rights would re-render every thread on each keystroke.
-  const writeComments = mayWriteComments({
-    role,
-    trashed,
-    loaded: comments.status === 'loaded',
-    connection: comments.connection,
-  });
-  const rights = useMemo(
-    () => rightsFor({ role, userId, write: writeComments }),
-    [role, userId, writeComments],
-  );
+  const rights = useCommentRights({ role, userId, write: rules.writeComments });
   const highlights = useMemo<HighlightView>(
     () => ({
       // After a content error positions can't be trusted: no highlights (comments design).
@@ -256,33 +239,12 @@ export function DocumentScreen({
             }}
           />
         )}
-        <ShareButton
-          documentId={document.id}
-          role={role}
-          trashed={trashed}
-          createRejected={createRejected}
-        />
+        {rules.share !== null && <ShareButton documentId={document.id} access={rules.share} />}
         <DocumentMenu
           title={document.title}
-          availability={copyAvailability({
-            trashed,
-            createRejected,
-            appOutdated,
-            contentError,
-            online,
-            connection,
-            allowCopies: document.allowCopies,
-            role,
-            copying: copy.copying,
-            loaded: lease.content.status === 'loaded',
-          })}
+          availability={rules.copy}
           onCopy={copy.copy}
-          exportAvailability={exportAvailability({
-            loaded: lease.content.status === 'loaded',
-            refused: connection.kind === 'refused',
-            appOutdated,
-            contentError,
-          })}
+          exportAvailability={rules.export}
           onExport={() => {
             if (lease.content.status !== 'loaded') return;
             const shown = displayTitle(document.title);
@@ -324,7 +286,7 @@ export function DocumentScreen({
             key={kind === 'create-rejected' || kind === 'changes-rejected' ? 'rejected' : kind}
             kind={kind}
             onUpdate={kind === 'outdated' ? update : undefined}
-            onRestore={trashed && role === 'owner' ? restore : undefined}
+            onRestore={rules.mayRestore ? restore : undefined}
             restoreRef={buttonRef}
             onDetails={() => {
               setDetailsOpen(true);
@@ -424,58 +386,4 @@ export function DocumentScreen({
       )}
     </div>
   );
-}
-
-/** What the screen allows and which banners it shows, in the design's order. */
-function screenRules({
-  role,
-  trashed,
-  appOutdated,
-  contentError,
-  notSaved,
-  connection,
-  saveFailed,
-  offline,
-}: {
-  role: Role | null;
-  trashed: boolean;
-  appOutdated: boolean;
-  contentError: boolean;
-  /** Changes the server rejected. They never block editing. */
-  notSaved: NotSaved;
-  connection: ConnectionState;
-  /** Saving an edit or a comment on this device failed. It never blocks editing. */
-  saveFailed: boolean;
-  offline: boolean;
-}): { contentEditable: boolean; titleEditable: boolean; banners: BannerKind[] } {
-  // 2.3a: editors and owners edit, and a trashed document is read-only.
-  const localEditable = (role === 'owner' || role === 'editor') && !trashed;
-  const refusal = connection.kind === 'refused' ? connection.reason : null;
-  const serverReadOnly = connection.kind === 'connected' && connection.readOnly;
-
-  // Outdated per the design table: the store, or content this app can't read.
-  const outdated = appOutdated || contentError;
-  const contentEditable = localEditable && !outdated && refusal === null && !serverReadOnly;
-  // The title is metadata: being outdated doesn't lock it. A read-only answer to an outdated
-  // app (the server's verdict, in the store) is about its version, so the server would still
-  // accept a rename; to an app that only can't read this content, it is about the role.
-  const titleEditable = localEditable && refusal === null && !(serverReadOnly && !appOutdated);
-
-  const banners: BannerKind[] = [];
-  // First: changes are at risk until they sync.
-  if (saveFailed) banners.push(offline ? 'not-saved-offline' : 'not-saved-online');
-  if (outdated) banners.push('outdated');
-  if (notSaved !== null)
-    banners.push(notSaved === 'create' ? 'create-rejected' : 'changes-rejected');
-  if (refusal === 'forbidden' || refusal === 'not_found') banners.push('no-access');
-  // The local row or the server says so; only the owner sees a trashed row here (the route).
-  else if (trashed || refusal === 'trashed') banners.push('trashed');
-  else if (refusal === null) {
-    if (role === 'viewer' || role === 'commenter') banners.push(role);
-    // Not for an owner: theirs is read-only only while this device and the server disagree on
-    // whether it is in Trash (Trash design, "Between the local row and the server").
-    else if (serverReadOnly && localEditable && !outdated && role !== 'owner')
-      banners.push('viewer');
-  }
-  return { contentEditable, titleEditable, banners };
 }

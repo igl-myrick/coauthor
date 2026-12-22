@@ -1,7 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, test, vi } from 'vitest';
-import type { CopyAvailability } from './copy-availability';
-import type { ExportAvailability } from './export-availability';
+import type { CopyAvailability, ExportAvailability } from './document-rules';
 import { DocumentMenu } from './DocumentMenu';
 
 function renderMenu(

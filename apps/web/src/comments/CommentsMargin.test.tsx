@@ -28,12 +28,8 @@ function setup() {
   const store = createUiStore();
   const rights = commentRights({
     role: 'commenter',
-    trashed: false,
     userId: me,
-    comments: {
-      status: 'loaded',
-      connection: { kind: 'connected', readOnly: false, synced: true, unsyncedChanges: 0 },
-    },
+    write: true,
   });
   const ui = (threads: readonly Thread[] = readThreads(on.comments)) => (
     <UiStoreContext value={store}>
@@ -117,12 +113,8 @@ test('the composer shows as a card', () => {
         people={new Map()}
         rights={commentRights({
           role: 'commenter',
-          trashed: false,
           userId: me,
-          comments: {
-            status: 'loaded',
-            connection: { kind: 'connected', readOnly: false, synced: true, unsyncedChanges: 0 },
-          },
+          write: true,
         })}
         comments={on.comments}
         userId={me}
@@ -152,12 +144,8 @@ test('the composer card is level with its text, wherever edits move that', async
         people={new Map()}
         rights={commentRights({
           role: 'commenter',
-          trashed: false,
           userId: me,
-          comments: {
-            status: 'loaded',
-            connection: { kind: 'connected', readOnly: false, synced: true, unsyncedChanges: 0 },
-          },
+          write: true,
         })}
         comments={on.comments}
         userId={me}
