@@ -1,12 +1,12 @@
-import { threadPlacements } from '@coauthor/editor/comments';
+import { threadPlacements, type Range, type Thread } from '@coauthor/editor/comments';
 import type { Editor } from '@tiptap/react';
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
-import type { Thread } from '@coauthor/editor/comments';
+import { useRef, type ReactNode } from 'react';
 import type { ArrangedThreads } from './arrange-threads';
 import { CommentThread } from './CommentThread';
 import { layoutCards } from './layout-cards';
 import { OffPageThreads } from './OffPageThreads';
 import type { ThreadsShared } from './thread-shared';
+import { setStyle, useBesideText } from './use-beside-text';
 import './CommentsMargin.css';
 
 const GAP = 8;
@@ -26,43 +26,20 @@ export function CommentsMargin({
 }: {
   editor: Editor;
   arranged: ArrangedThreads;
-  /** The composer, at the text it is about; null when none is open. */
-  composer: { from: number; content: ReactNode } | null;
+  /** The composer, and where the text it is about is now; null when none is open. */
+  composer: { at: () => Range | null; content: ReactNode } | null;
 } & ThreadsShared) {
   const marginRef = useRef<HTMLElement>(null);
   const { selected } = shared;
-  const composerFrom = composer?.from ?? null;
-
-  useLayoutEffect(() => {
-    if (marginRef.current !== null) {
-      layoutMargin(marginRef.current, editor, arranged.open, composerFrom, selected);
-    }
-  });
-
-  // Text moves as people type, and cards grow as they write: lay out again on either.
-  useEffect(() => {
-    const margin = marginRef.current;
-    if (margin === null) return;
-    // Once a frame, before it is drawn: a keystroke isn't kept waiting on the margin, and edits
-    // arriving together are laid out once.
-    let frame: number | null = null;
-    const layout = () => {
-      frame ??= requestAnimationFrame(() => {
-        frame = null;
-        layoutMargin(margin, editor, arranged.open, composerFrom, selected);
-      });
-    };
-    editor.on('transaction', layout);
-    const observer = new ResizeObserver(layout);
-    observer.observe(margin);
-    for (const card of margin.querySelectorAll('[data-card]')) observer.observe(card);
-    observer.observe(editor.view.dom);
-    return () => {
-      editor.off('transaction', layout);
-      observer.disconnect();
-      if (frame !== null) cancelAnimationFrame(frame);
-    };
-  }, [editor, arranged.open, composerFrom, selected]);
+  useBesideText(
+    editor,
+    marginRef,
+    (margin) => {
+      const composerFrom = composer === null ? null : (composer.at()?.from ?? 0);
+      layoutMargin(margin, editor, arranged.open, composerFrom, selected);
+    },
+    [...(composer === null ? [] : [COMPOSER]), ...arranged.open.map(({ id }) => id)].join(),
+  );
 
   return (
     <aside ref={marginRef} className="comments-margin" aria-label="Comments">
@@ -128,9 +105,6 @@ function layoutMargin(
     const id = highlight.dataset['threadId'] ?? '';
     if (!highlights.has(id)) highlights.set(id, highlight);
   }
-  // The composer's is its preview, which moves with edits its `from` was taken before.
-  const preview = editor.view.dom.querySelector<HTMLElement>('.comment-highlight-preview');
-  if (preview !== null) highlights.set(COMPOSER, preview);
   const boxes = anchors.flatMap(({ id, from }) => {
     const card = cards.get(id);
     const highlight = highlights.get(id);
@@ -153,9 +127,4 @@ function layoutMargin(
   const offPage = margin.querySelector<HTMLElement>('.comments-margin-off-page');
   if (offPage !== null) setStyle(offPage, 'top', `${bottom + GAP * 2}px`);
   setStyle(margin, 'minHeight', `${bottom + (offPage?.offsetHeight ?? 0) + GAP * 2}px`);
-}
-
-/** Sets a style only when it changes: a write, even of the same value, has the page laid out again. */
-function setStyle(element: HTMLElement, property: 'top' | 'minHeight', value: string): void {
-  if (element.style[property] !== value) element.style[property] = value;
 }
