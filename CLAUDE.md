@@ -32,9 +32,13 @@ Read the relevant section before working in its area. This file holds the rules;
    ```
    Branch types: `feat/`, `fix/`, `chore/`, `test/`, `docs/`, `spike/`.
    Use a git worktree only when the maintainer asks for one (this overrides any skill that defaults to one). Copy the git-ignored `.env.local` files from `apps/web` and `apps/server` into it, or the app won't start there.
-4. **Never commit to `main`.** All work happens on branches and is merged by pull request.
-5. **Never touch `production`.** `production` is a separate release branch managed only by the maintainer. Do not commit to it, merge into it, rebase it, or open PRs against it.
-6. **Exact tech stack.** Use only the libraries listed in "Tech stack." Never substitute a library, never install a library that has not been approved for the current task, and never upgrade or downgrade a dependency without asking first.
+4. **Push and merge one branch at a time.** A session may have several branches locally, but push one and open its pull request only once the previous one has merged. This keeps every pull request targeting `main`, so CI always runs, and lets the remaining branches be rebased so they merge cleanly.
+   - After each merge, update `main`, rebase the next branch onto it, and rerun the checks in "Testing and definition of done" before pushing.
+   - Always target `main`, never another branch.
+   - If CI won't run on a branch's pull request, say so and why **before pushing**, and wait for a go-ahead.
+5. **Never commit to `main`.** All work happens on branches and is merged by pull request.
+6. **Never touch `production`.** `production` is a separate release branch managed only by the maintainer. Do not commit to it, merge into it, rebase it, or open PRs against it.
+7. **Exact tech stack.** Use only the libraries listed in "Tech stack." Never substitute a library, never install a library that has not been approved for the current task, and never upgrade or downgrade a dependency without asking first.
 
 ## Ask or notify before acting
 
