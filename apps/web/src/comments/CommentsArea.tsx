@@ -1,6 +1,6 @@
 import { draftPlacement, threadPlacements, threadsAt } from '@coauthor/editor/comments';
 import type { Editor } from '@tiptap/react';
-import { memo, useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
+import { memo, useEffect, useRef, type RefObject } from 'react';
 import { usePreferences } from '../preferences-store';
 import { useLayout } from '../shell/layout';
 import { useUiStore } from '../ui-store';
@@ -13,20 +13,9 @@ import { draftFromSelection, postThread } from './start-comment';
 import type { ThreadsShared } from './thread-shared';
 import { ThreadCard } from './ThreadCard';
 import { useMarginRoom } from './use-margin-room';
+import { useThreadFocus } from './use-thread-focus';
 
 type Shared = Omit<ThreadsShared, 'selected' | 'onSelect' | 'onLeave'>;
-
-const threadElement = (id: string) =>
-  document.querySelector<HTMLElement>(`article[data-thread-id="${CSS.escape(id)}"]`);
-
-/**
- * Back to the text. ProseMirror's own focus does nothing on a read-only page, which viewers and
- * commenters have; the page is still focusable (4.10a), so it is focused itself there.
- */
-function focusText(editor: Editor): void {
-  if (editor.view.editable) editor.view.focus();
-  else editor.view.dom.focus({ preventScroll: true });
-}
 
 const highlightOf = (dom: HTMLElement, id: string) =>
   dom.querySelector<HTMLElement>(`[data-thread-id="${CSS.escape(id)}"]`);
@@ -39,7 +28,7 @@ const highlightOf = (dom: HTMLElement, id: string) =>
  * panel, or a sheet on phones, at every size. It also takes the page's part: a click on a highlight selects its
  * thread (the shortest where they overlap), and the Comment shortcut opens the composer on the
  * selection, or from a caret in a highlight moves focus to its thread. Focus moves only on what
- * this person did: to a thread they posted, or past one they deleted.
+ * this person did: to a thread they posted, or past one they deleted (`useThreadFocus`).
  */
 export const CommentsArea = memo(function CommentsArea({
   editor,
@@ -102,27 +91,8 @@ export const CommentsArea = memo(function CommentsArea({
     setComments({ panelOpen: true });
   }, [showAll, layout, room, setComments]);
 
-  // A thread to focus once it is on screen, and one to scroll to: done now if it is there,
-  // else after the render that brings it.
-  const focusThread = useRef<string | null>(null);
-  const scrollThread = useRef<string | null>(null);
-  const settle = () => {
-    const scrolling = scrollThread.current === null ? null : threadElement(scrollThread.current);
-    if (scrolling !== null) {
-      scrollThread.current = null;
-      scrolling.scrollIntoView({ block: 'nearest' });
-    }
-    const focusing = focusThread.current === null ? null : threadElement(focusThread.current);
-    if (focusing !== null) {
-      focusThread.current = null;
-      focusing.focus();
-    }
-  };
-  const later = (id: string, { focus = false } = {}) => {
-    scrollThread.current = id;
-    if (focus) focusThread.current = id;
-    settle();
-  };
+  const listed = [...arranged.open, ...arranged.detached, ...arranged.waiting].map(({ id }) => id);
+  const focus = useThreadFocus({ editor, listed });
 
   const select = (id: string) => {
     if (id !== selected) onSelect(id);
@@ -149,8 +119,9 @@ export const CommentsArea = memo(function CommentsArea({
     if (resolved) setComments({ panelOpen: true, panelView: 'resolved' });
     else if (lost && !marginShows) setComments({ panelOpen: true, panelView: 'lost' });
     else if (listIsLayout) setComments({ panelOpen: true, panelView: 'open' });
-    scrollThread.current = selected;
+    focus.bring(selected, { scroll: true });
   }, [
+    focus,
     selected,
     known,
     arranged.resolved,
@@ -164,50 +135,14 @@ export const CommentsArea = memo(function CommentsArea({
   // A card's thread whose text goes (someone deleted it) closes the card. Focus moves only if it
   // was in the card, to the text.
   const carded = useRef<string | null>(null);
-  const focusInCard = useRef(false);
   useEffect(() => {
     const was = carded.current;
     carded.current = mode === 'card' && composer === null ? placedSelected : null;
     if (was === null || was !== selected || placedSelected === selected) return;
     if (!arranged.detached.some(({ id }) => id === was)) return;
-    // The card has gone by now, and focus with it: it was in the card if it was last there.
-    const lost = document.activeElement === null || document.activeElement === document.body;
-    const inCard = lost && focusInCard.current;
+    const inCard = focus.lostWithCard();
     onSelect(null);
-    if (inCard) focusText(editor);
-  });
-
-  useEffect(settle);
-
-  // When a thread someone was in goes (its last comment deleted), focus goes to the next one.
-  const listed = [...arranged.open, ...arranged.detached, ...arranged.waiting].map(({ id }) => id);
-  const before = useRef<string[]>(listed);
-  const focusedThread = useRef<string | null>(null);
-  useEffect(() => {
-    const onFocusIn = (event: FocusEvent) => {
-      const thread = (event.target as Element | null)?.closest?.('article[data-thread-id]');
-      focusedThread.current =
-        thread instanceof HTMLElement ? (thread.dataset['threadId'] ?? null) : null;
-      focusInCard.current = (event.target as Element | null)?.closest?.('.thread-card') != null;
-    };
-    document.addEventListener('focusin', onFocusIn);
-    return () => {
-      document.removeEventListener('focusin', onFocusIn);
-    };
-  }, []);
-  useLayoutEffect(() => {
-    const previous = before.current;
-    before.current = listed;
-    const gone = focusedThread.current;
-    if (gone === null || listed.includes(gone) || !previous.includes(gone)) return;
-    const lost = document.activeElement === null || document.activeElement === document.body;
-    if (!lost) return;
-    const after = previous.slice(previous.indexOf(gone) + 1).find((id) => listed.includes(id));
-    const next =
-      after ??
-      [...previous.slice(0, previous.indexOf(gone))].reverse().find((id) => listed.includes(id));
-    if (next === undefined) focusText(editor);
-    else threadElement(next)?.focus();
+    if (inCard) focus.toText();
   });
 
   // The page: clicks on highlights, and the Comment shortcut.
@@ -219,7 +154,7 @@ export const CommentsArea = memo(function CommentsArea({
       const id = threadsAt(editor.state, editor.view.posAtDOM(highlight, 0))[0];
       if (id === undefined) return;
       reveal(id);
-      later(id);
+      focus.bring(id, { scroll: true });
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || !event.altKey || event.code !== 'KeyM') return;
@@ -232,7 +167,7 @@ export const CommentsArea = memo(function CommentsArea({
       const id = threadsAt(editor.state, editor.state.selection.from)[0];
       if (id === undefined) return;
       reveal(id);
-      later(id, { focus: true });
+      focus.bring(id, { scroll: true, focus: true });
     };
     dom.addEventListener('click', onClick);
     dom.addEventListener('keydown', onKeyDown);
@@ -248,7 +183,7 @@ export const CommentsArea = memo(function CommentsArea({
     onSelect: select,
     onLeave: () => {
       if (mode === 'card') onSelect(null);
-      focusText(editor);
+      focus.toText();
     },
   };
   // From the list beside the page: selecting a thread brings its text into view.
@@ -283,13 +218,13 @@ export const CommentsArea = memo(function CommentsArea({
             });
             onSelect(id);
             revealed.current = id;
-            focusThread.current = id;
+            focus.bring(id, { focus: true });
             announce('Comment posted');
             return true;
           }}
           onCancel={() => {
             setComments({ composer: null });
-            focusText(editor);
+            focus.toText();
           }}
         />
       </div>
@@ -333,7 +268,7 @@ export const CommentsArea = memo(function CommentsArea({
         onClose={(how) => {
           if (composer !== null) setComments({ composer: null });
           else onSelect(null);
-          if (how === 'escape') focusText(editor);
+          if (how === 'escape') focus.toText();
         }}
       >
         {composerNode ??
