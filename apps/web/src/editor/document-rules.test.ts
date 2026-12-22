@@ -81,6 +81,30 @@ describe('editing the content and the title', () => {
       );
     },
   );
+
+  test.each(['paused', 'connecting', 'offline', 'unavailable'] as const)(
+    'while %s an editor the server had made read-only stays locked',
+    (kind) => {
+      const { contentEditable, titleEditable, banners } = rules({
+        content: { connection: { kind, wasReadOnly: true } },
+      });
+      expect({ contentEditable, titleEditable, banners }).toEqual({
+        contentEditable: false,
+        titleEditable: false,
+        banners: ['viewer'],
+      });
+    },
+  );
+
+  test('an owner who restores from Trash offline can edit: theirs was about Trash', () => {
+    const connection: ConnectionState = { kind: 'offline', wasReadOnly: true };
+    const { contentEditable, titleEditable, writeComments } = rules({
+      role: 'owner',
+      content: { connection },
+      comments: { connection },
+    });
+    expect([contentEditable, titleEditable, writeComments]).toEqual([true, true, true]);
+  });
 });
 
 describe('writing comments', () => {
@@ -105,6 +129,24 @@ describe('writing comments', () => {
     expect(
       rules({ role: 'commenter', content: { connection: connected(true) } }).writeComments,
     ).toBe(true);
+  });
+
+  test('not once the server refused the document, though the comments only paused', () => {
+    for (const reason of ['forbidden', 'not_found', 'trashed'] as const) {
+      const { writeComments } = rules({
+        content: { connection: refused(reason) },
+        comments: { connection: { kind: 'paused' } },
+      });
+      expect(writeComments).toBe(false);
+    }
+  });
+
+  test('a commenter made a viewer stays locked while offline', () => {
+    const { writeComments } = rules({
+      role: 'commenter',
+      comments: { connection: { kind: 'offline', wasReadOnly: true } },
+    });
+    expect(writeComments).toBe(false);
   });
 
   test('an outdated app still may', () => {
@@ -215,6 +257,30 @@ describe('Trash', () => {
     ],
   ])('this device is behind: %s', (_name, patch, behind) => {
     expect(rules(patch).behindOnTrash).toBe(behind);
+  });
+});
+
+describe('the role on this device is behind the server', () => {
+  const readOnly = { connection: connected(true) };
+  test.each<[string, Patch, boolean]>([
+    ['an editor', {}, false],
+    ['an editor made read-only', { content: readOnly }, true],
+    [
+      'a commenter, whose content is always read-only',
+      { role: 'commenter', content: readOnly },
+      false,
+    ],
+    ['a commenter who may no longer comment', { role: 'commenter', comments: readOnly }, true],
+    ['a viewer', { role: 'viewer', content: readOnly, comments: readOnly }, false],
+    ['an owner, about Trash instead', { role: 'owner', content: readOnly }, false],
+    ['an outdated editor', { appOutdated: true, content: readOnly }, false],
+    [
+      'an editor disconnected since',
+      { content: { connection: { kind: 'offline', wasReadOnly: true } } },
+      false,
+    ],
+  ])('%s', (_name, patch, behind) => {
+    expect(rules(patch).behindOnRole).toBe(behind);
   });
 });
 

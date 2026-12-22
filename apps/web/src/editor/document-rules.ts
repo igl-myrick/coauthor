@@ -47,6 +47,8 @@ export type DocumentRules = {
   mayRestore: boolean;
   /** The server knows something about Trash that this device doesn't yet. */
   behindOnTrash: boolean;
+  /** The server lowered this user's role, and this device doesn't have the new one yet. */
+  behindOnRole: boolean;
   /** In the order they show. */
   banners: BannerKind[];
 };
@@ -61,7 +63,7 @@ export function documentRules(facts: DocumentFacts): DocumentRules {
   const { connection } = facts.content;
   const answer: Answer = {
     refusal: connection.kind === 'refused' ? connection.reason : null,
-    readOnly: isReadOnly(connection),
+    readOnly: isReadOnly(connection, role),
     // Outdated per the design table: the store, or content this app can't read.
     outdated: appOutdated || contentError,
     // 2.3a: editors and owners edit, and a trashed document is read-only.
@@ -87,6 +89,9 @@ export function documentRules(facts: DocumentFacts): DocumentRules {
     mayRestore: trashed && role === 'owner',
     behindOnTrash:
       refusal === 'trashed' || (role === 'owner' && !trashed && !appOutdated && readOnly),
+    behindOnRole:
+      (role === 'editor' && !appOutdated && answersReadOnly(connection)) ||
+      ((role === 'editor' || role === 'commenter') && answersReadOnly(facts.comments.connection)),
     banners: bannersFor(facts, answer),
   };
 }
@@ -94,24 +99,37 @@ export function documentRules(facts: DocumentFacts): DocumentRules {
 /** The facts as most rules read them. */
 type Answer = {
   refusal: Extract<ConnectionState, { kind: 'refused' }>['reason'] | null;
-  /** The server connected this device read-only. */
+  /** The server connected this device read-only, or had before the connection was lost. */
   readOnly: boolean;
   outdated: boolean;
   localEditable: boolean;
 };
 
-function isReadOnly(connection: ConnectionState): boolean {
+/** The server's answer now. */
+function answersReadOnly(connection: ConnectionState): boolean {
   return connection.kind === 'connected' && connection.readOnly;
 }
 
 /**
- * The server's answer about the comments doc is final; until it has one, as when offline, the
- * role on this device decides. The app being outdated doesn't matter: the server takes its
+ * The server's answer now, or while disconnected its last one, so going offline never unlocks a
+ * user whose role was lowered. Not for an owner: theirs is only ever about Trash or the app's
+ * version, and a document they restore offline is theirs to edit at once.
+ */
+function isReadOnly(connection: ConnectionState, role: Role | null): boolean {
+  if (answersReadOnly(connection)) return true;
+  return role !== 'owner' && 'wasReadOnly' in connection && connection.wasReadOnly === true;
+}
+
+/**
+ * The server's answer about the comments doc is final; until it has one, the role on this device
+ * decides. A refusal of the content is about the whole document, and only pauses the comments'
+ * own connection. The app being outdated doesn't matter: the server takes its
  * comments (comments design).
  */
-function mayWriteComments({ role, trashed, comments }: DocumentFacts): boolean {
+function mayWriteComments({ role, trashed, content, comments }: DocumentFacts): boolean {
   if (role === null || role === 'viewer' || trashed || !comments.loaded) return false;
-  return comments.connection.kind !== 'refused' && !isReadOnly(comments.connection);
+  if (content.connection.kind === 'refused' || comments.connection.kind === 'refused') return false;
+  return !isReadOnly(comments.connection, role);
 }
 
 /** Whether Make a copy can work now, and if not, the first reason why. */

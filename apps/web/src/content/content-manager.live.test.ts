@@ -901,6 +901,18 @@ test('each connection has its own answer, and a role change moves each', async (
   await until(lease.comments, isSettled);
 });
 
+test('a read-only answer still shows while paused', async () => {
+  const { port } = await startServer();
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, 'viewer');
+  const manager = managerFor(port, tokenOf(other));
+  const lease = await openLive(manager, documentId, other);
+
+  manager.pause();
+  const paused = { kind: 'paused', wasReadOnly: true };
+  expect([lease.getState(), lease.comments.getState()]).toEqual([paused, paused]);
+});
+
 test('an outdated app may still comment', async () => {
   const { port } = await startServer();
   const documentId = await seedDocument(owner.id);

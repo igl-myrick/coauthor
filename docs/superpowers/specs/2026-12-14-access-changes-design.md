@@ -83,6 +83,8 @@ The server alone is not enough. Hocuspocus has no message that tells a client it
 - Final refusal reason → `onRefused(reason)`, unchanged handling.
 - `reconnect` → `dropProvider()` then `connect()` immediately, with `retryIndex` untouched. The `sessionAwareness` routing key (editor live design) keeps the new provider clear of the old one.
 - `access_changed` → `setConnected({ readOnly: true })`. A later reconnect's scope replaces it.
+- **The read-only answer outlives the connection** (added 2026-12-22, milestone 4 review). While disconnected (`offline`, `connecting`, `paused`, `unavailable`) the state carries `wasReadOnly`, and the content, the title and the comments stay locked until the server answers again; a `reconnect` close clears it. Without it, losing the network before the next pull unlocked a demoted editor, whose edits the server then refused. An owner is exempt: their read-only answer is about Trash, and a document restored offline must be editable at once.
+- **The new role is pulled at once** (same date): while the server's answer is read-only and the role on this device could still write, the document screen asks for a sync, as it does for Trash. The lock is kept in memory only, so closing the document before that pull lands still falls back to the role on this device (what the server then refuses is task 5.3's).
 - After a raise, the editor unlocks only once pull brings the new grant: the connection never upgrades the local role (editor live design, "Content editable"). No change there.
 
 ## Tests

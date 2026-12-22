@@ -53,11 +53,18 @@ export function createContentConnection(options: {
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let retryIndex = 0;
   let closed = false;
+  /** The server's last answer was read-only; every disconnected state carries it on. */
+  let wasReadOnly = false;
 
   function setState(next: ConnectionState): void {
     if (closed) return;
+    if (next.kind === 'connected') wasReadOnly = next.readOnly;
     state = next;
     for (const listener of listeners) listener();
+  }
+
+  function setDisconnected(kind: 'paused' | 'connecting' | 'offline' | 'unavailable'): void {
+    setState({ kind, ...(wasReadOnly ? { wasReadOnly } : {}) });
   }
 
   function setConnected(
@@ -104,7 +111,7 @@ export function createContentConnection(options: {
     }
     // `unauthorized` waits for a new token, but also retries on the delays: the server says
     // it when it can't fetch the signing keys, which a refresh wouldn't fix.
-    setState(reason === 'unauthorized' ? { kind: 'paused' } : { kind: 'unavailable' });
+    setDisconnected(reason === 'unauthorized' ? 'paused' : 'unavailable');
     scheduleRetry();
   }
 
@@ -115,6 +122,7 @@ export function createContentConnection(options: {
   function onServerClose(reason: string): void {
     if (reason === 'reconnect') {
       // Write access was raised: a fresh connection syncs what the old one refused.
+      wasReadOnly = false;
       dropProvider();
       connect();
     } else if (isFinalRefusal(reason)) {
@@ -129,7 +137,7 @@ export function createContentConnection(options: {
   function connect(): void {
     if (closed || provider !== null || state.kind === 'refused') return;
     clearRetry();
-    setState({ kind: socket.status === WebSocketStatus.Disconnected ? 'offline' : 'connecting' });
+    setDisconnected(socket.status === WebSocketStatus.Disconnected ? 'offline' : 'connecting');
     const created = new HocuspocusProvider({
       name: documentName(documentId, kind),
       document: doc,
@@ -166,11 +174,11 @@ export function createContentConnection(options: {
       onStatus: ({ status }) => {
         if (status === WebSocketStatus.Disconnected) {
           presence?.setLive(false);
-          setState({ kind: 'offline' });
+          setDisconnected('offline');
         }
         // A reconnect stays "offline" until the provider authenticates again.
         else if (status === WebSocketStatus.Connecting && state.kind !== 'offline') {
-          setState({ kind: 'connecting' });
+          setDisconnected('connecting');
         }
       },
       onStateless: ({ payload }) => {
@@ -206,7 +214,7 @@ export function createContentConnection(options: {
       if (closed) return;
       clearRetry();
       dropProvider();
-      setState({ kind: 'paused' });
+      setDisconnected('paused');
     },
     close() {
       if (closed) return;

@@ -298,7 +298,8 @@ export function createContentManager(options: {
     if (entry.closed) return PAUSED;
     const state = channel.connection.getState();
     const waits = paused || entry.userId !== userId;
-    if (!waits || state.kind === 'refused') return state;
+    // Its own `paused` also says whether the server's last answer was read-only.
+    if (!waits || state.kind === 'refused' || state.kind === 'paused') return state;
     // Starting, before any session is known: waiting, not "Not syncing".
     return userId === null && !sessionEnded ? WAITING : PAUSED;
   }

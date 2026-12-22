@@ -162,7 +162,7 @@ An outdated app may still comment; the server allows it. What matters is whether
 
 - Each open document holds two docs: content as now, and comments, persisted under `{documentId}:comments`. Both open, connect, pause, resume, close and are discarded together, over the one shared socket.
 - The connection code takes the document kind; today it is fixed to content. The comments connection has no presence.
-- Each has its own state. Their answers differ on purpose: a commenter's content is read-only and their comments are not, and an outdated app's content is read-only while its comments are not.
+- Each has its own state. Their answers differ on purpose: a commenter's content is read-only and their comments are not, and an outdated app's content is read-only while its comments are not. A **refusal** of the content is different: it is about the whole document, so it pauses the comments' connection and stops writing them too (2026-12-22, milestone 4 review).
 - **A comments problem never blocks the content.** If comments can't load, the document opens, with no threads and commenting off.
 - **Closing a document** waits for unsent comments as it does for unsent content, within the same 30-second grace.
 - **The Leave warning** shows for editors when either doc may have unsent changes, and now for commenters when comments may. Viewers never see it.
