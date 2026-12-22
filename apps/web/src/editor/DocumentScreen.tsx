@@ -3,19 +3,9 @@ import type { DocumentRecord, LocalDatabase } from '@coauthor/sync';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { useNavigate } from '@tanstack/react-router';
 import type { Editor } from '@tiptap/react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { exportFileName, exportHtml } from '@coauthor/editor/interchange';
-import type { HighlightView } from '@coauthor/editor/comments';
-import { arrangeThreads } from '../comments/arrange-threads';
-import { useCommentRights } from '../comments/use-comment-rights';
-import { CommentsArea } from '../comments/CommentsArea';
-import { CommentsButton } from '../comments/CommentsButton';
-import { LostNotice } from '../comments/LostNotice';
-import { useLostNotice } from '../comments/use-lost-notice';
-import { draftFromSelection } from '../comments/start-comment';
-import { useCommentPeople } from '../comments/use-comment-people';
-import { usePlacements } from '../comments/use-placements';
-import { useThreads } from '../comments/use-threads';
+import { useDocumentComments } from '../comments/use-document-comments';
 import type { ContentManager } from '../content/content-manager';
 import { useIsOutdated, type OutdatedStore } from '../content/outdated-store';
 import { useOnline } from '../net/use-online';
@@ -157,55 +147,22 @@ export function DocumentScreen({
     setContentError(true);
   }, []);
 
-  // Comments (comments design, 4.10c).
   const screenRef = useRef<HTMLDivElement>(null);
-  const commentsButtonRef = useRef<HTMLButtonElement>(null);
-  const panelOpen = useUiStore((state) => state.comments.panelOpen);
-  const composer = useUiStore((state) => state.comments.composer);
-  const setComments = useUiStore((state) => state.setComments);
-  const resetComments = useUiStore((state) => state.resetComments);
-  // Unposted text goes with the document (comments design, "A thread").
-  useEffect(() => resetComments, [resetComments]);
-  const commentsLoaded = comments.status === 'loaded' && comments.doc !== null;
-  // Only someone who can change the text can detach threads by editing it (4.10f).
-  const showsLostNotice = rules.contentEditable && commentsLoaded;
-  const lostNotice = useLostNotice(showsLostNotice ? editor : null);
-  const threads = useThreads(commentsLoaded ? comments.doc : null);
-  const placements = usePlacements(editor);
-  const arranged = useMemo(
-    () => arrangeThreads({ threads, placements, contentError }),
-    [threads, placements, contentError],
-  );
-  const authors = useMemo(
-    () => threads.flatMap((thread) => thread.comments.map(({ authorId }) => authorId)),
-    [threads],
-  );
-  const commentPeople = useCommentPeople(db, authors);
-  const rights = useCommentRights({ role, userId, write: rules.writeComments });
-  const highlights = useMemo<HighlightView>(
-    () => ({
-      // After a content error positions can't be trusted: no highlights (comments design).
-      shown: new Set(contentError ? [] : arranged.open.map(({ id }) => id)),
-      selected: selectedThread,
-    }),
-    [contentError, arranged.open, selectedThread],
-  );
-  // A thread that isn't here is dropped from the URL, but only once comments have synced: until
-  // then it may still be on its way.
-  const commentsSynced =
-    commentsLoaded && comments.connection.kind === 'connected' && comments.connection.synced;
-  const selectedMissing =
-    selectedThread !== null && !threads.some(({ id }) => id === selectedThread);
-  useEffect(() => {
-    if (commentsSynced && selectedMissing) onSelectThread(null);
-  }, [commentsSynced, selectedMissing, onSelectThread]);
-  const unresolved = arranged.open.length + arranged.detached.length + arranged.waiting.length;
-  const startComment = () => {
-    if (editor === null) return;
-    const draft = draftFromSelection(editor.state);
-    if (draft !== null) setComments({ composer: draft, focusComposer: true });
-  };
-  const announceComments = announce;
+  const shownEditor = lease.content.status === 'loaded' ? editor : null;
+  const commentsUi = useDocumentComments({
+    db,
+    userId,
+    role,
+    comments,
+    editor: shownEditor,
+    contentError,
+    mayWrite: rules.writeComments,
+    mayEditText: rules.contentEditable,
+    selected: selectedThread,
+    onSelect: onSelectThread,
+    pageArea: screenRef,
+    announce,
+  });
 
   return (
     <div ref={screenRef} className="document-screen">
@@ -229,16 +186,7 @@ export function DocumentScreen({
         {lease.presence !== null && (
           <PresenceAvatars presence={lease.presence} ownUserId={userId} people={people} />
         )}
-        {commentsLoaded && (
-          <CommentsButton
-            ref={commentsButtonRef}
-            count={unresolved}
-            open={panelOpen}
-            onToggle={() => {
-              setComments({ panelOpen: !panelOpen });
-            }}
-          />
-        )}
+        {commentsUi.button}
         {rules.share !== null && <ShareButton documentId={document.id} access={rules.share} />}
         <DocumentMenu
           title={document.title}
@@ -300,15 +248,13 @@ export function DocumentScreen({
         )}
         {/* For people who can edit now (formatting toolbar design), or only Comment for people
             who may comment (comments design, 4.10c). */}
-        {(rules.contentEditable || rights.write) &&
-          editor !== null &&
-          lease.content.status === 'loaded' && (
-            <Toolbar
-              editor={editor}
-              comment={rights.write ? { onComment: startComment, blocked: contentError } : null}
-              commentOnly={!rules.contentEditable}
-            />
-          )}
+        {(rules.contentEditable || commentsUi.toolbar !== null) && shownEditor !== null && (
+          <Toolbar
+            editor={shownEditor}
+            comment={commentsUi.toolbar}
+            commentOnly={!rules.contentEditable}
+          />
+        )}
         <div className="document-columns">
           <article className="document-page" aria-busy={lease.content.status === 'loading'}>
             {/* Printed in place of the title field, which cuts a long title to one line; on
@@ -335,34 +281,14 @@ export function DocumentScreen({
                 onReady={setEditor}
                 {...(lease.presence === null ? {} : { presence: lease.presence })}
                 describe={describe}
-                {...(comments.doc === null
-                  ? {}
-                  : { comments: comments.doc, highlights, draft: composer })}
+                {...commentsUi.page}
               />
             )}
           </article>
-          {commentsLoaded &&
-            comments.doc !== null &&
-            editor !== null &&
-            lease.content.status === 'loaded' && (
-              <CommentsArea
-                editor={editor}
-                arranged={arranged}
-                selected={selectedThread}
-                onSelect={onSelectThread}
-                contentError={contentError}
-                pageArea={screenRef}
-                buttonRef={commentsButtonRef}
-                people={commentPeople}
-                rights={rights}
-                comments={comments.doc}
-                userId={userId}
-                announce={announceComments}
-              />
-            )}
+          {commentsUi.threads}
         </div>
       </div>
-      {showsLostNotice && <LostNotice notice={lostNotice} />}
+      {commentsUi.notice}
       {detailsOpen && (
         <NotSavedDialog
           db={db}
