@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { uuidv7, type Uuid } from '@coauthor/shared';
 import { bindUser, createDocument, trashDocument, type LocalDatabase } from '@coauthor/sync';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { installMatchMedia } from '../test/match-media';
 import { renderApp, testDatabase } from '../test/render-app';
 import type { UiStore } from '../ui-store';
@@ -178,6 +178,36 @@ test('opening puts focus in the search field', async () => {
   await openFor(uiStore, id);
   await waitFor(() => {
     expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Add people' }));
+  });
+});
+
+test('opening puts focus in the search field when the role loads after the document', async () => {
+  const id = await createDocument(db, { title: 'Notes' });
+  const { uiStore } = renderApp(db, '/');
+  await screen.findByRole('link', { name: 'Notes' });
+  let loadRole = () => {};
+  const held = new Promise<void>((resolve) => {
+    loadRole = resolve;
+  });
+  const get = db.accessGrants.get.bind(db.accessGrants) as (key: unknown) => Promise<unknown>;
+  const spy = vi
+    .spyOn(db.accessGrants, 'get')
+    .mockImplementation(((key: unknown) =>
+      get(key).then((grant) => held.then(() => grant))) as never);
+
+  act(() => {
+    uiStore.getState().openShare(id);
+  });
+  await waitFor(() => {
+    expect(spy).toHaveBeenCalled();
+  });
+  // Time for the document's row to arrive on its own.
+  await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+  loadRole();
+
+  const field = await screen.findByRole('searchbox', { name: 'Add people' });
+  await waitFor(() => {
+    expect(document.activeElement).toBe(field);
   });
 });
 
