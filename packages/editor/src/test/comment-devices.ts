@@ -1,6 +1,6 @@
 // Devices for testing where comment threads are (comments design, 4.10b): each is an editor, a
 // content doc and a comments doc, connected only when a test exchanges their updates.
-import { editorExtensions } from '@coauthor/editor';
+import { editorExtensions } from '../index';
 import {
   anchorFor,
   createThread,
@@ -9,8 +9,8 @@ import {
   readThreads,
   threadPlacements,
   type Range,
-} from '@coauthor/editor/comments';
-import { Editor, type JSONContent } from '@tiptap/react';
+} from '../comments';
+import { Editor, type JSONContent } from '@tiptap/core';
 import * as Y from 'yjs';
 
 export type Device = {

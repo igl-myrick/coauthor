@@ -1,6 +1,5 @@
-// Where a comment thread is in the open document (`@coauthor/editor/comments`; comments design,
-// "Where a highlight is"). Tested here because it needs an editor, so a DOM, which
-// `packages/editor`'s tests don't have.
+// @vitest-environment jsdom
+// Where a comment thread is in the open document (comments design, "Where a highlight is").
 import {
   anchorFor,
   MAX_ANCHOR_RUNS,
@@ -9,8 +8,8 @@ import {
   textRange,
   threadPlacements,
   type Range,
-} from '@coauthor/editor/comments';
-import type { JSONContent } from '@tiptap/react';
+} from './comments';
+import type { JSONContent } from '@tiptap/core';
 import { afterEach, describe, expect, test } from 'vitest';
 import {
   device,
@@ -19,7 +18,7 @@ import {
   newUndoStep,
   send,
   type Device,
-} from '../test/comment-devices';
+} from './test/comment-devices';
 
 const devices: Device[] = [];
 

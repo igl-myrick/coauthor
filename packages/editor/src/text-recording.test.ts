@@ -1,8 +1,8 @@
-// Every editor writes down where its edits move text (docs/adr/0006). Tested here because it
-// needs an editor, so a DOM, which `packages/editor`'s tests don't have.
-import { editorExtensions } from '@coauthor/editor';
-import { readMoves } from '@coauthor/editor/comments';
-import { Editor } from '@tiptap/react';
+// @vitest-environment jsdom
+// Every editor writes down where its edits move text (docs/adr/0006).
+import { editorExtensions } from './index';
+import { readMoves } from './comments';
+import { Editor } from '@tiptap/core';
 import { afterEach, describe, expect, test } from 'vitest';
 import * as Y from 'yjs';
 import {
@@ -13,7 +13,7 @@ import {
   send,
   THREE_LINES,
   type Device,
-} from '../test/comment-devices';
+} from './test/comment-devices';
 
 const devices: Device[] = [];
 

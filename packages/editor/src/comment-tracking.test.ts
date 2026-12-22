@@ -1,5 +1,5 @@
-// Keeping comment threads on their text (`@coauthor/editor/comments`; comments design,
-// "Where a highlight is"). Tested here because it needs an editor, so a DOM.
+// @vitest-environment jsdom
+// Keeping comment threads on their text (comments design, "Where a highlight is").
 import {
   addReply,
   deleteComment,
@@ -7,7 +7,7 @@ import {
   newlyDetached,
   threadPlacements,
   type Placement,
-} from '@coauthor/editor/comments';
+} from './comments';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import * as Y from 'yjs';
 import {
@@ -19,7 +19,7 @@ import {
   syncAll,
   THREE_LINES,
   type Device,
-} from '../test/comment-devices';
+} from './test/comment-devices';
 
 const devices: Device[] = [];
 

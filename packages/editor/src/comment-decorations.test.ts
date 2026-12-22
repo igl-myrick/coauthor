@@ -1,5 +1,5 @@
-// Comment highlights drawn on the page (comments design, 4.10c). Tested here because they need
-// an editor, so a DOM.
+// @vitest-environment jsdom
+// Comment highlights drawn on the page (comments design, 4.10c).
 import {
   anchorFor,
   draftPlacement,
@@ -9,7 +9,7 @@ import {
   trackDraft,
   type Draft,
   type HighlightView,
-} from '@coauthor/editor/comments';
+} from './comments';
 import { afterEach, describe, expect, test } from 'vitest';
 import {
   device,
@@ -18,7 +18,7 @@ import {
   syncAll,
   THREE_LINES,
   type Device,
-} from '../test/comment-devices';
+} from './test/comment-devices';
 
 const devices: Device[] = [];
 

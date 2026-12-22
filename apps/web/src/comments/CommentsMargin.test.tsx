@@ -2,7 +2,7 @@ import { createThread, readThreads, type Thread } from '@coauthor/editor/comment
 import type { Uuid } from '@coauthor/shared';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeAll, expect, test, vi } from 'vitest';
-import { device, THREE_LINES, type Device } from '../test/comment-devices';
+import { device, THREE_LINES, type Device } from '@coauthor/editor/testing';
 import { createUiStore, UiStoreContext } from '../ui-store';
 import { arrangeThreads } from './arrange-threads';
 import { commentRights } from './comment-rights';

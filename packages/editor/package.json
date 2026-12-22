@@ -7,6 +7,7 @@
     "./comments": "./src/comments.ts",
     "./interchange": "./src/interchange/index.ts",
     "./persistence": "./src/persistence.ts",
+    "./testing": "./src/test/index.ts",
     "./version": "./src/version.ts"
   },
   "scripts": {

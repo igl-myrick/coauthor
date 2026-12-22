@@ -1,10 +1,8 @@
-// The read-only selection extension from `@coauthor/editor` (comments design, 4.10a), tested
-// here because it needs a DOM, which `packages/editor`'s tests don't have. jsdom lays nothing
-// out and has no `Selection.modify`: a stub stands in, and e2e/read-only-focus.e2e.ts checks
+// @vitest-environment jsdom
+// The read-only selection extension (comments design, 4.10a). jsdom lays nothing out and has no `Selection.modify`: a stub stands in, and e2e/read-only-focus.e2e.ts checks
 // where real browsers move.
-import { editorExtensions } from '@coauthor/editor';
-import { Editor } from '@tiptap/react';
-import { fireEvent, waitFor } from '@testing-library/react';
+import { editorExtensions } from './index';
+import { Editor } from '@tiptap/core';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as Y from 'yjs';
 
@@ -55,7 +53,8 @@ function setUp(content = '<p>Hello brave</p><p>Last line</p>', editable = false)
 }
 
 /** Presses a key on `target`; true when the browser's own action was prevented. */
-const press = (target: Element, init: KeyboardEventInit) => !fireEvent.keyDown(target, init);
+const press = (target: Element, init: KeyboardEventInit) =>
+  !target.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
 
 function onMac() {
   vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
@@ -111,7 +110,7 @@ test.each<KeyboardEventInit>([
 test('Ctrl+A selects the whole document', async () => {
   const { editor, page } = setUp();
   expect(press(page, { key: 'a', ctrlKey: true })).toBe(true);
-  await waitFor(() => {
+  await vi.waitFor(() => {
     const { from, to } = editor.state.selection;
     expect(editor.state.doc.textBetween(from, to, '|')).toBe('Hello brave|Last line');
   });
@@ -130,11 +129,11 @@ test('Ctrl+Shift+Home extends to the start of the document, and Ctrl+End goes to
   const { editor, page } = setUp();
   const end = editor.state.doc.content.size - 1;
   press(page, { key: 'End', ctrlKey: true });
-  await waitFor(() => {
+  await vi.waitFor(() => {
     expect(editor.state.selection).toMatchObject({ anchor: end, head: end });
   });
   expect(press(page, { key: 'Home', ctrlKey: true, shiftKey: true })).toBe(true);
-  await waitFor(() => {
+  await vi.waitFor(() => {
     expect(editor.state.selection).toMatchObject({ anchor: end, head: 1 });
   });
 });
@@ -143,11 +142,11 @@ test('on a Mac, Command with Up and Down goes to the ends of the document', asyn
   onMac();
   const { editor, page } = setUp();
   press(page, { key: 'ArrowDown', metaKey: true });
-  await waitFor(() => {
+  await vi.waitFor(() => {
     expect(editor.state.selection.head).toBe(editor.state.doc.content.size - 1);
   });
   press(page, { key: 'ArrowUp', metaKey: true });
-  await waitFor(() => {
+  await vi.waitFor(() => {
     expect(editor.state.selection.head).toBe(1);
   });
 });
@@ -290,7 +289,7 @@ test("a key's move is scrolled into view", async () => {
   await new Promise((resolve) => setTimeout(resolve, 100));
   scrolled.mockClear();
   press(page, { key: 'End', ctrlKey: true });
-  await waitFor(() => {
+  await vi.waitFor(() => {
     expect(scrolled).toHaveBeenCalled();
   });
 });
@@ -329,7 +328,10 @@ test('no key or paste changes the document', () => {
   const vector = Y.encodeStateVector(doc);
   for (const key of ['x', 'Enter', 'Backspace', 'Delete']) press(page, { key });
   for (const key of ['b', 'z', 'x']) press(page, { key, ctrlKey: true });
-  fireEvent.paste(page, { clipboardData: { getData: () => 'pasted', types: ['text/plain'] } });
+  // jsdom has no ClipboardEvent.
+  const paste = new Event('paste', { bubbles: true, cancelable: true });
+  Object.assign(paste, { clipboardData: { getData: () => 'pasted', types: ['text/plain'] } });
+  page.dispatchEvent(paste);
   expect(editor.getJSON()).toEqual(content);
   expect(Y.encodeStateVector(doc)).toEqual(vector);
 });

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import * as Y from 'yjs';
 import type { ConnectionState } from '../content/connection-state';
 import { createOutdatedStore, type OutdatedStore } from '../content/outdated-store';
-import { device } from '../test/comment-devices';
+import { device } from '@coauthor/editor/testing';
 import { installMatchMedia } from '../test/match-media';
 import { fakeContentManager } from '../test/fake-content';
 import { fakeSupabase } from '../test/fake-supabase';

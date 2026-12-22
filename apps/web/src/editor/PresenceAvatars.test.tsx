@@ -2,7 +2,7 @@ import type { Uuid } from '@coauthor/shared';
 import { act, render, screen } from '@testing-library/react';
 import { beforeEach, expect, test } from 'vitest';
 import type { AvatarPerson } from '../people/Avatar';
-import { fakePresence } from '../test/fake-presence';
+import { fakePresence } from '@coauthor/editor/testing';
 import { installMatchMedia } from '../test/match-media';
 import { PresenceAvatars } from './PresenceAvatars';
 

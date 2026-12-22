@@ -1,7 +1,7 @@
 import { act, render } from '@testing-library/react';
 import { useRef } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
-import { device, THREE_LINES, type Device } from '../test/comment-devices';
+import { device, THREE_LINES, type Device } from '@coauthor/editor/testing';
 import { useBesideText } from './use-beside-text';
 
 const devices: Device[] = [];
