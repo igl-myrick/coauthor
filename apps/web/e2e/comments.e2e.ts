@@ -403,6 +403,15 @@ test.describe('one thread at a time (4.10f)', () => {
     await expect.poll(() => highlighted(editor)).toBe('brave new');
     await expect(status).toBeHidden();
 
+    // Undoing an edit that only moved the text says nothing: the thread is still there.
+    await editor.getByText('Hello brave new world').click();
+    await page.keyboard.press('ControlOrMeta+Alt+1');
+    await expect(editor.getByRole('heading', { name: 'Hello brave new world' })).toBeVisible();
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(editor.getByRole('heading')).toHaveCount(0);
+    await expect.poll(() => highlighted(editor)).toBe('brave new');
+    await expect(status).toBeHidden();
+
     // Again: it takes no focus, and typing on ends it.
     await selectText(page, editor, 'brave new');
     await page.keyboard.press('Delete');
