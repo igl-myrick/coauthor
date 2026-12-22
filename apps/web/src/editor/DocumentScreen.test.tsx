@@ -65,6 +65,8 @@ const bannerTexts = () =>
 let store: UiStore;
 let preferences = createPreferencesStore();
 let selections: (string | null)[];
+/** While true, `?comment=` has changed but the screen hasn't been given it yet. */
+let selectionLags = false;
 
 /** The screen, with `?comment=` kept in state as the route keeps it in the URL. */
 function Selecting(props: { document: DocumentRecord; role: Role | null; initial: string | null }) {
@@ -82,7 +84,7 @@ function Selecting(props: { document: DocumentRecord; role: Role | null; initial
       selectedThread={selected}
       onSelectThread={(id) => {
         selections.push(id);
-        setSelected(id);
+        if (!selectionLags) setSelected(id);
       }}
     />
   );
@@ -107,6 +109,7 @@ function renderScreen(
   preferences = createPreferencesStore();
   preferences.getState().setShowAllThreads(showAll);
   selections = [];
+  selectionLags = false;
   const ui = (nextRole: Role | null) => (
     <PreferencesStoreContext value={preferences}>
       <UiStoreProvider store={store}>
@@ -742,6 +745,19 @@ describe('comments', () => {
     });
     fireEvent.click(highlight);
     expect(selections).toEqual(['short']);
+  });
+
+  test('a click on the thread the screen still shows as selected is not lost', async () => {
+    await openCommented('commenter', {
+      selected: 'thread',
+      setUp: (other) => {
+        other.comment('Hello', 'other');
+      },
+    });
+    selectionLags = true;
+    fireEvent.click(await highlightOn('Hello'));
+    fireEvent.click(await highlightOn('brave new'));
+    expect(selections).toEqual(['other', 'thread']);
   });
 
   test('Ctrl+Alt+M opens the composer on the selection; on a caret in a highlight it moves focus to its thread', async () => {
