@@ -125,6 +125,19 @@ test('does not call list_invites for a non-owner', async () => {
   expect(t.invites().status).toBe('none');
 });
 
+test('once ownership has moved to someone else, asks for nothing, even while the role here is old', async () => {
+  const t = await setup();
+  await waitFor(() => {
+    expect(t.invites().status).toBe('ready');
+  });
+  // A transfer reaches the collaborators and the user's role in separate reads.
+  t.set({ collaborators: [{ ...self, role: 'editor' }], documentSynced: false });
+  expect(t.invites()).toMatchObject({ status: 'none', canChange: false });
+  t.set({ documentSynced: true });
+  await settle();
+  expect(t.calls('list_invites')).toHaveLength(1);
+});
+
 test('does not call list_invites offline', async () => {
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
   const t = await setup();
