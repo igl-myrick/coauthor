@@ -1,4 +1,4 @@
-import { threadPlacements, threadsAt } from '@coauthor/editor/comments';
+import { draftPlacement, threadPlacements, threadsAt } from '@coauthor/editor/comments';
 import type { Editor } from '@tiptap/react';
 import { memo, useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import { usePreferences } from '../preferences-store';
@@ -9,7 +9,7 @@ import { CommentComposer } from './CommentComposer';
 import { CommentsMargin } from './CommentsMargin';
 import { CommentsPanel } from './CommentsPanel';
 import { CommentThread } from './CommentThread';
-import { draftFromSelection, draftPlace, postThread } from './start-comment';
+import { draftFromSelection, postThread } from './start-comment';
 import type { ThreadsShared } from './thread-shared';
 import { ThreadCard } from './ThreadCard';
 import { useMarginRoom } from './use-margin-room';
@@ -298,12 +298,15 @@ export const CommentsArea = memo(function CommentsArea({
   if (mode === 'margin') {
     const unresolved = arranged.open.length + arranged.detached.length + arranged.waiting.length;
     if (unresolved === 0 && composer === null) return null;
-    const place = composer === null ? null : draftPlace(editor.state, composer);
     return (
       <CommentsMargin
         editor={editor}
         arranged={arranged}
-        composer={composerNode === null ? null : { from: place?.from ?? 0, content: composerNode }}
+        composer={
+          composer === null
+            ? null
+            : { at: () => draftPlacement(editor.state, composer), content: composerNode }
+        }
         {...threadsShared}
       />
     );
@@ -313,12 +316,13 @@ export const CommentsArea = memo(function CommentsArea({
       composer === null ? arranged.open.find(({ id }) => id === placedSelected) : undefined;
     // Where its text is now, each time the card is placed: edits move it without a new render.
     const where = (): { from: number; to: number } | null => {
-      if (composer !== null) return draftPlace(editor.state, composer);
+      if (composer !== null) return draftPlacement(editor.state, composer);
       const placement =
         thread === undefined ? undefined : threadPlacements(editor.state).get(thread.id);
       return placement?.status === 'placed' ? placement : null;
     };
-    if (where() === null) return null;
+    // The composer stays when its text is deleted, so what was written isn't lost.
+    if (composer === null && where() === null) return null;
     const draftKey = composer !== null ? 'new' : `reply:${thread?.id ?? ''}`;
     return (
       <ThreadCard

@@ -13,7 +13,7 @@ import { CommentsArea } from '../comments/CommentsArea';
 import { CommentsButton } from '../comments/CommentsButton';
 import { LostNotice } from '../comments/LostNotice';
 import { useLostNotice } from '../comments/use-lost-notice';
-import { draftFromSelection, draftPlace } from '../comments/start-comment';
+import { draftFromSelection } from '../comments/start-comment';
 import { useCommentPeople } from '../comments/use-comment-people';
 import { usePlacements } from '../comments/use-placements';
 import { useThreads } from '../comments/use-threads';
@@ -199,18 +199,13 @@ export function DocumentScreen({
     () => rightsFor({ role, userId, write: writeComments }),
     [role, userId, writeComments],
   );
-  const preview = composer !== null && editor !== null ? draftPlace(editor.state, composer) : null;
-  const previewFrom = preview?.from ?? null;
-  const previewTo = preview?.to ?? null;
   const highlights = useMemo<HighlightView>(
     () => ({
       // After a content error positions can't be trusted: no highlights (comments design).
       shown: new Set(contentError ? [] : arranged.open.map(({ id }) => id)),
       selected: selectedThread,
-      preview:
-        previewFrom === null || previewTo === null ? null : { from: previewFrom, to: previewTo },
     }),
-    [contentError, arranged.open, selectedThread, previewFrom, previewTo],
+    [contentError, arranged.open, selectedThread],
   );
   // A thread that isn't here is dropped from the URL, but only once comments have synced: until
   // then it may still be on its way.
@@ -378,7 +373,9 @@ export function DocumentScreen({
                 onReady={setEditor}
                 {...(lease.presence === null ? {} : { presence: lease.presence })}
                 describe={describe}
-                {...(comments.doc === null ? {} : { comments: comments.doc, highlights })}
+                {...(comments.doc === null
+                  ? {}
+                  : { comments: comments.doc, highlights, draft: composer })}
               />
             )}
           </article>

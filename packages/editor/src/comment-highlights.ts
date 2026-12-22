@@ -1,24 +1,22 @@
 // Comment threads' highlights on the page (comments design, 4.10c): decorations, so drawing them
-// never changes the document. The app says which threads to show, which is selected, and the
-// text a new comment is about while it is written.
+// never changes the document. The app says which threads to show and which is selected; the text
+// a new comment is about is drawn while `trackDraft` follows it.
 
 import { Extension } from '@tiptap/core';
 import { Plugin, PluginKey, type EditorState } from '@tiptap/pm/state';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 import type { Range } from './comment-anchors';
-import { threadPlacements } from './comment-tracking';
+import { threadPlacements, trackedDraftRange } from './comment-tracking';
 
 export type HighlightView = {
   /** The threads whose highlights are drawn: none after a `contentError`, or for resolved ones. */
   shown: ReadonlySet<string>;
   selected: string | null;
-  /** The text a comment being written is about. */
-  preview: Range | null;
 };
 
 type Highlights = { view: HighlightView; set: DecorationSet };
 
-const NOTHING: HighlightView = { shown: new Set(), selected: null, preview: null };
+const NOTHING: HighlightView = { shown: new Set(), selected: null };
 const highlightsKey = new PluginKey<Highlights>('commentHighlights');
 
 /** Draws these highlights; does nothing when they are what is drawn already. */
@@ -60,22 +58,13 @@ export const CommentHighlights = Extension.create({
             if (view !== undefined) return { view, set: build(after, view) };
             // Typing moves the drawn highlights with the text, without drawing them again.
             if (transaction.docChanged) {
-              // The preview moves with the text too, so it is where it is when drawn again.
-              const { preview } = highlights.view;
-              const moved =
-                preview === null
-                  ? null
-                  : {
-                      from: transaction.mapping.map(preview.from, 1),
-                      to: transaction.mapping.map(preview.to, -1),
-                    };
-              return {
-                view: { ...highlights.view, preview: moved },
-                set: highlights.set.map(transaction.mapping, after.doc),
-              };
+              return { ...highlights, set: highlights.set.map(transaction.mapping, after.doc) };
             }
-            // The threads were placed again.
-            if (threadPlacements(after) !== threadPlacements(before)) {
+            // The threads or the new comment's text were placed again.
+            if (
+              threadPlacements(after) !== threadPlacements(before) ||
+              !sameRange(trackedDraftRange(after), trackedDraftRange(before))
+            ) {
               return { ...highlights, set: build(after, highlights.view) };
             }
             return highlights;
@@ -101,10 +90,10 @@ function build(state: EditorState, view: HighlightView): DecorationSet {
       }),
     );
   }
-  const { preview } = view;
-  if (preview !== null && preview.from < preview.to && preview.to <= state.doc.content.size) {
+  const draft = trackedDraftRange(state);
+  if (draft !== null) {
     decorations.push(
-      Decoration.inline(preview.from, preview.to, {
+      Decoration.inline(draft.from, draft.to, {
         class: 'comment-highlight comment-highlight-preview',
       }),
     );
@@ -112,9 +101,12 @@ function build(state: EditorState, view: HighlightView): DecorationSet {
   return DecorationSet.create(state.doc, decorations);
 }
 
+function sameRange(a: Range | null, b: Range | null): boolean {
+  return a?.from === b?.from && a?.to === b?.to;
+}
+
 function sameView(a: HighlightView, b: HighlightView): boolean {
   if (a.selected !== b.selected || a.shown.size !== b.shown.size) return false;
-  if (a.preview?.from !== b.preview?.from || a.preview?.to !== b.preview?.to) return false;
   for (const id of a.shown) if (!b.shown.has(id)) return false;
   return true;
 }

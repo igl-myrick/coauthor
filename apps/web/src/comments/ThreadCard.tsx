@@ -1,5 +1,6 @@
 import type { Editor } from '@tiptap/react';
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
+import { setStyle, useBesideText } from './use-beside-text';
 import './ThreadCard.css';
 
 const GAP = 8;
@@ -33,39 +34,13 @@ export function ThreadCard({
 }) {
   const cardRef = useRef<HTMLDivElement>(null);
   const close = useRef({ holdsText, onClose });
-  const where = useRef(at);
   useEffect(() => {
     close.current = { holdsText, onClose };
-    where.current = at;
   });
 
-  useLayoutEffect(() => {
-    if (cardRef.current !== null) place(cardRef.current, editor, at());
+  useBesideText(editor, cardRef, (card) => {
+    place(card, editor, at());
   });
-
-  // Text moves as people type, and the card grows as they write: place it again, once a frame.
-  useEffect(() => {
-    const card = cardRef.current;
-    if (card === null) return;
-    let frame: number | null = null;
-    const again = () => {
-      frame ??= requestAnimationFrame(() => {
-        frame = null;
-        place(card, editor, where.current());
-      });
-    };
-    editor.on('transaction', again);
-    const observer = new ResizeObserver(again);
-    observer.observe(card);
-    observer.observe(editor.view.dom);
-    window.addEventListener('resize', again);
-    return () => {
-      editor.off('transaction', again);
-      observer.disconnect();
-      window.removeEventListener('resize', again);
-      if (frame !== null) cancelAnimationFrame(frame);
-    };
-  }, [editor]);
 
   // A click anywhere else, but not on a highlight: the page opens that thread instead.
   useEffect(() => {
@@ -133,9 +108,4 @@ function place(
   const left = Math.max(text.left, Math.min(start.left, text.right - width));
   setStyle(card, 'top', `${Math.round(top - origin.top)}px`);
   setStyle(card, 'left', `${Math.round(left - origin.left)}px`);
-}
-
-/** Sets a style only when it changes: a write, even of the same value, has the page laid out again. */
-function setStyle(element: HTMLElement, property: 'top' | 'left', value: string): void {
-  if (element.style[property] !== value) element.style[property] = value;
 }

@@ -1,9 +1,4 @@
-import {
-  createThread,
-  readThreads,
-  setCommentHighlights,
-  type Thread,
-} from '@coauthor/editor/comments';
+import { createThread, readThreads, type Thread } from '@coauthor/editor/comments';
 import type { Uuid } from '@coauthor/shared';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeAll, expect, test, vi } from 'vitest';
@@ -135,25 +130,20 @@ test('the composer shows as a card', () => {
         onSelect={() => undefined}
         onLeave={() => undefined}
         announce={() => undefined}
-        composer={{ from: on.find('line').from, content: <p>New comment here</p> }}
+        composer={{ at: () => on.find('line'), content: <p>New comment here</p> }}
       />
     </UiStoreContext>,
   );
   expect(screen.getByText('New comment here').closest('.comments-margin-card')).not.toBeNull();
 });
 
-test('the composer card is level with its preview, wherever edits have moved that', () => {
+test('the composer card is level with its text, wherever edits move that', async () => {
   const { on } = setup();
-  setCommentHighlights(on.editor.view, {
-    shown: new Set(),
-    selected: null,
-    preview: on.find('line'),
+  // Its paragraph is 300 down, and a line further for each character before it.
+  vi.spyOn(on.editor.view, 'coordsAtPos').mockImplementation((pos) => {
+    const top = 300 + 20 * (pos - 1);
+    return { top, bottom: top + 20, left: 0, right: 0 };
   });
-  // Laid out where the preview is drawn, not at the position the card was given, which edits
-  // since may have moved.
-  const preview = on.editor.view.dom.querySelector('.comment-highlight-preview');
-  if (preview === null) throw new Error('no preview drawn');
-  vi.spyOn(preview, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 300, 10, 20));
   render(
     <UiStoreContext value={createUiStore()}>
       <CommentsMargin
@@ -175,10 +165,20 @@ test('the composer card is level with its preview, wherever edits have moved tha
         onSelect={() => undefined}
         onLeave={() => undefined}
         announce={() => undefined}
-        composer={{ from: 1, content: <p>New comment here</p> }}
+        composer={{ at: () => on.find('First'), content: <p>New comment here</p> }}
       />
     </UiStoreContext>,
   );
   const card = screen.getByText('New comment here').closest<HTMLElement>('.comments-margin-card');
   expect(card?.style.top).toBe('300px');
+  on.editor.commands.insertContentAt(1, 'ab');
+  await act(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => {
+          resolve();
+        });
+      }),
+  );
+  expect(card?.style.top).toBe('340px');
 });

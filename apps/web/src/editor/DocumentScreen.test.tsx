@@ -998,6 +998,24 @@ describe('comments', () => {
       expect(screen.queryByRole('complementary', { name: 'Comments' })).toBeNull();
     });
 
+    test('the composer stays, with what was written, when its text is deleted', async () => {
+      const { area } = await openCommented('editor');
+      act(() => {
+        currentEditor().commands.setTextSelection({ from: 1, to: 6 });
+      });
+      fireEvent.keyDown(area, { key: 'm', code: 'KeyM', ctrlKey: true, altKey: true });
+      const composer = await screen.findByRole('textbox', { name: 'Comment' });
+      expect(await highlightOn('Hello')).toBeDefined();
+      fireEvent.change(composer, { target: { value: 'Why' } });
+      act(() => {
+        currentEditor().commands.deleteRange({ from: 1, to: 6 });
+      });
+      // Writing on draws the comments again.
+      fireEvent.change(composer, { target: { value: 'Why hello?' } });
+      expect(screen.getByRole('textbox', { name: 'Comment' })).toBe(composer);
+      expect(card()?.contains(composer)).toBe(true);
+    });
+
     test('someone else’s new thread opens no card', async () => {
       const { lease } = await openCommented('commenter');
       act(() => {
