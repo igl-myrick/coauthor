@@ -1,6 +1,7 @@
 import { X } from 'lucide-react';
-import { useEffect, useId, useRef, type ReactNode, type RefObject } from 'react';
+import { useId, useRef, type ReactNode, type RefObject } from 'react';
 import { usePreferences } from '../preferences-store';
+import { ModalDialog } from '../shell/ModalDialog';
 import { useUiStore } from '../ui-store';
 import type { ArrangedThreads } from './arrange-threads';
 import { CommentThread } from './CommentThread';
@@ -13,8 +14,8 @@ import './CommentsPanel.css';
  * header's Comments button (comments design, "Where threads show"). Three views (4.10f): Open, the
  * threads on the page in document order; Lost, detached then waiting threads; and Resolved, the
  * only place resolved threads show. Its top has the Show all threads switch. A sheet can instead
- * show one thread, with All comments for the rest. The sheet is a modal dialog, so nothing behind it can be reached; Escape and the backdrop
- * close it. Closing gives focus back to the Comments button.
+ * show one thread, with All comments for the rest. The sheet is a modal dialog. Closing either
+ * gives focus back to the Comments button.
  */
 const VIEWS = [
   ['open', 'Open'],
@@ -49,23 +50,19 @@ export function CommentsPanel({
   const switchId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
 
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog !== null && !dialog.open) dialog.showModal();
-  }, [variant]);
-
   const close = () => {
-    // Out of the modal first: while it is open, everything behind it is inert.
-    dialogRef.current?.close();
-    returnFocusTo?.current?.focus();
     onClose();
+    // The sheet gives focus back itself.
+    if (variant === 'panel') returnFocusTo?.current?.focus();
   };
   const common: ThreadsShared =
     variant === 'sheet'
       ? {
           ...shared,
           onLeave: () => {
-            close();
+            // Out of the modal first: while it is open, the text behind it can't take focus.
+            dialogRef.current?.close();
+            onClose();
             shared.onLeave();
           },
         }
@@ -173,27 +170,15 @@ export function CommentsPanel({
 
   if (variant === 'panel') return panel;
   return (
-    <dialog
+    <ModalDialog
       ref={dialogRef}
       className="comments-sheet"
-      aria-label="Comments"
-      aria-modal="true"
-      onCancel={(event) => {
-        event.preventDefault();
-        close();
-      }}
-      onKeyDown={(event) => {
-        // A composer's or thread's own Escape has been handled already.
-        if (event.key !== 'Escape' || event.defaultPrevented) return;
-        event.preventDefault();
-        close();
-      }}
-      onClick={(event) => {
-        // The dialog's own box is only its backdrop: the sheet fills the rest.
-        if (event.target === event.currentTarget) close();
-      }}
+      label="Comments"
+      onClose={onClose}
+      initialFocus={(dialog) => dialog.querySelector<HTMLElement>('input, button')}
+      returnFocus={() => returnFocusTo?.current ?? null}
     >
       {panel}
-    </dialog>
+    </ModalDialog>
   );
 }

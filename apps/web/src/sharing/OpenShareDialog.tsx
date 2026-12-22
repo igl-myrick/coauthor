@@ -2,12 +2,12 @@ import type { ProfileSearchResult, Uuid } from '@coauthor/shared';
 import { isRejectedCreate, transferOwnership } from '@coauthor/sync';
 import { useNavigate, useRouteContext, useRouterState } from '@tanstack/react-router';
 import { X } from 'lucide-react';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useKeyedLiveQuery } from '../data/use-keyed-live-query';
 import { displayTitle } from '../documents/display-title';
 import { useDocumentRow } from '../editor/use-document-row';
 import { useOwnRole } from '../editor/use-own-role';
-import { useLayout } from '../shell/layout';
+import { ModalDialog } from '../shell/ModalDialog';
 import { useUiStore } from '../ui-store';
 import { AddPeople } from './AddPeople';
 import { AllowCopies } from './AllowCopies';
@@ -44,7 +44,6 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
   const closeShare = useUiStore((state) => state.closeShare);
   const document = useDocumentRow(db, documentId);
   const role = useOwnRole(db, documentId, userId);
-  const phone = useLayout() === 'phone';
   const headingId = useId();
   const collaborators = useDocumentCollaborators(db, documentId);
   // People added here, by their search result, until their profile reaches the device.
@@ -70,20 +69,8 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
     documentSynced,
   });
   const { spoken, announce } = useAnnouncement();
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const [confirming, setConfirming] = useState<Confirming | null>(null);
-
-  // Focus goes back to what opened the dialog, however it closes. Closed first: while it is
-  // an open modal everything under it is inert, so the opener couldn't take focus, and
-  // removing the dialog would then drop focus to the body.
-  useLayoutEffect(() => {
-    const opener = window.document.activeElement;
-    return () => {
-      const dialog = dialogRef.current;
-      if (dialog?.open === true) dialog.close();
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
-    };
-  }, []);
 
   // A pull can trash, purge or remove the document, or end this user's access. A document
   // whose create the server rejected can't be shared.
@@ -101,11 +88,6 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
     setConfirming(null);
   }
 
-  // A control that had focus can go with a mode switch (a transfer): keep focus in the dialog.
-  useEffect(() => {
-    const active = window.document.activeElement;
-    if (active === null || active === window.document.body) dialogRef.current?.focus();
-  }, [owner]);
   useEffect(() => {
     if (gone) closeShare();
   }, [gone, closeShare]);
@@ -113,21 +95,11 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
   // The dialog belongs to the screen it was opened from.
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const openedAt = useRef(pathname);
-  const pressedOn = useRef<EventTarget | null>(null);
   useEffect(() => {
     if (pathname !== openedAt.current) closeShare();
   }, [pathname, closeShare]);
 
   if (document === undefined || document === null || gone) return null;
-
-  // Only a press and release both on the backdrop close the dialog. The content fills the
-  // dialog, so the dialog element itself is the target only outside it; a drag that starts
-  // inside (selecting text) never closes it.
-  const onBackdrop = (event: MouseEvent<HTMLDialogElement>) => {
-    if (event.target === event.currentTarget && pressedOn.current === event.currentTarget) {
-      closeShare();
-    }
-  };
 
   const transferTo = async (principalId: Uuid, name: string) => {
     try {
@@ -143,38 +115,17 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
     dialogRef.current?.querySelector<HTMLElement>('input[type="search"]') ?? null;
 
   return (
-    // The backdrop click is a pointer shortcut; Escape and the Close button do the same.
-    <dialog
-      ref={(element) => {
-        // Kept after unmount, so the focus return above can still close it.
-        if (element === null || element.open) return;
-        dialogRef.current = element;
-        element.showModal();
-        // Start where the work is: the search field (the Close button comes first in order),
-        // or the dialog itself when there is none.
-        (
-          element.querySelector<HTMLInputElement>('input[type="search"]:not(:disabled)') ?? element
-        ).focus();
-      }}
+    <ModalDialog
+      ref={dialogRef}
       className="share-dialog"
-      // Focusable, so focus can stay in the dialog when a control under it is disabled.
-      tabIndex={-1}
-      data-layout={phone ? 'phone' : 'wide'}
-      aria-labelledby={headingId}
-      // A nested confirmation's own cancel and close reach here too (React dispatches them
-      // through the component tree): only this dialog's own close the share dialog.
-      onCancel={(event) => {
-        if (event.target !== event.currentTarget) return;
-        event.preventDefault();
-        closeShare();
-      }}
-      onClose={(event) => {
-        if (event.target === event.currentTarget) closeShare();
-      }}
-      onPointerDown={(event) => {
-        pressedOn.current = event.target;
-      }}
-      onClick={onBackdrop}
+      labelledBy={headingId}
+      onClose={closeShare}
+      // Start where the work is: the search field (the Close button comes first in order).
+      initialFocus={(dialog) =>
+        dialog.querySelector<HTMLInputElement>('input[type="search"]:not(:disabled)')
+      }
+      // A control that had focus can go with a mode switch (a transfer).
+      contentKey={owner}
     >
       <div className="share-dialog-body">
         <header className="share-dialog-header">
@@ -338,6 +289,6 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
           fallbackFocus={() => dialogRef.current}
         />
       )}
-    </dialog>
+    </ModalDialog>
   );
 }

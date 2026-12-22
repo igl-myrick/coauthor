@@ -460,6 +460,27 @@ test.describe('one thread at a time (4.10f)', () => {
         await expect(sheet.getByRole('article')).toContainText('From Ana');
         await sheet.getByRole('button', { name: 'All comments' }).click();
         await expect(sheet.getByRole('article')).toHaveCount(2);
+
+        // Escape in a reply closes only the reply.
+        await sheet.getByRole('button', { name: 'Reply…' }).first().click();
+        const reply = sheet.getByRole('textbox', { name: 'Reply' });
+        await expect(reply).toBeFocused();
+        await pageB.keyboard.press('Escape');
+        await expect(reply).toHaveCount(0);
+        await expect(sheet).toBeVisible();
+        // A drag from the sheet onto the backdrop, as when selecting text, leaves it open.
+        const box = await sheet.boundingBox();
+        if (box === null) throw new Error('no sheet');
+        await pageB.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await pageB.mouse.down();
+        await pageB.mouse.move(box.x + box.width / 2, box.y / 2);
+        await pageB.mouse.up();
+        await expect(sheet).toBeVisible();
+        // Escape on the sheet closes it, and the Comments button gets focus back.
+        await sheet.getByRole('button', { name: 'Lost' }).focus();
+        await pageB.keyboard.press('Escape');
+        await expect(sheet).toHaveCount(0);
+        await expect(pageB.getByRole('button', { name: /^Comments/ })).toBeFocused();
       },
       { phoneB: true, browserName, showAll: false },
     );
