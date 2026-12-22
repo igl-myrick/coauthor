@@ -118,7 +118,8 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
     if (pathname !== openedAt.current) closeShare();
   }, [pathname, closeShare]);
 
-  if (document === undefined || document === null || gone) return null;
+  // Not before the role is known: focus goes in on opening, to the search field if there is one.
+  if (document === undefined || document === null || role === undefined || gone) return null;
 
   // Only a press and release both on the backdrop close the dialog. The content fills the
   // dialog, so the dialog element itself is the target only outside it; a drag that starts
