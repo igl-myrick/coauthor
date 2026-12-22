@@ -88,6 +88,14 @@ function firstFamily(value: string): string {
     .toLowerCase();
 }
 
+/** Whether an element around this one sets `property` inline, as this pass does. */
+function setAround(element: HTMLElement, property: string): boolean {
+  for (let node = element.parentElement; node !== null; node = node.parentElement) {
+    if (node.style.getPropertyValue(property) !== '') return true;
+  }
+  return false;
+}
+
 /** The formatting the schema keeps, as inline styles the marks parse (as on paste). */
 function inlineFormatting(element: HTMLElement, declarations: Declarations): void {
   const { style } = element;
@@ -97,8 +105,13 @@ function inlineFormatting(element: HTMLElement, declarations: Declarations): voi
   const weight = declarations.get('font-weight');
   if (weight !== undefined && (weight === 'bold' || Number(weight) >= 600)) {
     set('font-weight', '700');
+  } else if (weight !== undefined && setAround(element, 'font-weight')) {
+    // Plain text in a bold list item, say.
+    set('font-weight', '400');
   }
-  if (declarations.get('font-style') === 'italic') set('font-style', 'italic');
+  const slant = declarations.get('font-style');
+  if (slant === 'italic') set('font-style', 'italic');
+  else if (slant === 'normal' && setAround(element, 'font-style')) set('font-style', 'normal');
   const decoration = `${declarations.get('text-decoration') ?? ''} ${declarations.get('text-decoration-line') ?? ''}`;
   // A link's underline is how links look, not formatting.
   const link = element.closest('a') !== null || element.querySelector('a') !== null;

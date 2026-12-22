@@ -1,8 +1,10 @@
 import { limitTitle } from '@coauthor/shared';
-import { generateJSON } from '@tiptap/core';
+import { getSchema } from '@tiptap/core';
+import { DOMParser as ContentParser } from '@tiptap/pm/model';
 import { prosemirrorJSONToYDoc } from '@tiptap/y-tiptap';
 import type * as Y from 'yjs';
 import { CONTENT_FIELD, contentExtensions, contentSchema } from '../content-extensions';
+import { TextColor } from '../text-color';
 import { COAUTHOR_GENERATOR, TITLE_ATTRIBUTE } from './export-html';
 import { cleanGoogleDocs } from './google-docs';
 
@@ -15,6 +17,13 @@ export type ImportedHtml = { title: string; content: Y.Doc; dropped: DroppedKind
 
 const IMAGES = 'img, svg, picture';
 
+/** The content schema, reading black text too: in our own export, someone chose it. */
+const ownExportSchema = getSchema(
+  contentExtensions.map((extension) =>
+    extension.name === TextColor.name ? TextColor.configure({ keepBlack: true }) : extension,
+  ),
+);
+
 function collapse(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
@@ -24,18 +33,17 @@ function fileStem(fileName: string): string {
   return dot === -1 ? fileName : fileName.slice(0, dot);
 }
 
+/** A title as it was typed; only line breaks go, which another program may have added. */
+function onOneLine(text: string): string {
+  return text.trim().replace(/\s*[\r\n]\s*/g, ' ');
+}
+
 /** The title heading of our own export, else `<title>`, else the file name (design, step 1). */
 function takeTitle(page: Document, fileName: string): string {
   const heading = page.querySelector(`[${TITLE_ATTRIBUTE}]`);
-  let title: string;
-  if (heading !== null) {
-    title = heading.textContent;
-    heading.remove();
-  } else {
-    title = page.title;
-  }
-  if (collapse(title) === '') title = fileStem(fileName);
-  return limitTitle(collapse(title));
+  heading?.remove();
+  const title = heading === null ? collapse(page.title) : onOneLine(heading.textContent);
+  return limitTitle(title === '' ? collapse(fileStem(fileName)) : title);
 }
 
 /** Direction comes from each block's text, never from the file (import/export design, A). */
@@ -59,8 +67,9 @@ export function importHtml(html: string, fileName: string): ImportedHtml {
   const title = takeTitle(page, fileName);
   const dropped = new Set<DroppedKind>();
   // Our own export needs no cleaning: everything it writes, the schema already reads.
-  const ours = page.querySelector(`meta[name="generator"][content="${COAUTHOR_GENERATOR}"]`);
-  if (ours === null && cleanGoogleDocs(page).checklistLost) dropped.add('checklist');
+  const ours =
+    page.querySelector(`meta[name="generator"][content="${COAUTHOR_GENERATOR}"]`) !== null;
+  if (!ours && cleanGoogleDocs(page).checklistLost) dropped.add('checklist');
   const body = page.body;
   const images = body.querySelectorAll(IMAGES);
   if (images.length > 0) dropped.add('image');
@@ -68,7 +77,11 @@ export function importHtml(html: string, fileName: string): ImportedHtml {
   // Tables stay: their cells' text comes in as paragraphs.
   if (body.querySelector('table') !== null) dropped.add('table');
   dropDirection(body);
-  const json = generateJSON(body.innerHTML, contentExtensions);
+  // In our own export every space and tab is one someone typed. Elsewhere they collapse, as HTML
+  // shows them.
+  const json: unknown = ContentParser.fromSchema(ours ? ownExportSchema : contentSchema)
+    .parse(body, { preserveWhitespace: ours })
+    .toJSON();
   return {
     title,
     content: prosemirrorJSONToYDoc(contentSchema, json, CONTENT_FIELD),

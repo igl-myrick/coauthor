@@ -95,6 +95,13 @@ test('keeps bidi controls', () => {
   expect(page.querySelector('main p')?.textContent).toBe(value);
 });
 
+test('shows spaces and tabs as they were typed', () => {
+  const page = parse(exportHtml(docOf(para(text('a  b'))), 'T'));
+  document.head.append(document.importNode(page.querySelector('style')!, true));
+  document.body.innerHTML = page.body.innerHTML;
+  expect(getComputedStyle(document.querySelector('main p')!).whiteSpace).toBe('pre-wrap');
+});
+
 test('exportFileName', () => {
   expect(exportFileName('a/b:c*?"<>|d')).toBe('a-b-c------d.html');
   expect(exportFileName('  ')).toBe('Untitled document.html');

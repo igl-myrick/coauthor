@@ -238,6 +238,21 @@ describe('the Google pass, by hand', () => {
     expect(marksOn(doc, 'x')).toEqual([]);
   });
 
+  test("a bold or italic item doesn't make its plain text bold or italic", () => {
+    const doc = jsonOf(
+      importHtml(
+        page(
+          '.b{font-weight:700} .i{font-style:italic} .plain{font-weight:400;font-style:normal}',
+          '<ul class="lst-kix_a-0"><li class="b i"><span class="plain">plain</span>' +
+            '<span class="b">bold</span></li></ul>',
+        ),
+        'f.html',
+      ).content,
+    );
+    expect(marksOn(doc, 'plain')).toEqual([]);
+    expect(marksOn(doc, 'bold')).toContain('bold');
+  });
+
   test('rebuilds list levels', () => {
     const doc = jsonOf(
       importHtml(
