@@ -154,7 +154,7 @@ describe('the Google Docs fixture', () => {
   test('right-to-left lists keep their Arabic items in place', () => {
     const lists = blocks.filter(
       (b) =>
-        (b.type === 'bulletList' || b.type === 'orderedList') && textOf(b).startsWith('Item 1'),
+        (b.type === 'bulletList' || b.type === 'orderedList') && /^Item 1.*البند/.test(textOf(b)),
     );
     expect(lists.map((list) => list.type)).toEqual(['bulletList', 'bulletList', 'orderedList']);
     for (const list of lists) {
@@ -178,8 +178,37 @@ describe('the Google Docs fixture', () => {
     expect(all.some((t) => t.startsWith('iPhone '))).toBe(true);
     const mixed = blocks.find((b) => b.type === 'bulletList' && textOf(b).startsWith('Item 1'));
     expect(items(mixed ?? {}).length).toBe(3);
-    expect(imported.dropped).toEqual(['image', 'table', 'checklist']);
+    expect(imported.dropped).toEqual(['image', 'table', 'checklist', 'comment']);
     expect(all.join(' ')).toContain('Label 1');
+  });
+
+  test('comments stay out: neither their markers nor what they say', () => {
+    expect(blocks.map(textOf)).toContain('Text with a comment!');
+    expect(textOf(doc)).not.toContain('test comment');
+    expect(textOf(doc)).not.toContain('[a]');
+  });
+
+  test('a footnote keeps its number and its text, as plain text', () => {
+    expect(blocks.map(textOf)).toContain('Text with a footnote![1]');
+    expect(blocks.map(textOf)).toContain('[1]\u00a0Test footnote');
+    const links = texts(doc)
+      .flatMap((t) => t.marks ?? [])
+      .filter((m) => m.type === 'link')
+      .map((m) => String(m.attrs?.href));
+    expect(links.filter((href) => href.startsWith('#'))).toEqual([]);
+  });
+
+  test('a page break leaves no line and no empty paragraph', () => {
+    const at = blocks.findIndex((b) => textOf(b) === 'Before the break');
+    expect(at).toBeGreaterThan(-1);
+    expect(textOf(blocks[at + 1] ?? {})).toBe('After the break');
+  });
+
+  test('bold on one word of a link, and on a whole list item', () => {
+    expect(marksOn(doc, 'Read the ')).toEqual(['link']);
+    expect(marksOn(doc, 'guide').sort()).toEqual(['bold', 'link']);
+    expect(marksOn(doc, 'LIST ITEM FOUR')).toEqual(['bold']);
+    expect(marksOn(doc, 'List Item Five')).toEqual([]);
   });
 });
 
@@ -251,6 +280,45 @@ describe('the Google pass, by hand', () => {
     );
     expect(marksOn(doc, 'plain')).toEqual([]);
     expect(marksOn(doc, 'bold')).toContain('bold');
+  });
+
+  test('every paragraph of every comment goes, and nothing around them', () => {
+    const imported = importHtml(
+      page(
+        '',
+        '<div><p>One<sup><a href="#cmnt1" id="cmnt_ref1">[a]</a></sup>' +
+          '<sup><a href="#cmnt2" id="cmnt_ref2">[b]</a></sup> two</p>' +
+          '<div><p><a href="#cmnt_ref1" id="cmnt1">[a]</a><span>first</span></p><p>more</p></div>' +
+          '<div><p><a href="#cmnt_ref2" id="cmnt2">[b]</a><span>second</span></p></div></div>',
+      ),
+      'f.html',
+    );
+    expect(jsonOf(imported.content).content?.map(textOf)).toEqual(['One two']);
+    expect(imported.dropped).toEqual(['comment']);
+  });
+
+  test('a comment outside a box of its own takes only its paragraph', () => {
+    const imported = importHtml(
+      page('', '<div><p>Kept</p><p><a href="#cmnt_ref1" id="cmnt1">[a]</a>said</p></div>'),
+      'f.html',
+    );
+    expect(jsonOf(imported.content).content?.map(textOf)).toEqual(['Kept']);
+  });
+
+  test("another page's own lines and links to its parts stay", () => {
+    const doc = jsonOf(
+      importHtml(
+        page('', '<p>a</p><hr><p></p><p><a href="#part" id="comments">b</a></p>'),
+        'f.html',
+      ).content,
+    );
+    expect(doc.content?.map((b) => b.type)).toEqual([
+      'paragraph',
+      'horizontalRule',
+      'paragraph',
+      'paragraph',
+    ]);
+    expect(marksOn(doc, 'b')).toEqual(['link']);
   });
 
   test('rebuilds list levels', () => {

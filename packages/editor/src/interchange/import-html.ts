@@ -9,9 +9,9 @@ import { COAUTHOR_GENERATOR, TITLE_ATTRIBUTE } from './export-html';
 import { cleanGoogleDocs } from './google-docs';
 
 /** Content an import leaves out, named in the new document's banner, in this order. */
-export type DroppedKind = 'image' | 'table' | 'checklist';
+export type DroppedKind = 'image' | 'table' | 'checklist' | 'comment';
 
-const DROPPED_ORDER: readonly DroppedKind[] = ['image', 'table', 'checklist'];
+const DROPPED_ORDER: readonly DroppedKind[] = ['image', 'table', 'checklist', 'comment'];
 
 export type ImportedHtml = { title: string; content: Y.Doc; dropped: DroppedKind[] };
 
@@ -69,7 +69,11 @@ export function importHtml(html: string, fileName: string): ImportedHtml {
   // Our own export needs no cleaning: everything it writes, the schema already reads.
   const ours =
     page.querySelector(`meta[name="generator"][content="${COAUTHOR_GENERATOR}"]`) !== null;
-  if (!ours && cleanGoogleDocs(page).checklistLost) dropped.add('checklist');
+  if (!ours) {
+    const { checklistLost, commentsLost } = cleanGoogleDocs(page);
+    if (checklistLost) dropped.add('checklist');
+    if (commentsLost) dropped.add('comment');
+  }
   const body = page.body;
   const images = body.querySelectorAll(IMAGES);
   if (images.length > 0) dropped.add('image');

@@ -6,7 +6,7 @@ test('names only what was left out, in order', () => {
   expect(importIncompleteText(['table', 'image'])).toBe(
     "Some content wasn't imported: images, tables.",
   );
-  expect(importIncompleteText(['checklist', 'table', 'image'])).toBe(
-    "Some content wasn't imported: images, tables, checklists.",
+  expect(importIncompleteText(['comment', 'checklist', 'table', 'image'])).toBe(
+    "Some content wasn't imported: images, tables, checklists, comments.",
   );
 });

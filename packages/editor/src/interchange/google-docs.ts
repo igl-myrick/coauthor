@@ -219,13 +219,59 @@ function unwrapRedirects(page: Document): void {
 }
 
 /**
- * Rewrites Google Docs' shapes on the parsed page. Reports whether a checklist was found, which
- * comes in as bullets: Google's export doesn't say which items are checklist items.
+ * Takes out comments: their markers in the text, and what they say, which Google writes in a box
+ * for each at the end. Left in, everyone the document is shared with could read them.
  */
-export function cleanGoogleDocs(page: Document): { checklistLost: boolean } {
+function removeComments(page: Document): boolean {
+  let found = false;
+  for (const link of page.body.querySelectorAll('a[id^="cmnt"]')) {
+    if (/^cmnt_ref\d+$/.test(link.id)) {
+      (link.closest('sup') ?? link).remove();
+    } else if (/^cmnt\d+$/.test(link.id)) {
+      const paragraph = link.closest('p');
+      const box = link.closest('div');
+      // The whole box only when the comment starts it: another div may hold the document too.
+      if (box !== null && box.firstElementChild === paragraph) box.remove();
+      else (paragraph ?? link).remove();
+    } else continue;
+    found = true;
+  }
+  return found;
+}
+
+/** A footnote's number and text stay, without the links between them, which lead nowhere here. */
+function unlinkFootnotes(page: Document): void {
+  for (const link of page.body.querySelectorAll('a[id^="ftnt"]')) {
+    if (/^ftnt(_ref)?\d+$/.test(link.id)) link.replaceWith(...link.childNodes);
+  }
+}
+
+/** A page break is a hidden rule inside a paragraph, which parsing splits, leaving an empty one. */
+function removePageBreaks(page: Document): void {
+  for (const rule of page.body.querySelectorAll('hr[style*="page-break-before"]')) {
+    const rest = rule.nextElementSibling;
+    if (rest?.tagName === 'P' && rest.attributes.length === 0 && rest.childNodes.length === 0) {
+      rest.remove();
+    }
+    rule.remove();
+  }
+}
+
+/**
+ * Rewrites Google Docs' shapes on the parsed page. Reports whether a checklist was found, which
+ * comes in as bullets (Google's export doesn't say which items are checklist items), and whether
+ * comments were, which are left out.
+ */
+export function cleanGoogleDocs(page: Document): {
+  checklistLost: boolean;
+  commentsLost: boolean;
+} {
+  const commentsLost = removeComments(page);
+  unlinkFootnotes(page);
+  removePageBreaks(page);
   const checklistLost = findLostChecklists(page, classRules(page));
   applyClassRules(page);
   rebuildLists(page);
   unwrapRedirects(page);
-  return { checklistLost };
+  return { checklistLost, commentsLost };
 }

@@ -51,11 +51,14 @@ test('imports a Google Docs export with the banner', async ({ page }) => {
   await signIn(page, ana);
   await importInput(page).setInputFiles(GOOGLE_FIXTURE);
   await expect(
-    page.getByText("Some content wasn't imported: images, tables, checklists."),
+    page.getByText("Some content wasn't imported: images, tables, checklists, comments."),
   ).toBeVisible();
   const editor = editorOf(page, 'google-docs');
   await expect(editor.getByRole('heading', { name: 'Header 1' })).toBeVisible();
   await expect(editor.getByText(/^iPhone /)).toBeVisible();
+  // What a comment said would be readable by everyone the document is shared with.
+  await expect(editor.getByText('Text with a comment!')).toBeVisible();
+  await expect(editor.getByText('test comment')).toHaveCount(0);
 });
 
 test('on a phone, an import opens its document with the drawer closed', async ({ page }) => {
