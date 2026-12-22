@@ -1,7 +1,7 @@
 import { readThreads, threadPlacements } from '@coauthor/editor/comments';
 import type { Uuid } from '@coauthor/shared';
 import { afterEach, expect, test } from 'vitest';
-import { device, send, THREE_LINES, type Device } from '../test/comment-devices';
+import { device, send, THREE_LINES, type Device } from '@coauthor/editor/testing';
 import { draftFromSelection, postThread } from './start-comment';
 
 const me = '00000000-0000-7000-8000-00000000000a' as Uuid;

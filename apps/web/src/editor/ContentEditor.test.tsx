@@ -4,8 +4,8 @@ import type { Editor } from '@tiptap/react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { expect, test, vi } from 'vitest';
 import * as Y from 'yjs';
-import { device, type Device } from '../test/comment-devices';
-import { fakePresence } from '../test/fake-presence';
+import { device, type Device } from '@coauthor/editor/testing';
+import { fakePresence } from '@coauthor/editor/testing';
 import { ContentEditor } from './ContentEditor';
 
 const LABEL = 'Notes';

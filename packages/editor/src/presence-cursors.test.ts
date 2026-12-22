@@ -1,15 +1,10 @@
-// The cursor extension from `@coauthor/editor` (presence design, 4.1b), tested here because
-// drawing needs a DOM, which `packages/editor`'s tests don't have.
-import {
-  editorExtensions,
-  redrawCursors,
-  type CursorPerson,
-  type PresenceSource,
-} from '@coauthor/editor';
-import { Editor } from '@tiptap/react';
+// @vitest-environment jsdom
+// The cursor extension (presence design, 4.1b).
+import { editorExtensions, redrawCursors, type CursorPerson, type PresenceSource } from './index';
+import { Editor } from '@tiptap/core';
 import { afterEach, expect, test } from 'vitest';
 import * as Y from 'yjs';
-import { fakePresence } from '../test/fake-presence';
+import { fakePresence } from './test/fake-presence';
 
 const A = '0190a000-0000-7000-8000-00000000000a';
 const B = '0190a000-0000-7000-8000-00000000000b';

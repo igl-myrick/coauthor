@@ -7,7 +7,7 @@ import {
   syncAll,
   THREE_LINES,
   type Device,
-} from '../test/comment-devices';
+} from '@coauthor/editor/testing';
 import { LOST_NOTICE_MS, useLostNotice } from './use-lost-notice';
 
 const devices: Device[] = [];

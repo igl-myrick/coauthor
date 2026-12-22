@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, expect, test, vi } from 'vitest';
-import { device, THREE_LINES, type Device } from '../test/comment-devices';
+import { device, THREE_LINES, type Device } from '@coauthor/editor/testing';
 import { ThreadCard } from './ThreadCard';
 
 const devices: Device[] = [];

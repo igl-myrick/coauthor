@@ -1,5 +1,5 @@
 // A presence source whose remote states a test sets, for editors and avatars.
-import type { PresenceSource } from '@coauthor/editor';
+import type { PresenceSource } from '../index';
 
 type State = Record<string, unknown>;
 

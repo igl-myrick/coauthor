@@ -1,7 +1,8 @@
+// @vitest-environment jsdom
 // CLAUDE.md's Yjs test layer: two editors bound through `editorExtensions` converge whatever
 // order their updates arrive in, and undo only reverts this editor's own changes.
-import { CONTENT_FIELD, editorExtensions } from '@coauthor/editor';
-import { Editor } from '@tiptap/react';
+import { CONTENT_FIELD, editorExtensions } from './index';
+import { Editor } from '@tiptap/core';
 import { afterEach, expect, test } from 'vitest';
 import * as Y from 'yjs';
 

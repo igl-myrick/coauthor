@@ -1,6 +1,7 @@
+// @vitest-environment jsdom
 // Random offline edits around one comment thread (comments design, "Tests"): three devices edit,
 // undo and exchange now and then, in runs that fixed seeds and client IDs repeat exactly.
-import { readThreads } from '@coauthor/editor/comments';
+import { readThreads } from './comments';
 import { expect, test } from 'vitest';
 import {
   device,
@@ -9,7 +10,7 @@ import {
   newUndoStep,
   syncAll,
   type Device,
-} from '../test/comment-devices';
+} from './test/comment-devices';
 
 const SEEDS = 200;
 const CONTENT = [0, 1, 2, 3]

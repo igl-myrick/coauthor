@@ -2,7 +2,7 @@ import { act, renderHook } from '@testing-library/react';
 import { readThreads } from '@coauthor/editor/comments';
 import { afterEach, expect, test, vi } from 'vitest';
 import { arrangeThreads } from './arrange-threads';
-import { device, THREE_LINES, type Device } from '../test/comment-devices';
+import { device, THREE_LINES, type Device } from '@coauthor/editor/testing';
 import { usePlacements } from './use-placements';
 
 let on: Device | undefined;
