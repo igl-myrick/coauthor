@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { fakeSupabase } from '../test/fake-supabase';
 import { renderWithContext } from '../test/render-with-context';
+import type { CollaboratorEntry } from './collaborators';
 import { useShareLinks, type ShareLinksState } from './use-share-links';
 
 const userId = uuidv7();
@@ -27,6 +28,14 @@ const linkFor = (role: ShareLinkRow['role'] = 'viewer'): ShareLinkRow => ({
   expires_at: '2027-01-14T12:00:00Z',
   revoked_at: null,
 });
+
+const self: CollaboratorEntry = {
+  principalId: userId,
+  role: 'owner',
+  person: null,
+  email: 'me@example.com',
+  syncState: 'synced',
+};
 
 type Rpc = (args: Record<string, unknown>) => unknown;
 
@@ -73,6 +82,7 @@ async function setup({
       documentId,
       owner: true,
       documentSynced: true,
+      collaborators: [self],
       ...over,
     });
     return null;
@@ -117,6 +127,19 @@ test('does not call list_share_links for a non-owner', async () => {
   await settle();
   expect(t.calls('list_share_links')).toHaveLength(0);
   expect(t.links()).toMatchObject({ status: 'none', canChange: false });
+});
+
+test('once ownership has moved to someone else, asks for nothing, even while the role here is old', async () => {
+  const t = await setup();
+  await waitFor(() => {
+    expect(t.links().status).toBe('ready');
+  });
+  // A transfer reaches the collaborators and the user's role in separate reads.
+  t.set({ collaborators: [{ ...self, role: 'editor' }], documentSynced: false });
+  expect(t.links()).toMatchObject({ status: 'none', canChange: false });
+  t.set({ documentSynced: true });
+  await settle();
+  expect(t.calls('list_share_links')).toHaveLength(1);
 });
 
 test('does not call list_share_links offline', async () => {

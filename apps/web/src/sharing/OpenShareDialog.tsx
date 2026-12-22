@@ -54,20 +54,15 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
     [db],
   );
   const documentSynced = document == null ? undefined : document.syncState === 'synced';
-  const invites = useInvites({
+  const list = {
     userId,
     documentId,
     owner: role === 'owner',
     documentSynced,
     collaborators: collaborators ?? [],
-    standIns,
-  });
-  const shareLinks = useShareLinks({
-    userId,
-    documentId,
-    owner: role === 'owner',
-    documentSynced,
-  });
+  };
+  const invites = useInvites({ ...list, standIns });
+  const shareLinks = useShareLinks(list);
   const { spoken, announce } = useAnnouncement();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [confirming, setConfirming] = useState<Confirming | null>(null);
