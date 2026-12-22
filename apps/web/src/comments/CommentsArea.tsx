@@ -124,15 +124,12 @@ export const CommentsArea = memo(function CommentsArea({
     settle();
   };
 
-  const select = (id: string) => {
-    if (id !== selected) onSelect(id);
-  };
   /**
    * Selects a thread from the page. One at a time, its card shows; with Show all threads, the
    * panel opens where there is no margin.
    */
   const reveal = (id: string) => {
-    select(id);
+    onSelect(id);
     if (listIsLayout) setComments({ panelOpen: true });
   };
 
@@ -245,7 +242,7 @@ export const CommentsArea = memo(function CommentsArea({
   const threadsShared: ThreadsShared = {
     ...shared,
     selected,
-    onSelect: select,
+    onSelect,
     onLeave: () => {
       if (mode === 'card') onSelect(null);
       focusText(editor);
@@ -255,7 +252,7 @@ export const CommentsArea = memo(function CommentsArea({
   const listShared: ThreadsShared = {
     ...threadsShared,
     onSelect: (id) => {
-      select(id);
+      onSelect(id);
       highlightOf(editor.view.dom, id)?.scrollIntoView({ block: 'nearest' });
     },
   };
