@@ -210,7 +210,7 @@ The rail plus a main area: a heading with the list's name, a search field, and t
 Matches the canvas's two "Editor" frames.
 
 - **Rail:** the home level in V1. When a document opens, the rail keeps whatever state the user last chose **(call)**.
-- **Header (glass):** the document title (editable for editors and owners, writes `document.update`), the status line (§5), presence avatars, a Share button (owner only in 2.4; everyone in 4.4 for Leave and viewing collaborators), and a "⋯" document menu holding Make a copy (4.11; the row menu doesn't have it, maintainer 2026-12-18).
+- **Header (glass):** the document title (editable for editors and owners, writes `document.update`), the status line (§5), presence avatars, a Share button (owner only in 2.4; everyone in 4.4 for Leave and viewing collaborators), and a "⋯" document menu holding Make a copy (4.11; the row menu doesn't have it, maintainer 2026-12-18), then Export as HTML and Print or save as PDF (4.12).
 - **Toolbar (solid, centered above the page):** paragraph style, bold, italic, underline, text color, highlight, lists, link, comment. Less-used formats (strikethrough, inline code, code block, blockquote, checklist, horizontal rule) sit in a "More" menu at the end, so the bar stays one row **(call)**. Hidden for viewers; commenters see only Comment.
 - **Page:** §3.3. **Comments:** cards in a right margin beside their highlight (4.10c); where the margin doesn't fit, and on smaller screens, §4.5. A **Comments** button in the header opens the panel or sheet at every size (maintainer, 2026-12-16).
 - **Banners** (read-only, trashed, outdated app) sit between the header and the toolbar, full width of the page (§5).
@@ -298,31 +298,31 @@ Each is built in the first task that needs it, as its own file with its own CSS 
 
 ## 7. Screen inventory
 
-| Milestone | Screen or part                                                                                | Task    |
-| --------- | --------------------------------------------------------------------------------------------- | ------- |
-| 1         | Theme layer (no screen of its own)                                                            | 1.10    |
-| 1         | Sign-in (§4.1)                                                                                | 1.8     |
-| 2         | App shell: rail with All documents, account menu with Theme and Sign out                      | 2.1     |
-| 2         | All documents list, New document                                                              | 2.2     |
-| 2         | Document: header, page, read-only and outdated-app banners                                    | 2.3     |
-| 2         | Share dialog: search, add with a role, collaborator list                                      | 2.4     |
-| 4         | Presence avatars in the header; cursors on the page                                           | 4.1     |
-| 4         | Toolbar with both color pickers                                                               | 4.2     |
-| 4         | Share dialog: change role, revoke, transfer, leave                                            | 4.4     |
-| 4         | Share dialog: invites                                                                         | 4.5     |
-| 4         | Share dialog: share links; the link-redeem page                                               | 4.6     |
-| 4         | Recent, Starred, Shared with you, Archived lists; star and archive actions                    | 4.7     |
-| 4         | Trash list; read-only trashed view; "Moved to trash by {name}"                                | 4.8     |
-| 4         | Rejected changes: row badges, reason and actions                                              | 4.9     |
-| 4         | Comments margin and threads                                                                   | 4.10c   |
-| 4         | Make a copy in the document's "⋯" menu; the owner's allow-copies checkbox in the share dialog | 4.11    |
-| 4         | Import (home, beside New document) and Export (document menu)                                 | 4.12    |
-| 5         | Sync status in the rail and header                                                            | 5.2     |
-| 5         | Lost-access state and copy offer                                                              | 5.3     |
-| 5         | Sign-out with unsynced changes dialog                                                         | 5.4     |
-| 5         | Update-available toast                                                                        | 5.5     |
-| 6         | Desktop: the same screens; sign-in waiting state                                              | 6.1–6.3 |
-| 7         | Account settings page; account deletion flow                                                  | 7.2     |
+| Milestone | Screen or part                                                                                 | Task    |
+| --------- | ---------------------------------------------------------------------------------------------- | ------- |
+| 1         | Theme layer (no screen of its own)                                                             | 1.10    |
+| 1         | Sign-in (§4.1)                                                                                 | 1.8     |
+| 2         | App shell: rail with All documents, account menu with Theme and Sign out                       | 2.1     |
+| 2         | All documents list, New document                                                               | 2.2     |
+| 2         | Document: header, page, read-only and outdated-app banners                                     | 2.3     |
+| 2         | Share dialog: search, add with a role, collaborator list                                       | 2.4     |
+| 4         | Presence avatars in the header; cursors on the page                                            | 4.1     |
+| 4         | Toolbar with both color pickers                                                                | 4.2     |
+| 4         | Share dialog: change role, revoke, transfer, leave                                             | 4.4     |
+| 4         | Share dialog: invites                                                                          | 4.5     |
+| 4         | Share dialog: share links; the link-redeem page                                                | 4.6     |
+| 4         | Recent, Starred, Shared with you, Archived lists; star and archive actions                     | 4.7     |
+| 4         | Trash list; read-only trashed view; "Moved to trash by {name}"                                 | 4.8     |
+| 4         | Rejected changes: row badges, reason and actions                                               | 4.9     |
+| 4         | Comments margin and threads                                                                    | 4.10c   |
+| 4         | Make a copy in the document's "⋯" menu; the owner's allow-copies checkbox in the share dialog  | 4.11    |
+| 4         | Import beside New document (rail, phone drawer, empty state); Export and Print in the "⋯" menu | 4.12    |
+| 5         | Sync status in the rail and header                                                             | 5.2     |
+| 5         | Lost-access state and copy offer                                                               | 5.3     |
+| 5         | Sign-out with unsynced changes dialog                                                          | 5.4     |
+| 5         | Update-available toast                                                                         | 5.5     |
+| 6         | Desktop: the same screens; sign-in waiting state                                               | 6.1–6.3 |
+| 7         | Account settings page; account deletion flow                                                   | 7.2     |
 
 **Changes to the slice plan,** made in this task's branch:
 

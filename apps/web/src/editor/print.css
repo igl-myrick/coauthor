@@ -1,0 +1,47 @@
+/* Printing a document (import/export design, "Print"): the title and the page, nothing of the
+   app around them. Colors come from the light theme, which `usePrintInLight` applies. */
+
+/* The whole title, on paper only: the header's title field cuts a long one to one line. */
+.print-title {
+  display: none;
+}
+
+@media print {
+  .rail,
+  .app-top-bar,
+  .app-drawer,
+  .document-header,
+  .toolbar,
+  .document-banner,
+  .comments-margin,
+  .comments-panel,
+  .comments-sheet,
+  .thread-card,
+  .lost-notice-region,
+  .presence-caret,
+  .presence-label,
+  .presence-selection,
+  .read-only-caret {
+    display: none !important;
+  }
+
+  .print-title {
+    display: block;
+    margin: 0 0 var(--ply-space-md);
+    overflow-wrap: anywhere;
+  }
+
+  .document-page {
+    box-shadow: none;
+    border: none;
+    padding: 0;
+    max-width: none;
+  }
+
+  .content-editor .comment-highlight,
+  .content-editor .comment-highlight-selected {
+    background: none;
+    text-decoration-line: none;
+    cursor: auto;
+  }
+}

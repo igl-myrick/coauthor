@@ -17,5 +17,6 @@ export {
   type PresenceCursorsOptions,
   type PresenceSource,
 } from './presence-cursors';
+export { BLOCK_DIRECTION_TYPES, BlockDirection } from './block-direction';
 export { ReadOnlySelection } from './read-only-selection';
 export { rebuildContent } from './rebuild-content';

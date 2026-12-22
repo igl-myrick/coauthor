@@ -9,6 +9,7 @@ import { ConfirmRowAction } from './ConfirmRowAction';
 import { matchDocuments, useDocumentList, type DocumentListItem } from './document-list';
 import { DOCUMENT_LISTS, type ListName } from './document-lists';
 import { DocumentList } from './DocumentList';
+import { ImportButton } from './ImportButton';
 import { NewDocumentButton } from './NewDocumentButton';
 import { useFocusAfterLeaving } from './use-focus-after-leaving';
 import { needsConfirmation, useRowActions, type ConfirmedAction } from './use-row-actions';
@@ -79,7 +80,14 @@ export function DocumentListPage({ list }: { list: ListName }) {
           } else void run(action, item);
         }}
         onNotSaved={setNotSaved}
-        emptyAction={list === 'all' ? <NewDocumentButton /> : undefined}
+        emptyAction={
+          list === 'all' ? (
+            <div className="display-flex gap-sm">
+              <NewDocumentButton />
+              <ImportButton />
+            </div>
+          ) : undefined
+        }
       />
       {notSaved !== null && (
         <NotSavedDialog

@@ -14,6 +14,7 @@ import { fakeSupabase } from '../test/fake-supabase';
 import { memoryStorage, testDatabase } from '../test/render-app';
 import { putDocument, putRejectedRename } from '../test/seed';
 import { openContentSession } from './content-session';
+import { downloadHtml } from './download-html';
 import { DocumentScreen } from './DocumentScreen';
 import { UiStoreProvider } from '../UiStoreProvider';
 import { createPreferencesStore, PreferencesStoreContext } from '../preferences-store';
@@ -22,6 +23,8 @@ import { useState } from 'react';
 import type { Editor } from '@tiptap/react';
 import { createThread, readThreads } from '@coauthor/editor/comments';
 import { within } from '@testing-library/react';
+
+vi.mock('./download-html', () => ({ downloadHtml: vi.fn() }));
 
 let db: LocalDatabase;
 let userId: Uuid;
@@ -1212,5 +1215,70 @@ describe('Make a copy', () => {
     );
     fireEvent.click(within(alert).getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('Export and Print', () => {
+  test('exports the open document', async () => {
+    const document = await putDocument(db);
+    await openEditable(document);
+    fireEvent.click(screen.getByRole('button', { name: 'More actions for "Notes"' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Export as HTML' }));
+    expect(downloadHtml).toHaveBeenCalledTimes(1);
+    const [html, fileName] = vi.mocked(downloadHtml).mock.calls[0] ?? [];
+    expect(html).toContain('Body text');
+    expect(html).toContain('<title>Notes</title>');
+    expect(fileName).toBe('Notes.html');
+  });
+
+  test('prints', async () => {
+    const print = vi.fn();
+    vi.stubGlobal('print', print);
+    const document = await putDocument(db);
+    await openEditable(document);
+    fireEvent.click(screen.getByRole('button', { name: 'More actions for "Notes"' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Print or save as PDF' }));
+    expect(print).toHaveBeenCalledTimes(1);
+  });
+  test('the page carries the whole title for printing', async () => {
+    const title = `A long title ${'that goes on '.repeat(12)}to the end`;
+    const document = await putDocument(db, { title });
+    renderScreen(document);
+    await screen.findByRole('textbox', { name: title });
+    const heading = window.document.querySelector('.document-page > .print-title');
+    expect(heading?.textContent).toBe(title);
+    expect(heading?.getAttribute('dir')).toBe('auto');
+    expect(heading?.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  test('an untitled document prints as Untitled document', async () => {
+    const document = await putDocument(db, { title: '' });
+    renderScreen(document);
+    await screen.findByRole('textbox', { name: 'Untitled document' });
+    expect(window.document.querySelector('.print-title')?.textContent).toBe('Untitled document');
+  });
+});
+
+describe('After an import', () => {
+  test('the banner names what was left out, until dismissed', async () => {
+    const document = await putDocument(db);
+    renderScreen(document);
+    await screen.findByRole('textbox', { name: 'Notes' });
+    act(() => {
+      store.getState().setImportNotice(document.id, ['image', 'table']);
+    });
+    const banner = await screen.findByText("Some content wasn't imported: images, tables.");
+    const region = banner.closest('.document-banner');
+    if (!(region instanceof HTMLElement)) throw new Error('no banner');
+    fireEvent.click(within(region).getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByText(/Some content wasn't imported/)).toBeNull();
+    expect(store.getState().importNotices[document.id]).toBeUndefined();
+  });
+
+  test('no notice, no banner', async () => {
+    const document = await putDocument(db);
+    renderScreen(document);
+    await screen.findByRole('textbox', { name: 'Notes' });
+    expect(screen.queryByText(/Some content wasn't imported/)).toBeNull();
   });
 });

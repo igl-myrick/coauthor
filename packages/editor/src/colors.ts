@@ -80,3 +80,34 @@ export function normalizeCssColor(css: string): string | null {
   }
   return Object.hasOwn(CSS_NAMED_COLORS, value) ? (CSS_NAMED_COLORS[value] ?? null) : null;
 }
+
+/**
+ * Each preset's value in the light theme (`coauthor-light` in apps/web's theme.css, kept equal
+ * by a test there). Export writes these, since exported HTML and printed pages are read on
+ * white (design system §3.8).
+ */
+export const PRESET_LIGHT_HEX: {
+  readonly text: Readonly<Record<PresetColor, string>>;
+  readonly highlight: Readonly<Record<PresetColor, string>>;
+} = {
+  text: {
+    red: '#c62828',
+    orange: '#b45309',
+    yellow: '#8d6a00',
+    green: '#2e7d32',
+    blue: '#1d5fc7',
+    purple: '#7b3fc4',
+    pink: '#c2185b',
+    gray: '#5f6368',
+  },
+  highlight: {
+    red: '#ffd6d1',
+    orange: '#ffe0bf',
+    yellow: '#fff1a8',
+    green: '#d3f2d0',
+    blue: '#d4e5ff',
+    purple: '#e8dcff',
+    pink: '#ffd9ea',
+    gray: '#e6e7ea',
+  },
+};

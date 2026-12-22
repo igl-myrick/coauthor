@@ -51,6 +51,7 @@ export default defineConfig({
         'comments-typing.e2e.ts',
         'paste-typing.e2e.ts',
         'copies.e2e.ts',
+        'import-export.e2e.ts',
       ],
     },
     {

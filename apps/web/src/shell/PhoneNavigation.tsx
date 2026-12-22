@@ -25,11 +25,14 @@ import { Rail } from './Rail';
 export function PhoneNavigation({
   phone,
   account,
+  importDocument,
   children,
 }: {
   /** The phone layout: the top bar and the drawer show. */
   phone: boolean;
   account: ReactNode;
+  /** Import, in the drawer. */
+  importDocument?: ReactNode;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -113,6 +116,7 @@ export function PhoneNavigation({
               onNavigate={() => {
                 close(false);
               }}
+              importDocument={importDocument}
               account={account}
             />
           </div>
