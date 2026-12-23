@@ -74,6 +74,13 @@
   resize: vertical;
 }
 
+/* Not ply's btn-group, which rounds only the outer corners, as for joined buttons. */
+.comment-composer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
 .comment-composer-actions button {
   min-height: 44px;
 }

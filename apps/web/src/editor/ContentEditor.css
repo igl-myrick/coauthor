@@ -220,6 +220,11 @@
   }
 }
 
+/* Unbroken under letters that hang below the line: a row of "g"s would show no underline. */
+.content-editor u {
+  text-decoration-skip-ink: none;
+}
+
 /* Comment highlights (comments design, 4.10c): decorations from `CommentHighlights`. */
 .content-editor .comment-highlight {
   background-color: var(--co-comment-highlight);

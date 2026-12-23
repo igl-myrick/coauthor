@@ -450,6 +450,53 @@ test.describe('one thread at a time (4.10f)', () => {
     await expect(page.locator('dialog.comments-sheet')).toBeFocused();
   });
 
+  for (const width of [1600, 1000]) {
+    test(`commenting far down a page ${width}px wide doesn't scroll away from the text`, async ({
+      page,
+    }) => {
+      const title = `Far ${randomBytes(3).toString('hex')}`;
+      await page.setViewportSize({ width, height: 800 });
+      await signIn(page, readUsers().ana);
+      await createDocument(page, title);
+      const editor = editorOf(page, title);
+      await editor.click();
+      for (let line = 1; line <= 40; line += 1) {
+        await page.keyboard.insertText(`Line ${line}`);
+        if (line < 40) await page.keyboard.press('Enter');
+      }
+      await page.keyboard.press('Shift+Home');
+      const before = await pageScroll(page);
+      expect(before).toBeGreaterThan(500);
+      const highest = await highestScrollDuring(page, async () => {
+        await page
+          .getByRole('toolbar', { name: 'Formatting' })
+          .getByRole('button', { name: 'Comment', exact: true })
+          .click();
+        await expect(page.getByRole('textbox', { name: 'Comment', exact: true })).toBeFocused();
+      });
+      expect(highest).toBeGreaterThan(before - 50);
+      const composer = page.locator('.comment-new');
+      await expect(composer.getByRole('textbox')).toBeInViewport({ ratio: 1 });
+
+      // Two buttons with room between them: each is rounded on both sides.
+      for (const name of ['Comment', 'Cancel']) {
+        const corners = await composer
+          .getByRole('button', { name, exact: true })
+          .evaluate((button) => {
+            const style = getComputedStyle(button);
+            return [
+              style.borderTopLeftRadius,
+              style.borderTopRightRadius,
+              style.borderBottomRightRadius,
+              style.borderBottomLeftRadius,
+            ];
+          });
+        expect(new Set(corners).size, name).toBe(1);
+        expect(corners[0]).not.toBe('0px');
+      }
+    });
+  }
+
   test('deleting a thread’s text says it moved to Lost; Undo brings it back', async ({ page }) => {
     const { ana } = readUsers();
     const title = `Lost ${randomBytes(3).toString('hex')}`;
