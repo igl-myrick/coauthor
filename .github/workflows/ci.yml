@@ -54,19 +54,38 @@ jobs:
       - run: pnpm lint
       - run: pnpm test
 
+      - name: Check that the e2e jobs cover every browser test
+        run: bash scripts/ci-e2e-coverage.sh
+
   # The end-to-end tests (task 2.5): Playwright drives `vite dev` against local Supabase and an
-  # in-process collab server. Runs in parallel with `check`, split over five machines, each with
-  # its own database. Every test runs once, on one of them. Playwright splits by number of tests,
-  # not time: with four, one machine got over twice as much as another.
+  # in-process collab server. Runs in parallel with `check`, split by browser over four
+  # machines, each with its own database. Chromium runs the most, so it gets two; Playwright
+  # splits it by number of tests. scripts/ci-e2e-coverage.sh reads the `args` lines.
   e2e:
-    name: e2e (${{ matrix.shard }} of 5)
+    name: e2e (${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       # The others finish, so one run shows every failure.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        include:
+          - name: chromium 1 of 2
+            id: chromium-1
+            browser: chromium
+            args: --project=chromium --shard=1/2
+          - name: chromium 2 of 2
+            id: chromium-2
+            browser: chromium
+            args: --project=chromium --shard=2/2
+          - name: firefox
+            id: firefox
+            browser: firefox
+            args: --project=firefox
+          - name: webkit, with phone
+            id: webkit
+            browser: webkit
+            args: --project=webkit --project=webkit-phone
     steps:
       # As in `check`.
       - name: Reserve the Supabase ports
@@ -89,7 +108,8 @@ jobs:
           bash scripts/ci-supabase-start.sh
           -x realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
 
-      # The installed Playwright version keys the browser cache, so an upgrade fetches new browsers.
+      # The browser and the installed Playwright version key the cache, so an upgrade fetches new
+      # browsers, and no job gets another's.
       - name: Read the Playwright version
         id: playwright
         run: echo "version=$(pnpm --filter @coauthor/web exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
@@ -98,18 +118,18 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ steps.playwright.outputs.version }}-${{ runner.os }}
+          key: playwright-${{ steps.playwright.outputs.version }}-${{ runner.os }}-${{ matrix.browser }}
 
-      - name: Install Playwright browsers
-        run: bash scripts/ci-playwright-install.sh chromium firefox webkit
+      - name: Install the browser
+        run: bash scripts/ci-playwright-install.sh ${{ matrix.browser }}
 
-      - run: pnpm test:e2e -- --shard=${{ matrix.shard }}/5
+      - run: pnpm test:e2e -- ${{ matrix.args }}
 
       - name: Upload the Playwright report
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-report-${{ matrix.shard }}
+          name: playwright-report-${{ matrix.id }}
           path: |
             apps/web/playwright-report
             apps/web/test-results
