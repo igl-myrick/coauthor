@@ -175,6 +175,8 @@ export function CommentsPanel({
       className="comments-sheet"
       label="Comments"
       onClose={onClose}
+      // A thread that leaves the list takes focus with it, and the text behind can't have it.
+      contentKey={`${String(arranged.open.length)}/${String(arranged.resolved.length)}`}
       initialFocus={(dialog) => dialog.querySelector<HTMLElement>('input, button')}
       returnFocus={() => returnFocusTo?.current ?? null}
     >

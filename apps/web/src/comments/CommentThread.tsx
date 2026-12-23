@@ -7,6 +7,7 @@ import type { AvatarPerson } from '../people/Avatar';
 import { CommentComposer } from './CommentComposer';
 import { CommentItem } from './CommentItem';
 import type { CommentRights } from './comment-rights';
+import { isOwnEscape } from './own-escape';
 import './CommentThread.css';
 
 /**
@@ -74,7 +75,7 @@ export function CommentThread({
       onClick={onSelect}
       onFocus={onSelect}
       onKeyDown={(event) => {
-        if (event.key !== 'Escape') return;
+        if (!isOwnEscape(event)) return;
         event.preventDefault();
         onLeave();
       }}

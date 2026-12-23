@@ -207,3 +207,36 @@ test('a reply of only spaces counts as empty: the field stays closed', () => {
   expect(screen.queryByRole('textbox', { name: 'Reply' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Reply…' })).toBeDefined();
 });
+
+test('Escape in a comment’s menu or its confirmation doesn’t leave the thread', () => {
+  const { onLeave } = setup();
+  const more = screen.getByRole('button', { name: 'More for this comment' });
+  fireEvent.click(more);
+  fireEvent.keyDown(screen.getByRole('menuitem', { name: 'Edit' }), { key: 'Escape' });
+  fireEvent.click(more);
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
+  const cancel = within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cancel' });
+  expect(fireEvent.keyDown(cancel, { key: 'Escape' })).toBe(true);
+  expect(onLeave).not.toHaveBeenCalled();
+  fireEvent.keyDown(more, { key: 'Escape' });
+  expect(onLeave).toHaveBeenCalledOnce();
+});
+
+test('saving or cancelling an edit returns focus to the comment’s menu button', () => {
+  const { rerender } = setup();
+  for (const [keys, text] of [
+    [{ key: 'Escape' }, 'Is this the word?'],
+    [{ key: 'Enter', ctrlKey: true }, 'Is that the word?'],
+  ] as const) {
+    fireEvent.click(screen.getByRole('button', { name: 'More for this comment' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Edit' }));
+    const edit = screen.getByRole('textbox', { name: 'Edit comment' });
+    fireEvent.change(edit, { target: { value: 'Is that the word?' } });
+    fireEvent.keyDown(edit, keys);
+    rerender();
+    expect(screen.getByText(text)).toBeDefined();
+    expect(document.activeElement).toBe(
+      screen.getByRole('button', { name: 'More for this comment' }),
+    );
+  }
+});

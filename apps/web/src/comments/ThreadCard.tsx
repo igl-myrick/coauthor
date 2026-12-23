@@ -1,5 +1,6 @@
 import type { Editor } from '@tiptap/react';
 import { useEffect, useRef, type ReactNode } from 'react';
+import { isOwnEscape } from './own-escape';
 import { setStyle, useBesideText } from './use-beside-text';
 import './ThreadCard.css';
 
@@ -62,7 +63,7 @@ export function ThreadCard({
       className="thread-card"
       onKeyDown={(event) => {
         // What is inside handles its own Escape first: a composer's clears its text.
-        if (event.key !== 'Escape' || event.defaultPrevented || holdsText) return;
+        if (!isOwnEscape(event) || holdsText) return;
         event.preventDefault();
         onClose('escape');
       }}

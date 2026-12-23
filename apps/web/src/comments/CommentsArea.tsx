@@ -1,4 +1,9 @@
-import { draftPlacement, threadPlacements, threadsAt } from '@coauthor/editor/comments';
+import {
+  draftPlacement,
+  threadPlacements,
+  threadsAt,
+  type Thread,
+} from '@coauthor/editor/comments';
 import type { Editor } from '@tiptap/react';
 import { memo, useEffect, useRef, type RefObject } from 'react';
 import { usePreferences } from '../preferences-store';
@@ -17,8 +22,25 @@ import { useThreadFocus } from './use-thread-focus';
 
 type Shared = Omit<ThreadsShared, 'selected' | 'onSelect' | 'onLeave'>;
 
-const highlightOf = (dom: HTMLElement, id: string) =>
-  dom.querySelector<HTMLElement>(`[data-thread-id="${CSS.escape(id)}"]`);
+/**
+ * Scrolls a thread's text into view. By where the text is, not by its highlight's thread ID:
+ * threads on the same words share one element, which names only one of them.
+ */
+function scrollToText(editor: Editor, id: string): void {
+  const place = threadPlacements(editor.state).get(id);
+  if (place?.status !== 'placed') return;
+  const { node, offset } = editor.view.domAtPos(place.from, 1);
+  const at = node.childNodes[offset] ?? node;
+  (at instanceof Element ? at : at.parentElement)?.scrollIntoView({ block: 'nearest' });
+}
+
+/** An edit of one of the thread's comments that would change it. */
+function hasChangedEdit(thread: Thread, drafts: Readonly<Record<string, string>>): boolean {
+  return thread.comments.some(({ id, body, deleted }) => {
+    const edit = drafts[`edit:${id}`];
+    return !deleted && edit !== undefined && edit.trim() !== body;
+  });
+}
 
 /**
  * Where the document's threads show (4.10f, "Where threads show"). By default one at a time: the
@@ -92,7 +114,8 @@ export const CommentsArea = memo(function CommentsArea({
   }, [showAll, layout, room, setComments]);
 
   const listed = [...arranged.open, ...arranged.detached, ...arranged.waiting].map(({ id }) => id);
-  const focus = useThreadFocus({ editor, listed });
+  const resolved = arranged.resolved.map(({ id }) => id);
+  const focus = useThreadFocus({ editor, listed, resolved });
 
   /**
    * Selects a thread from the page. One at a time, its card shows; with Show all threads, the
@@ -188,7 +211,8 @@ export const CommentsArea = memo(function CommentsArea({
     ...threadsShared,
     onSelect: (id) => {
       onSelect(id);
-      highlightOf(editor.view.dom, id)?.scrollIntoView({ block: 'nearest' });
+      // After a content error positions can't be trusted.
+      if (!contentError) scrollToText(editor, id);
     },
   };
   const drafts = useUiStore((state) => state.comments.drafts);
@@ -261,7 +285,10 @@ export const CommentsArea = memo(function CommentsArea({
         key={composer !== null ? 'composer' : thread?.id}
         editor={editor}
         at={where}
-        holdsText={(drafts[draftKey] ?? '').trim() !== ''}
+        holdsText={
+          (drafts[draftKey] ?? '').trim() !== '' ||
+          (thread !== undefined && hasChangedEdit(thread, drafts))
+        }
         onClose={(how) => {
           if (composer !== null) setComments({ composer: null });
           else onSelect(null);

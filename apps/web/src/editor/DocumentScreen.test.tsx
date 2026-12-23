@@ -21,7 +21,7 @@ import { createPreferencesStore, PreferencesStoreContext } from '../preferences-
 import { createUiStore, type UiStore } from '../ui-store';
 import { useState } from 'react';
 import type { Editor } from '@tiptap/react';
-import { createThread, readThreads } from '@coauthor/editor/comments';
+import { addReply, deleteComment, createThread, readThreads } from '@coauthor/editor/comments';
 import { within } from '@testing-library/react';
 
 vi.mock('./download-html', () => ({ downloadHtml: vi.fn() }));
@@ -969,6 +969,110 @@ describe('comments', () => {
       fireEvent.pointerDown(window.document.body);
       expect(card()).toBeNull();
       expect(selections).toEqual(['thread', null]);
+    });
+
+    /** Opens the card on "brave new", with a reply of this person's own in it. */
+    const openOwn = async () => {
+      const opened = await openCommented('editor', {
+        setUp: (other) => {
+          other.comment('Hello', 'other');
+        },
+      });
+      act(() => {
+        addReply(opened.lease.comments.session.doc, 'thread', {
+          id: 'mine',
+          authorId: userId,
+          body: 'My reply',
+        });
+      });
+      fireEvent.click(await highlightOn('brave new'));
+      const shown = card();
+      if (shown === null) throw new Error('no card');
+      return { ...opened, shown };
+    };
+    const openMenu = (shown: HTMLElement) => {
+      fireEvent.click(within(shown).getByRole('button', { name: 'More for this comment' }));
+    };
+    const clickOutside = () => {
+      fireEvent.pointerDown(screen.getByRole('button', { name: /^Comments,/ }));
+    };
+
+    test('Escape in a comment’s menu closes only the menu', async () => {
+      const { shown } = await openOwn();
+      openMenu(shown);
+      fireEvent.keyDown(screen.getByRole('menuitem', { name: 'Edit' }), { key: 'Escape' });
+      expect(screen.queryByRole('menu')).toBeNull();
+      expect(card()).toBe(shown);
+      expect(shown.contains(window.document.activeElement)).toBe(true);
+    });
+
+    test('Escape in "Delete this comment?" is left to the dialog', async () => {
+      const { shown } = await openOwn();
+      openMenu(shown);
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
+      const cancel = within(screen.getByRole('alertdialog')).getByRole('button', {
+        name: 'Cancel',
+      });
+      // Prevented, the browser wouldn't close the dialog.
+      expect(fireEvent.keyDown(cancel, { key: 'Escape' })).toBe(true);
+      expect(card()).toBe(shown);
+    });
+
+    test('a changed edit keeps the card open; an untouched one doesn’t', async () => {
+      const { shown } = await openOwn();
+      openMenu(shown);
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Edit' }));
+      const edit = within(shown).getByRole('textbox', { name: 'Edit comment' });
+      fireEvent.change(edit, { target: { value: 'My longer reply' } });
+      clickOutside();
+      expect(card()).toBe(shown);
+      fireEvent.change(edit, { target: { value: 'My reply' } });
+      clickOutside();
+      expect(card()).toBeNull();
+    });
+
+    test('an edit of a comment deleted elsewhere no longer keeps the card open', async () => {
+      const { shown, lease } = await openOwn();
+      openMenu(shown);
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Edit' }));
+      fireEvent.change(within(shown).getByRole('textbox', { name: 'Edit comment' }), {
+        target: { value: 'My longer reply' },
+      });
+      act(() => {
+        deleteComment(lease.comments.session.doc, 'thread', 'mine');
+      });
+      clickOutside();
+      expect(card()).toBeNull();
+    });
+
+    test('resolving the card’s thread leaves focus on the text', async () => {
+      const { shown, area } = await openOwn();
+      const resolve = within(shown).getByRole('button', { name: 'Resolve' });
+      act(() => {
+        resolve.focus();
+      });
+      fireEvent.click(resolve);
+      await waitFor(() => {
+        expect(card()).toBeNull();
+      });
+      expect(window.document.activeElement).toBe(area);
+    });
+
+    test('threads on the same words each scroll to them from the panel', async () => {
+      await openCommented('commenter', {
+        setUp: (other) => {
+          other.comment('brave new', 'second');
+        },
+      });
+      const scroll = vi.fn();
+      Element.prototype.scrollIntoView = scroll;
+      const panel = openPanel();
+      const highlight = await highlightOn('brave new');
+      for (const thread of within(panel).getAllByRole('article')) {
+        scroll.mockClear();
+        fireEvent.click(thread);
+        expect(scroll.mock.contexts).toContain(highlight);
+      }
     });
 
     test('a click on another highlight switches the card', async () => {
