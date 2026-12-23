@@ -19,6 +19,7 @@ import { createAppRouter } from './router';
 import { createWaitingLink, tabStorage } from './share-link/waiting-link';
 import { createSupabase, readSupabaseConfig } from './supabase';
 import { startSync } from './sync/start-sync';
+import { stopOnUpgrade } from './upgrade/stop-on-upgrade';
 
 const root = document.getElementById('root');
 if (root === null) {
@@ -42,6 +43,7 @@ const { content } = contentAuth;
 // Pushes the outbox and pulls changes while a user is signed in; null where Web Locks are
 // missing (plain-HTTP LAN testing), so the app runs there without syncing.
 const syncWorker = startSync(db, supabase);
+stopOnUpgrade(db, { syncWorker, contentAuth });
 const syncNow = () => {
   void syncWorker?.syncNow();
 };
@@ -89,6 +91,6 @@ startAuthSession(supabase, db, {
 
 createRoot(root).render(
   <StrictMode>
-    <App router={router} queryClient={createQueryClient()} />
+    <App router={router} queryClient={createQueryClient()} db={db} />
   </StrictMode>,
 );

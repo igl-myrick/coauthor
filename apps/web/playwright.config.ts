@@ -53,6 +53,7 @@ export default defineConfig({
         'copies.e2e.ts',
         'import-export.e2e.ts',
         'sync-tabs.e2e.ts',
+        'old-tabs.e2e.ts',
       ],
     },
     {
@@ -65,6 +66,7 @@ export default defineConfig({
         'read-only-focus.e2e.ts',
         'comments.e2e.ts',
         'sync-tabs.e2e.ts',
+        'old-tabs.e2e.ts',
       ],
     },
     // Compatibility with Safari's engine (maintainer, 2026-12-17). Playwright's WebKit is not
@@ -72,7 +74,12 @@ export default defineConfig({
     {
       name: 'webkit',
       use: { browserName: 'webkit' },
-      testMatch: ['comments.e2e.ts', 'read-only-focus.e2e.ts', 'sync-tabs.e2e.ts'],
+      testMatch: [
+        'comments.e2e.ts',
+        'read-only-focus.e2e.ts',
+        'sync-tabs.e2e.ts',
+        'old-tabs.e2e.ts',
+      ],
     },
     {
       name: 'webkit-phone',

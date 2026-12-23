@@ -1,0 +1,23 @@
+/* The whole window: the shell is gone. Spacing and type as `.full-page-state`. */
+.app-updated {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ply-space-sm);
+  box-sizing: border-box;
+  min-height: 100dvh;
+  padding: 4rem 1.25rem;
+  text-align: center;
+}
+
+.app-updated h1 {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+
+.app-updated p {
+  max-width: 32rem;
+  margin: 0 0 var(--ply-space-sm);
+}
