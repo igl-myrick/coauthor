@@ -250,6 +250,18 @@ and the task includes tests at the right layer:
 
 Run `pnpm test:e2e` when the task changes a flow covered by Playwright.
 
+### Writing tests that don't fail by chance
+
+- Wait for a result, never for a length of time. No fixed pauses (`waitForTimeout`) unless a comment explains why nothing on screen can be waited for.
+- Before waiting for something to disappear, wait for it, or what it belongs to, to appear. "Not there" is also true before it arrives.
+- After an action the rest of the test depends on, such as closing a dialog, check that it worked.
+- Don't check speed by the clock in the normal test run. The exception is a guard the maintainer approved, which compares against a baseline measured in the same run rather than a fixed time.
+- Run a new or changed browser test at least 10 times, alongside others, before calling it done.
+- A test that fails now and then is a possible bug. Find the cause, or report it as open. Never just rerun it until it passes.
+- Put steps that several browser tests share in `apps/web/e2e/app.ts`.
+
+### Reporting
+
 When finishing, report: what was built, which files changed, which tests were added, and any migration the maintainer needs to push.
 
 ## Scope: V1 vs V2

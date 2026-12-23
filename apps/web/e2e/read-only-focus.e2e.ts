@@ -60,23 +60,26 @@ async function tabInto(page: Page, editor: Locator) {
 
 /**
  * Puts someone who can edit at the start of the document. ProseMirror ignores a jump there just
- * after focus, so this repeats it until it has taken.
+ * after focus, and reads the browser's selection a moment later, so this repeats it until the
+ * editor's own selection is there.
  */
 async function goToStart(page: Page, editor: Locator) {
   await editor.click();
   await expect(async () => {
     await page.keyboard.press('Control+Home');
-    const start = await editor.evaluate((element) => {
-      const selection = document.getSelection();
-      return (
-        selection?.focusOffset === 0 &&
-        element.querySelector('p')?.contains(selection.focusNode) === true
-      );
-    });
-    expect(start).toBe(true);
-    await page.waitForTimeout(250);
+    await expect
+      .poll(
+        () =>
+          editor.evaluate((element) => {
+            const { editor: own } = element as HTMLElement & {
+              editor?: { state: { selection: { from: number; to: number } } };
+            };
+            return [own?.state.selection.from, own?.state.selection.to];
+          }),
+        { timeout: 1_000 },
+      )
+      .toEqual([1, 1]);
   }).toPass();
-  await page.keyboard.press('Control+Home');
 }
 
 /** The selected text. Word moves take in the space after a word in some browsers. */
@@ -232,7 +235,8 @@ test('the keyboard passes a rule, and End stays on its own line', async ({ brows
     await pageB.keyboard.press('Control+Home');
     const start = await topOf(caret);
     await pageB.keyboard.press('ArrowUp');
-    // ProseMirror reads the browser's selection a moment later.
+    // Time for a wrong move to land: ProseMirror reads the browser's selection a moment later, and
+    // what is checked next is that nothing moved.
     await pageB.waitForTimeout(250);
     await expect(caret).toHaveCount(1);
     expect(await topOf(caret)).toBe(start);
