@@ -14,9 +14,9 @@ import { createUiStore } from '../ui-store';
 import { fakeContentManager } from './fake-content';
 import { fakeSupabase } from './fake-supabase';
 
-/** A fresh local database with a unique name; delete it after the test. */
-export function testDatabase(): LocalDatabase {
-  return createLocalDatabase(`test-${uuidv7()}`);
+/** A local database, by default a fresh one with a unique name; delete it after the test. */
+export function testDatabase(name = `test-${uuidv7()}`): LocalDatabase {
+  return createLocalDatabase(name);
 }
 
 /** A `Storage` held in memory, so a test's store starts empty and leaves nothing behind. */
@@ -69,7 +69,16 @@ export function renderApp(db: LocalDatabase, path: string, supabase = fakeSupaba
     { history: createMemoryHistory({ initialEntries: [path] }) },
   );
   const uiStore = createUiStore();
-  render(<App router={router} queryClient={createQueryClient()} uiStore={uiStore} />);
+  const onReload = vi.fn<() => void>();
+  render(
+    <App
+      router={router}
+      queryClient={createQueryClient()}
+      db={db}
+      uiStore={uiStore}
+      onReload={onReload}
+    />,
+  );
   return {
     router,
     supabase,
@@ -81,5 +90,6 @@ export function renderApp(db: LocalDatabase, path: string, supabase = fakeSupaba
     syncNow,
     waitingLink,
     onSessionBack,
+    onReload,
   };
 }
