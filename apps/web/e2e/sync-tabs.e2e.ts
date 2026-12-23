@@ -2,9 +2,10 @@
 // takes over when it closes (spec §6.1). Unit tests cover this with a fake lock; these use the
 // browser's own.
 import { randomBytes } from 'node:crypto';
-import { expect, test, type Page, type Response } from '@playwright/test';
+import { createConfirmedUser, localProject } from '@coauthor/server/local-stack';
+import { expect, test, type Page, type Request, type Response } from '@playwright/test';
 import { createDocument, signIn } from './app';
-import { readUsers } from './users';
+import type { TestUser } from './users';
 
 // One metadata sync: the worker pulls on start, on focus and every 30 seconds.
 const ONE_SYNC = 45_000;
@@ -19,6 +20,20 @@ const newTitle = (name: string) => `${name} ${randomBytes(4).toString('hex')}`;
 const rowLink = (page: Page, title: string) =>
   page.getByRole('list', { name: 'All documents' }).getByRole('link', { name: title, exact: true });
 
+/**
+ * A user of this test's own. The other tests' users collect documents, and Playwright's WebKit on
+ * Windows takes about 15 ms to save or read each one, so a first sync could take over 10 seconds.
+ */
+async function newUser(): Promise<TestUser> {
+  const user = {
+    email: `e2e-${randomBytes(6).toString('hex')}@example.com`,
+    password: randomBytes(18).toString('base64url'),
+    displayName: 'Tabs E2E',
+  };
+  await createConfirmedUser(localProject(), user);
+  return user;
+}
+
 /** The sync requests this tab sends, by RPC name. The list grows as they go out. */
 function syncRequests(page: Page): string[] {
   const names: string[] = [];
@@ -31,14 +46,13 @@ function syncRequests(page: Page): string[] {
   return names;
 }
 
+/** Whether this request sends a change that names `title`. */
+const sends = (request: Request, title: string) =>
+  new URL(request.url()).pathname === PUSH && request.postData()?.includes(title) === true;
+
 /** The server's answer to this tab sending a change that names `title`. */
 function sent(page: Page, title: string, timeout: number): Promise<Response> {
-  return page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname === PUSH &&
-      response.request().postData()?.includes(title) === true,
-    { timeout },
-  );
+  return page.waitForResponse((response) => sends(response.request(), title), { timeout });
 }
 
 /** Waits until one tab holds the sync lock and one other waits for it. */
@@ -56,14 +70,14 @@ async function expectWaiting(page: Page): Promise<void> {
 
 test('another tab takes over when the syncing tab closes mid-send', async ({ browser }) => {
   test.setTimeout(150_000);
-  const { ana } = readUsers();
+  const user = await newUser();
   const [sentByFirst, takenOver] = [newTitle('First tab'), newTitle('Taken over')];
   const context = await browser.newContext();
   const otherDevice = await browser.newContext();
   try {
     // The first tab has the lock before the second opens.
     const first = await context.newPage();
-    await signIn(first, ana);
+    await signIn(first, user);
     const second = await context.newPage();
     const secondRequests = syncRequests(second);
     await second.goto('/');
@@ -77,11 +91,18 @@ test('another tab takes over when the syncing tab closes mid-send', async ({ bro
 
     // The first tab's next send never gets an answer. Anything still on its way for the first
     // document goes through.
-    let hold: () => void = () => undefined;
-    const held = new Promise<void>((resolve) => (hold = resolve));
     await first.route(`**${PUSH}`, async (route) => {
-      if (route.request().postData()?.includes(takenOver) === true) hold();
-      else await route.continue();
+      if (!sends(route.request(), takenOver)) await route.continue();
+    });
+    // Back to the list first: from a document's page, the title could be typed into that
+    // document's field just before the new one opens.
+    await second
+      .getByRole('navigation', { name: 'Main' })
+      .getByRole('link', { name: 'All documents', exact: true })
+      .click();
+    await expect(rowLink(second, sentByFirst)).toBeVisible();
+    const held = first.waitForRequest((request) => sends(request, takenOver), {
+      timeout: PROMPTLY,
     });
     await createDocument(second, takenOver);
     await held;
@@ -94,10 +115,51 @@ test('another tab takes over when the syncing tab closes mid-send', async ({ bro
 
     // The server has it: another device shows it.
     const device = await otherDevice.newPage();
-    await signIn(device, ana);
+    await signIn(device, user);
     await expect(rowLink(device, takenOver)).toBeVisible({ timeout: ONE_SYNC });
   } finally {
     await context.close();
     await otherDevice.close();
+  }
+});
+
+// Task 4.6 fixed this: the first pull could wait up to 30 seconds for the other tab's interval.
+// Supabase also announces a sign-in to the other tabs, which can start the same sync, so this
+// checks the result, not which of the two caused it. "a link opened in a second tab" in
+// share-links.e2e.ts covers the request between tabs on its own.
+test("signing in beside another tab doesn't wait for the interval", async ({ browser }) => {
+  test.setTimeout(150_000);
+  const user = await newUser();
+  const title = newTitle('First pull');
+  const otherDevice = await browser.newContext();
+  const context = await browser.newContext();
+  try {
+    // The user has a document, made on another device.
+    const device = await otherDevice.newPage();
+    await signIn(device, user);
+    const deviceSends = sent(device, title, ONE_SYNC);
+    await createDocument(device, title);
+    expect((await deviceSends).ok()).toBe(true);
+
+    // Two tabs, both signed out. The first has the lock.
+    const first = await context.newPage();
+    const firstRequests = syncRequests(first);
+    await first.goto('/');
+    await expect(first.getByLabel('Email')).toBeVisible();
+    const second = await context.newPage();
+    const secondRequests = syncRequests(second);
+    await second.goto('/');
+    // Until the form shows, the app is still redirecting, and signIn's own load can cut into that.
+    await expect(second.getByLabel('Email')).toBeVisible();
+    await expectWaiting(second);
+
+    await signIn(second, user);
+    await expect(rowLink(second, title)).toBeVisible({ timeout: PROMPTLY });
+    // The tab with the lock fetched it.
+    expect(firstRequests).toContain('pull_changes');
+    expect(secondRequests).toEqual([]);
+  } finally {
+    await otherDevice.close();
+    await context.close();
   }
 });
