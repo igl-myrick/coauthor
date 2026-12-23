@@ -6,6 +6,7 @@ import {
   recordMoves,
   TEXT_MOVES_FIELD,
   TextMoves,
+  type Budget,
   type Move,
   type TracedLetters,
 } from './text-moves';
@@ -37,6 +38,25 @@ function docWithChunks(...chunks: unknown[]): TextMoves {
   doc.getMap(TEXT_MOVES_FIELD).set('1', session);
   session.push(chunks);
   return new TextMoves(doc);
+}
+
+/**
+ * The steps `follow` takes with the budget it is given. Stops it with an error far past any
+ * limit: a loop that never ended would hold up the whole run.
+ */
+function stepsTaken(moves: TextMoves, follow: (budget: Budget) => void): number {
+  const { steps: given } = moves.newBudget();
+  let left = given;
+  follow({
+    get steps() {
+      return left;
+    },
+    set steps(steps) {
+      left = steps;
+      if (given - left > 5_000_000) throw new Error('nothing stops it');
+    },
+  });
+  return given - left;
 }
 
 const sessions = (doc: Y.Doc) => doc.getMap<Y.Array<Uint8Array>>(TEXT_MOVES_FIELD);
@@ -171,18 +191,23 @@ describe('reading', () => {
         [2, index, 1, 1, 1e9],
       ]).flat(),
     );
-    const started = performance.now();
-    const budget = moves.newBudget();
-    for (let thread = 0; thread < 200; thread++) moves.follow([run(1, thread, 1)], budget);
-    expect(performance.now() - started).toBeLessThan(1000);
+    const steps = stepsTaken(moves, (budget) => {
+      for (let thread = 0; thread < 200; thread++) moves.follow([run(1, thread, 1)], budget);
+    });
+    // It runs into the limit for all, 400,000, and stops soon after.
+    expect(steps).toBeGreaterThanOrEqual(400_000);
+    expect(steps).toBeLessThan(410_000);
   });
 
   it('stops following moves that never end', () => {
     // Each step leads one letter on, for a billion steps.
     const moves = docWith([1, 0, 1, 1, 1e9], [1, 0, 2, 0, 1e9], [2, 0, 1, 5, 1e9]);
-    const started = performance.now();
-    moves.follow([run(1, 0, 1)]);
-    expect(performance.now() - started).toBeLessThan(2000);
+    const steps = stepsTaken(moves, (budget) => {
+      moves.follow([run(1, 0, 1)], budget);
+    });
+    // It runs into the limit for one thread, 100,000, and stops soon after.
+    expect(steps).toBeGreaterThanOrEqual(100_000);
+    expect(steps).toBeLessThan(101_000);
   });
 
   it('stops hearing once destroyed', () => {
