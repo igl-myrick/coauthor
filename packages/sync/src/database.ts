@@ -30,6 +30,9 @@ export class LocalDatabase extends Dexie {
   /** Document content, managed through `@coauthor/editor/persistence` only. */
   declare readonly contents: Table<ContentRow, string>;
 
+  #upgradedElsewhere = false;
+  readonly #upgradeListeners = new Set<() => void>();
+
   constructor(name: string) {
     super(name, { addons: [contentAddon] });
     // `starred` and `archived` are not indexed: IndexedDB cannot index booleans (spec §5).
@@ -50,6 +53,57 @@ export class LocalDatabase extends Dexie {
     this.version(2)
       .stores({ rejectedChanges: 'mutationId, documentId' })
       .upgrade(clearOldConflicts);
+
+    // Once a newer app has upgraded the database, this one must not use it (old tabs design).
+    // Dexie would: it reopens a closed database on the next query, and opens a newer one.
+    const declared = this.verno;
+    // IndexedDB holds Dexie's version times ten, and Dexie may raise the last digit by itself.
+    const isUpgrade = (nativeVersion: number) => Math.floor(nativeVersion / 10) > declared;
+
+    // Open here when the newer app upgrades it. `newVersion` is null for a deletion.
+    this.on('versionchange', (event) => {
+      if (event.newVersion === null || !isUpgrade(event.newVersion)) return;
+      this.#closeForGood();
+      // Stops Dexie's own handler, which runs next and would turn reopening back on.
+      return false;
+    });
+    // Opened here after the newer app upgraded it. `true`: on every open.
+    this.on(
+      'ready',
+      () => {
+        if (!isUpgrade(this.backendDB().version)) return;
+        this.#closeForGood();
+        // Rejects the queries waiting for this open.
+        throw new Dexie.DatabaseClosedError('A newer version of the app upgraded the database');
+      },
+      true,
+    );
+  }
+
+  /**
+   * Whether a newer version of the app has upgraded this database. It is then closed for good:
+   * every query rejects with Dexie's `DatabaseClosedError`, and only a reload helps.
+   */
+  get upgradedElsewhere(): boolean {
+    return this.#upgradedElsewhere;
+  }
+
+  /**
+   * Calls `listener` once, when `upgradedElsewhere` becomes true and the database has closed.
+   * Returns the unsubscribe.
+   */
+  onUpgradedElsewhere(listener: () => void): () => void {
+    this.#upgradeListeners.add(listener);
+    return () => {
+      this.#upgradeListeners.delete(listener);
+    };
+  }
+
+  #closeForGood(): void {
+    if (this.#upgradedElsewhere) return;
+    this.#upgradedElsewhere = true;
+    this.close({ disableAutoOpen: true });
+    for (const listener of [...this.#upgradeListeners]) listener();
   }
 }
 
