@@ -8,7 +8,11 @@ export async function signIn(page: Page, user: TestUser): Promise<void> {
   await page.getByLabel('Email').fill(user.email);
   await page.getByLabel('Password').fill(user.password);
   await page.getByRole('button', { name: 'Sign in with email' }).click();
-  await expect(page.getByRole('heading', { level: 1, name: 'All documents' })).toBeVisible();
+  // Usually 2 s, but 4 s and more in Firefox with other tests running: the development build
+  // loads the list's files one by one.
+  await expect(page.getByRole('heading', { level: 1, name: 'All documents' })).toBeVisible({
+    timeout: 20_000,
+  });
 }
 
 /** Creates a document from the list and gives it a title, saved at once (leaving the field saves). */
@@ -91,6 +95,7 @@ export async function highestScrollDuring(
     });
   });
   await action();
+  // Time for a late jump to land: when there is none, nothing on screen says so.
   await page.waitForTimeout(300);
   return page.evaluate(() => (window as unknown as { highestScroll: number }).highestScroll);
 }

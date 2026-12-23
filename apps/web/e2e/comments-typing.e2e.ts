@@ -44,6 +44,7 @@ async function timeTyping(page: Page, paragraph: Locator): Promise<Times> {
     };
     document.addEventListener('keydown', keystrokes, true);
     Object.assign(window, {
+      timesPainted: () => times.painted.length,
       stopTiming: () => {
         document.removeEventListener('keydown', keystrokes, true);
         return times;
@@ -51,7 +52,12 @@ async function timeTyping(page: Page, paragraph: Locator): Promise<Times> {
     });
   });
   await page.keyboard.type('x'.repeat(KEYSTROKES), { delay: 50 });
-  await page.waitForTimeout(200);
+  // The last thing timed for each keystroke.
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as unknown as { timesPainted: () => number }).timesPainted()),
+    )
+    .toBe(KEYSTROKES);
   const times = await page.evaluate(() =>
     (window as unknown as { stopTiming: () => Times }).stopTiming(),
   );
