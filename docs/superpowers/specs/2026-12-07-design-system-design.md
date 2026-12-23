@@ -178,7 +178,7 @@ The eight names are fixed by slice plan §3.1. Each preset has a light-theme and
 
 ### 3.9 Motion
 
-- Rail collapse and expand: 160 ms width transition. Menus and dialogs: 120 ms fade. Nothing else animates.
+- Rail collapse and expand: 160 ms width transition. Menus and dialogs: 120 ms fade. A single thread's card: 150 ms fade and rise (threads design, 2026-12-17). The syncing icon spins and the read-only caret blinks. Nothing else animates.
 - ply's `prefers-reduced-motion` handling stays on; custom transitions use the same media query.
 
 ---

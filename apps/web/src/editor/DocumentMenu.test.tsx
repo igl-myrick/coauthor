@@ -141,3 +141,10 @@ test('Export as HTML exports and Print prints', () => {
   fireEvent.click(screen.getByRole('menuitem', { name: 'Print or save as PDF' }));
   expect(onPrint).toHaveBeenCalledTimes(1);
 });
+
+test('the icon-only button has a tooltip in the words of its name', () => {
+  renderMenu({ kind: 'ready' });
+  expect(screen.getByTitle('More actions for "Plan"').getAttribute('aria-label')).toBe(
+    'More actions for "Plan"',
+  );
+});

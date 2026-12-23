@@ -52,7 +52,9 @@ test('opens the share dialog', async () => {
   share.focus();
   fireEvent.click(share);
   await screen.findByRole('dialog', { name: 'Share "Notes"' });
-  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+  const close = screen.getByRole('button', { name: 'Close' });
+  expect(close.title).toBe('Close');
+  fireEvent.click(close);
   await waitFor(() => {
     expect(document.activeElement).toBe(share);
   });
@@ -64,6 +66,7 @@ test('icon-only on phones, still named Share', () => {
   const share = screen.getByRole('button', { name: 'Share' });
   expect(share.textContent).toBe('');
   expect(share.getAttribute('aria-label')).toBe('Share');
+  expect(share.title).toBe('Share');
 });
 
 test('icon-only on phones, named People for non-owners', () => {

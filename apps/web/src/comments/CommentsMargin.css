@@ -13,16 +13,6 @@
   inset-inline: 0;
 }
 
-.comments-margin-card {
-  transition: top 150ms ease-out;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .comments-margin-card {
-    transition: none;
-  }
-}
-
 .comments-off-page {
   display: flex;
   flex-direction: column;

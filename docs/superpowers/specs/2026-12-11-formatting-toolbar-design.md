@@ -93,7 +93,7 @@ Text color
 - The eight swatches are one radio group named "Text color" or "Highlight". Text swatches show an "A" in the preset's text value on the page color. Highlight swatches are filled with the preset's highlight value. Both use the `--co-*` variables, so they follow the theme.
 - The current color is checked. A highlight with no color is treated as yellow: the Yellow swatch is checked, the button shows yellow, and a content rule renders `mark:not([data-highlight-color])` with `--co-highlight-yellow`, so it falls under the same contrast check. Mod+Shift+H stays **(call, after the builder check)**. A custom color or an unknown preset checks no swatch. With a mixed selection, the color reported by `editor.getAttributes` (where the selection starts) is shown **(call)**.
 - "None" runs `unsetTextColor` or `unsetHighlight`.
-- "Custom…" is a native `<input type="color">`, starting at the current custom color, if any. The color is applied on its `change` event (when the picker closes), not on `input`, so dragging writes one change, not hundreds **(call)**.
+- "Custom…" is a native `<input type="color">`, starting at the color that shows now: a custom color, a preset's, or the page's own (2026-12-22; it started at black, and a color input says nothing when the color picked is the one it had, so picking black could do nothing). The color is applied on its `change` event (when the picker closes), not on `input`, so dragging writes one change, not hundreds **(call)**.
 - Choosing a swatch or None closes the popover and returns focus to the editor. Escape or an outside click closes it without a change and returns focus to its button.
 - On phones the popover is a bottom sheet, like `Menu` there **(call)**.
 

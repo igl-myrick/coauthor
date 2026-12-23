@@ -90,6 +90,22 @@ test('custom starts at the current custom color', () => {
   expect(screen.getByLabelText<HTMLInputElement>('Custom color').value).toBe('#123456');
 });
 
+// A color input says nothing when the color picked is the one it had: starting at black, picking
+// black would do nothing.
+test.each([
+  ['text', null, '--co-page-color', '#e2e4e9', '#e2e4e9'],
+  ['text', 'preset:blue', '--co-text-blue', '#8ab4f8', '#8ab4f8'],
+  ['highlight', null, '--co-page-bg', '#16181c', '#16181c'],
+  // As a production build shortens it.
+  ['highlight', null, '--co-page-bg', '#fff', '#ffffff'],
+  ['highlight', 'preset:teal', '--co-page-bg', '#16181c', '#16181c'],
+] as const)('custom for %s starts at the color %s shows as', (kind, current, name, css, hex) => {
+  document.documentElement.style.setProperty(name, css);
+  renderPicker(kind, current).open();
+  expect(screen.getByLabelText<HTMLInputElement>('Custom color').value).toBe(hex);
+  document.documentElement.style.removeProperty(name);
+});
+
 test('Escape closes without a change and focuses the button', () => {
   const { onPick, onClear, open, name } = renderPicker();
   open();

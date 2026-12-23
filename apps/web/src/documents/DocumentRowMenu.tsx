@@ -64,6 +64,7 @@ export function DocumentRowMenu({
   return (
     <Menu
       label={`More actions for "${displayTitle(item.title)}"`}
+      buttonTitle={`More actions for "${displayTitle(item.title)}"`}
       button={<Ellipsis size={18} strokeWidth={1.75} aria-hidden />}
       buttonClassName="btn btn-ghost btn-icon btn-sm"
       entries={entries}

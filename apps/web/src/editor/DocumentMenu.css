@@ -1,0 +1,5 @@
+/* The document header's "⋯" button: a touch target's size (design system §3.6). */
+.document-menu-button {
+  min-width: 44px;
+  min-height: 44px;
+}
