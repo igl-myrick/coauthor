@@ -104,7 +104,7 @@ describe('rejected changes', () => {
     ).toEqual([
       [
         'Couldn\'t rename this document to "Q4 plan, final".',
-        'You no longer have permission to edit it.',
+        'You can no longer edit this document.',
       ],
       ["Couldn't give someone you added the viewer role.", 'Only the owner can do that.'],
     ]);

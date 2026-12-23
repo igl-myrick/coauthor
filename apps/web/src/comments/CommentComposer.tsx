@@ -1,5 +1,5 @@
 import { MAX_BODY } from '@coauthor/editor/comments';
-import { useEffect, useId, useRef, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 import { useUiStore } from '../ui-store';
 
 /**
@@ -43,6 +43,19 @@ export function CommentComposer({
       if (text !== null && text.ownerDocument.activeElement === text) focusChange.current?.(true);
     };
   }, []);
+  // Not autoFocus, which scrolls to where it is before it is placed beside its text: the top of
+  // the page. It is brought into view once it is placed, which what holds it does as it is drawn.
+  const takesFocus = useRef(autoFocus);
+  useLayoutEffect(() => {
+    if (takesFocus.current) textRef.current?.focus({ preventScroll: true });
+  }, []);
+  useEffect(() => {
+    const text = textRef.current;
+    // jsdom has no scrollIntoView.
+    if (takesFocus.current && text !== null && 'scrollIntoView' in text) {
+      text.scrollIntoView({ block: 'nearest' });
+    }
+  }, []);
   const draft = useUiStore((state) => state.comments.drafts[draftKey] ?? '');
   const setDraft = useUiStore((state) => state.setDraft);
   const blank = draft.trim() === '';
@@ -85,14 +98,13 @@ export function CommentComposer({
         placeholder={placeholder}
         value={draft}
         ref={textRef}
-        autoFocus={autoFocus}
         onFocus={() => onFocusChange?.(false)}
         onChange={(event) => {
           setDraft(draftKey, event.target.value);
         }}
         onKeyDown={onKeyDown}
       />
-      <div className="btn-group comment-composer-actions">
+      <div className="comment-composer-actions">
         <button type="submit" className="btn btn-primary btn-sm" disabled={blank}>
           {submitLabel}
         </button>

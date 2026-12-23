@@ -96,6 +96,8 @@ test('someone else’s new thread never moves focus or scrolls', () => {
     reply.focus();
   });
   fireEvent.change(reply, { target: { value: 'Half' } });
+  // Opening their own reply may have scrolled to it.
+  scroll.mockClear();
   on.comment('Hello', 'b');
   rerender();
   expect(screen.getAllByRole('article')).toHaveLength(2);

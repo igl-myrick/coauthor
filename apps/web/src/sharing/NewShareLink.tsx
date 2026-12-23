@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { useCopied } from './use-copied';
 
 /** The link just created: the only time it can be copied, since the server keeps its hash. */
@@ -18,8 +18,8 @@ export function NewShareLink({
   const fieldRef = useRef<HTMLInputElement>(null);
 
   // Creating waited for the server: take focus only if it went with the form, never from
-  // where the owner has moved it.
-  useEffect(() => {
+  // where the owner has moved it. As the link shows, so focus is never on nothing in between.
+  useLayoutEffect(() => {
     const active = document.activeElement;
     if (active === null || active === document.body) copyRef.current?.focus();
   }, []);

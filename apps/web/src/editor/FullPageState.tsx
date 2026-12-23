@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { DocumentHeader } from './DocumentHeader';
 // `.document-screen` is the document screen's.
 import './DocumentScreen.css';
@@ -22,7 +22,8 @@ export function FullPageState({
   action: ReactNode;
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
+  // As it shows, not in an effect after it: focus is never on nothing in between.
+  useLayoutEffect(() => {
     const active = document.activeElement;
     if (active === null || active === document.body) headingRef.current?.focus();
   }, []);

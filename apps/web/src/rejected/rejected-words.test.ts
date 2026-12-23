@@ -58,7 +58,7 @@ test.each([
 });
 
 test.each([
-  ['rename, forbidden', rename('forbidden'), 'You no longer have permission to edit it.'],
+  ['rename, forbidden', rename('forbidden'), 'You can no longer edit this document.'],
   ['star, forbidden', star(true, 'forbidden'), 'You no longer have access to it.'],
   ['archive, forbidden', archive(true, 'forbidden'), 'You no longer have access to it.'],
   ['copies, forbidden', copies('forbidden'), 'Only the owner can do that.'],
@@ -92,7 +92,7 @@ test('a change that did two things says both', () => {
   expect(wordsFor(both, '')).toEqual([
     {
       what: 'Couldn\'t rename this document to "Q4 plan".',
-      why: 'You no longer have permission to edit it.',
+      why: 'You can no longer edit this document.',
     },
     {
       what: "Couldn't change whether others can copy this document.",

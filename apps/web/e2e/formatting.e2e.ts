@@ -1,7 +1,7 @@
 // The formatting toolbar in a real browser (task 4.2): formatting reaches the stored content
 // and survives a reload, preset colors render in the theme's value, and on a phone the bar
 // sits at the bottom while editing. jsdom can't lay out either.
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { createDocument, editorOf, signIn } from './app';
 import { readUsers } from './users';
 
@@ -105,6 +105,53 @@ test("a tap outside a phone panel's sheet only closes it", async ({ page }) => {
   // Formatting still applies to the selected word.
   await toolbar.getByRole('button', { name: 'Bold' }).click();
   await expect(editor.locator('strong')).toHaveText('world');
+});
+
+test('a custom color waits for Apply, and panel buttons are rounded on every corner', async ({
+  page,
+}) => {
+  await signIn(page, readUsers().ana);
+  await createDocument(page, 'Custom color');
+  const editor = editorOf(page, 'Custom color');
+  await editor.click();
+  await page.keyboard.type('words');
+  await page.keyboard.press('ControlOrMeta+a');
+  const toolbar = page.getByRole('toolbar', { name: 'Formatting' });
+  const colored = editor.locator('span[style*="color"]');
+  const expectRounded = async (button: Locator) => {
+    const corners = await button.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return [
+        style.borderTopLeftRadius,
+        style.borderTopRightRadius,
+        style.borderBottomRightRadius,
+        style.borderBottomLeftRadius,
+      ];
+    });
+    expect(new Set(corners).size).toBe(1);
+    expect(corners[0]).not.toBe('0px');
+  };
+
+  await toolbar.getByRole('button', { name: 'Text color' }).click();
+  const panel = page.getByRole('dialog', { name: 'Text color' });
+  await panel.getByLabel('Custom color').fill('#3366cc');
+  await expect(panel.getByRole('button', { name: 'Apply' })).toBeFocused();
+  for (const name of ['None', 'Cancel', 'Apply']) {
+    await expectRounded(panel.getByRole('button', { name }));
+  }
+  await panel.getByRole('button', { name: 'Cancel' }).click();
+  await expect(panel).toHaveCount(0);
+  await expect(colored).toHaveCount(0);
+
+  await toolbar.getByRole('button', { name: 'Text color' }).click();
+  await panel.getByLabel('Custom color').fill('#3366cc');
+  await panel.getByRole('button', { name: 'Apply' }).click();
+  await expect(colored).toHaveText('words');
+
+  await toolbar.getByRole('button', { name: 'Link' }).click();
+  await expectRounded(
+    page.getByRole('dialog', { name: 'Link' }).getByRole('button', { name: 'Apply' }),
+  );
 });
 
 test('turning a phone upright keeps an open panel over its backdrop', async ({ page }) => {

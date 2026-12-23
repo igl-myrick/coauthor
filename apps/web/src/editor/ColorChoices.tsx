@@ -11,19 +11,26 @@ import { shownColor } from './shown-color';
 
 const capitalized = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
 
-/** What a color picker's panel holds: the presets, None, and a custom color. */
+/**
+ * What a color picker's panel holds: the presets, None, and a custom color. A preset or None
+ * applies at once; a custom color waits for Apply, since the browser's color window has no button
+ * of its own that says it is done (maintainer, 2026-12-22).
+ */
 export function ColorChoices({
   kind,
   label,
   current,
   onPick,
   onClear,
+  onCancel,
 }: {
   kind: 'text' | 'highlight';
   label: string;
   current: StoredColor | null;
   onPick: (color: StoredColor) => void;
   onClear: () => void;
+  /** Closes the panel with nothing changed. */
+  onCancel: () => void;
 }) {
   const parsed = parseStoredColor(current);
   const checked: PresetColor | null =
@@ -36,30 +43,37 @@ export function ColorChoices({
   // The input says nothing when the color picked is the one it had, so it has the one that shows:
   // starting at black, picking black would do nothing.
   const [customStart] = useState(() => shownColor(kind, current));
-  // The latest callback, for the native listener below.
-  const onPickRef = useRef(onPick);
+  const [picking, setPicking] = useState(false);
+  /** How many times the browser's color window has closed on a new color. */
+  const [picks, setPicks] = useState(0);
+  const applyRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    onPickRef.current = onPick;
-  }, [onPick]);
+    if (picks > 0) applyRef.current?.focus();
+  }, [picks]);
 
   useEffect(() => {
     swatchRefs.current[focused]?.focus();
   }, [focused]);
 
-  // Only `change` (the picker closed), never `input`: dragging would write hundreds of
-  // changes. React's onChange fires on every input, so this listens natively.
+  // `change` is the color window closing. React's onChange fires on every `input` too, while a
+  // color is being dragged to, so this listens natively.
   useEffect(() => {
     const input = customRef.current;
     if (input === null) return;
     const onChange = () => {
-      const color = toStoredColor(input.value.toLowerCase());
-      if (color !== null) onPickRef.current(color);
+      setPicking(true);
+      setPicks((count) => count + 1);
     };
     input.addEventListener('change', onChange);
     return () => {
       input.removeEventListener('change', onChange);
     };
   }, []);
+
+  const apply = () => {
+    const color = toStoredColor(customRef.current?.value.toLowerCase() ?? '');
+    if (color !== null) onPick(color);
+  };
 
   const onSwatchKeyDown = (event: KeyboardEvent, index: number) => {
     const count = PRESET_COLORS.length;
@@ -120,9 +134,22 @@ export function ColorChoices({
             type="color"
             aria-label="Custom color"
             defaultValue={customStart}
+            onInput={() => {
+              setPicking(true);
+            }}
           />
         </label>
       </div>
+      {picking && (
+        <div className="color-choices-actions">
+          <button type="button" className="btn btn-ghost" onClick={onCancel}>
+            Cancel
+          </button>
+          <button ref={applyRef} type="button" className="btn btn-primary" onClick={apply}>
+            Apply
+          </button>
+        </div>
+      )}
     </div>
   );
 }

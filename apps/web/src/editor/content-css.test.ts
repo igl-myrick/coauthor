@@ -40,3 +40,9 @@ test('list indentation follows each item', () => {
   const tasks = /\n\.content-editor ul\[data-type='taskList'\] > li\s*\{([^}]*)\}/.exec(css)?.[1];
   expect(tasks).toMatch(/margin-inline-start:\s*0/);
 });
+
+test('underlined text is underlined under letters that hang below the line too', () => {
+  // Broken there, as browsers do by default, a row of "g"s has no underline at all.
+  const rule = /\n\.content-editor u\s*\{([^}]*)\}/.exec(css)?.[1];
+  expect(rule).toMatch(/text-decoration-skip-ink:\s*none/);
+});

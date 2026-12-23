@@ -147,7 +147,7 @@ Both open the same dialog. The wording throughout is **(call)**.
 Changes not saved to "Q4 plan"                     ✕
 
 • Couldn't rename this document to "Q4 plan, final".
-  You no longer have permission to edit it.
+  You can no longer edit this document.
 
 • Couldn't give Ben Ito the commenter role.
   Only the owner can do that.
@@ -210,7 +210,7 @@ An update that set both fields is two lines. An empty title reads `Untitled docu
 
 | Reason       | Words                                                                                                                                                                     |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `forbidden`  | Rename: `You no longer have permission to edit it.` Star and archive: `You no longer have access to it.` Anything else: `Only the owner can do that.`                     |
+| `forbidden`  | Rename: `You can no longer edit this document.` Star and archive: `You no longer have access to it.` Anything else: `Only the owner can do that.`                         |
 | `trashed`    | `It was in Trash.`                                                                                                                                                        |
 | `owner_rule` | Leave: `You own it. Make someone else the owner first.` Role or revoke: `They own this document.` Anything else: `Its owner had already changed.`                         |
 | `invalid`    | Purge: `It was no longer in Trash.` Transfer: `They no longer had access.` Role: `Their account no longer exists.` Anything else: `The server didn't accept this change.` |

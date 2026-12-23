@@ -266,6 +266,8 @@ test.each(['panel', 'sheet'] as const)(
       reply.focus();
     });
     fireEvent.change(reply, { target: { value: 'Half' } });
+    // Opening their own reply may have scrolled to it.
+    scroll.mockClear();
     region.arrive();
     expect(quotes(screen.getByRole('complementary', { name: 'Comments' }))).toContain(
       ' on “new text”',

@@ -69,7 +69,14 @@
   gap: var(--ply-space-sm);
 }
 
+.color-choices-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--ply-space-sm);
+}
+
 .color-choices-row > button,
+.color-choices-actions > button,
 .color-custom {
   min-height: 44px;
 }

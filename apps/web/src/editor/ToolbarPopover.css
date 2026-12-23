@@ -39,6 +39,13 @@
   padding-bottom: max(var(--ply-space-sm), env(safe-area-inset-bottom));
 }
 
+/* The panel is inside its toolbar group, whose joined buttons ply squares off: these aren't
+   among them. */
+.toolbar-group .toolbar-popover .btn.btn {
+  margin-right: 0;
+  border-radius: var(--ply-btn-border-radius);
+}
+
 @keyframes toolbar-popover-fade {
   from {
     opacity: 0;
