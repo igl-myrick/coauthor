@@ -33,7 +33,7 @@ Only one tab per origin syncs metadata, and another takes over when it closes (s
 `apps/web/e2e/sync-tabs.e2e.ts`, two tests:
 
 1. **Another tab takes over.** Two tabs of one signed-in browser; the first holds the lock and the second waits for it. A document created in the second is sent by the first. The first's next send is held unanswered and the tab is closed. The second sends that change within 10 seconds, and a separate browser context that signs in shows the document.
-2. **First pull after sign-in.** Two tabs on the sign-in page; the first holds the lock. Signing in in the second shows a document that already existed within 10 seconds.
+2. **First pull after sign-in.** Two tabs on the sign-in page; the first holds the lock. The first tab's 30-second timer is off, so only the sign-in can start its sync. Signing in in the second shows a document that already existed within 10 seconds.
 
 Which tab holds the lock is read from the browser with `navigator.locks.query()`.
 
@@ -44,5 +44,5 @@ Which tab holds the lock is read from the browser with `navigator.locks.query()`
 ## Done when
 
 - Both tests pass 10 times in each browser alongside other test files.
-- The first test fails with the lock broken on purpose, and with the takeover broken on purpose.
+- The first test fails with the lock broken on purpose, and with the takeover broken on purpose. The second fails when signing in no longer asks for a sync.
 - The definition of done in `CLAUDE.md` passes, and 5.1's row in the slice plan says so.

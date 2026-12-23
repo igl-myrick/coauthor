@@ -57,6 +57,18 @@ function sent(page: Page, title: string, timeout: number): Promise<Response> {
   return page.waitForResponse((response) => sends(response.request(), title), { timeout });
 }
 
+/**
+ * Turns off this tab's slow timers, the worker's 30-second interval among them, so a sync in it
+ * can only come from something asking for one. Call it before the page loads.
+ */
+async function withoutInterval(page: Page): Promise<void> {
+  await page.addInitScript((slow) => {
+    const original = window.setInterval.bind(window);
+    window.setInterval = ((handler: TimerHandler, delay?: number, ...args: unknown[]) =>
+      (delay ?? 0) >= slow ? 0 : original(handler, delay, ...args)) as typeof window.setInterval;
+  }, PROMPTLY);
+}
+
 /** Waits until one tab holds the sync lock and one other waits for it. */
 async function expectWaiting(page: Page): Promise<void> {
   await expect
@@ -144,8 +156,10 @@ test("signing in beside another tab doesn't wait for the interval", async ({ bro
     await createDocument(device, title);
     expect((await deviceSends).ok()).toBe(true);
 
-    // Two tabs, both signed out. The first has the lock.
+    // Two tabs, both signed out. The first has the lock, and won't sync unless asked: on a slow
+    // run, its interval could bring the document and hide a sign-in that no longer asks.
     const first = await context.newPage();
+    await withoutInterval(first);
     const firstRequests = syncRequests(first);
     await first.goto('/');
     await expect(first.getByLabel('Email')).toBeVisible({ timeout: FIRST_LOAD });
