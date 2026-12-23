@@ -248,7 +248,7 @@ and the task includes tests at the right layer:
 | Migrations, RLS policies, RPC functions           | Integration tests against local Supabase (`supabase start`)                                                                      |
 | User-visible offline or multi-user flows          | Playwright (offline via `context.setOffline`, collaboration via two browser contexts, desktop via Playwright's Electron support) |
 
-Run `pnpm test:e2e` when the task changes a flow covered by Playwright.
+When the task changes a flow covered by Playwright, run the browser tests that cover it (`pnpm --filter @coauthor/web exec playwright test <file>`). CI runs all of them on every pull request, and all must pass before it merges.
 
 ### Writing tests that don't fail by chance
 

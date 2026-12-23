@@ -1,6 +1,11 @@
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 import { afterEach, beforeEach } from 'vitest';
 import { installMatchMedia } from './match-media';
+
+// How long `findBy…` and `waitFor` wait: 1 second by default, which a file's first render can
+// pass on a busy computer (926 ms in a full run). Only a failing test waits this long, and it
+// stays under Vitest's 5-second limit for a test, so the failure still says what was missing.
+configure({ asyncUtilTimeout: 3000 });
 
 // fake-indexeddb copies what it stores with Node's structuredClone, whose typed arrays belong to
 // Node's realm, not jsdom's. Dexie's cache then fails to recognize them and copies each into an
