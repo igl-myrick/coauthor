@@ -51,7 +51,7 @@ test('every "⋯" button is at least 44 px each way, at every size (§3.6)', () 
   );
   for (const button of [
     'comment-item-menu',
-    'document-menu-button',
+    'document-menu-button::after',
     'item-row-menu .btn-icon::after',
     'share-dialog-invite-more',
     'share-dialog-link-more',

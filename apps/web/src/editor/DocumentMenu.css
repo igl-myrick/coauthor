@@ -1,5 +1,15 @@
-/* The document header's "⋯" button: a touch target's size (design system §3.6). */
 .document-menu-button {
-  min-width: 44px;
-  min-height: 44px;
+  position: relative;
+}
+
+/* The button's touch target, larger than what shows (design system §3.6), so a phone's title keeps
+   the room. The 7px on each side is within the header's gap and padding (DocumentHeader.css). */
+.document-menu-button::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 44px;
+  height: 44px;
+  transform: translate(-50%, -50%);
 }
