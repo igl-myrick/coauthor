@@ -64,6 +64,7 @@ For pasted black, the maintainer picked option A over dropping all near-black co
 ### Toolbar
 
 - A `role="toolbar"` with `aria-label="Formatting"` and roving focus (arrow keys move between controls, Tab leaves the bar) **(call)**. Groups, in order: paragraph style · bold, italic, underline · text color, highlight · bulleted list, numbered list · link · More.
+- Tools that change whole lines (paragraph style, lists, checklist, blockquote, code block, indenting), by button or shortcut, leave out a line the selection only touches: one it ends at the very start of, or starts at the very end of. Their buttons show the state of the same lines. **(maintainer, 2026-12-22; such a line was changed too, though nothing in it looked selected)** An empty line the selection starts on counts **(call)**.
 - It renders between the banners and the page, centered to the page's width. On desktop and tablet it is sticky under the document header, so it stays in reach in a long document **(call)**.
 - Each button runs its command with focus back in the editor (`chain().focus()…`), so the selection is kept and typing continues.
 - Tooltips use the button's words. Shortcuts are announced with `aria-keyshortcuts`, not added to the name **(call)**.
