@@ -3,7 +3,7 @@ import { uuidv7 } from '@coauthor/shared';
 import { bindUser, createDocument, type LocalDatabase } from '@coauthor/sync';
 import { act, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { openNative } from '../test/open-native';
+import { nextVersion, openNative } from '../test/open-native';
 import { renderApp, testDatabase } from '../test/render-app';
 
 const HEADING = { level: 1, name: 'coauthor has been updated' };
@@ -24,7 +24,7 @@ afterEach(async () => {
 
 async function upgrade() {
   await act(async () => {
-    newer = await openNative(db.name, 30);
+    newer = await openNative(db.name, nextVersion(db));
   });
 }
 
@@ -62,7 +62,7 @@ test('it replaces an open dialog too', async () => {
 
 test('an app loaded after the upgrade shows it at once', async () => {
   db.close();
-  (await openNative(db.name, 30)).close();
+  (await openNative(db.name, nextVersion(db))).close();
   // The old app, loaded again: a new connection to the same database.
   db = testDatabase(db.name);
 

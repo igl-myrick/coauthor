@@ -35,6 +35,9 @@ export class LocalDatabase extends Dexie {
 
   constructor(name: string) {
     super(name, { addons: [contentAddon] });
+    // Before a version removes a table or an index: an older app opened after the upgrade makes
+    // Dexie put it back, just before that app is shut out (below). Newer apps still work, but
+    // can't count on it being gone.
     // `starred` and `archived` are not indexed: IndexedDB cannot index booleans (spec §5).
     // Document content lives here too, so clearing it can join the transaction that removes
     // a document's metadata (ADR 0005). `CONTENT_STORES` adds the content table, and `y-dexie`
@@ -56,9 +59,9 @@ export class LocalDatabase extends Dexie {
 
     // Once a newer app has upgraded the database, this one must not use it (old tabs design).
     // Dexie would: it reopens a closed database on the next query, and opens a newer one.
-    const declared = this.verno;
     // IndexedDB holds Dexie's version times ten, and Dexie may raise the last digit by itself.
-    const isUpgrade = (nativeVersion: number) => Math.floor(nativeVersion / 10) > declared;
+    // `verno`, the app's own version, is read when asked, so a block added later counts.
+    const isUpgrade = (nativeVersion: number) => Math.floor(nativeVersion / 10) > this.verno;
 
     // Open here when the newer app upgrades it. `newVersion` is null for a deletion.
     this.on('versionchange', (event) => {

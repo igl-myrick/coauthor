@@ -17,20 +17,23 @@ const syncLocksHeld = (page: Page) =>
 
 /** Upgrades the local database, as a newer app's tab would when it opens. */
 const upgradeDatabase = (page: Page) =>
-  page.evaluate(
-    () =>
-      new Promise<void>((resolve, reject) => {
-        // Dexie version 3, in IndexedDB's numbers.
-        const request = indexedDB.open('coauthor', 30);
+  page.evaluate(async () => {
+    /** Opens and closes the database; returns its version. */
+    const open = (version?: number) =>
+      new Promise<number>((resolve, reject) => {
+        const request = indexedDB.open('coauthor', version);
         request.onsuccess = () => {
+          const opened = request.result.version;
           request.result.close();
-          resolve();
+          resolve(opened);
         };
         request.onerror = () => {
-          reject(request.error ?? new Error('The upgrade failed'));
+          reject(request.error ?? new Error('Opening the database failed'));
         };
-      }),
-  );
+      });
+    // The next Dexie version, in IndexedDB's numbers.
+    await open((await open()) + 10);
+  });
 
 test('a tab open while a newer app upgrades the database asks for a reload', async ({
   context,
