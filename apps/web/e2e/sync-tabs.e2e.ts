@@ -11,6 +11,8 @@ import type { TestUser } from './users';
 const ONE_SYNC = 45_000;
 // Well under the 30-second interval.
 const PROMPTLY = 10_000;
+// A page's first load, as in signIn: the development build loads its files one by one.
+const FIRST_LOAD = 20_000;
 const SYNC_LOCK = 'coauthor-sync:coauthor';
 const PUSH = '/rest/v1/rpc/apply_mutations';
 const PULL = '/rest/v1/rpc/pull_changes';
@@ -83,8 +85,9 @@ test('another tab takes over when the syncing tab closes mid-send', async ({ bro
     await second.goto('/');
     await expectWaiting(second);
 
-    // The first tab sends what the second writes.
-    const firstSends = sent(first, sentByFirst, PROMPTLY);
+    // The first tab sends what the second writes. Which tab matters here, not how soon: the wait
+    // includes opening the document's page.
+    const firstSends = sent(first, sentByFirst, ONE_SYNC);
     await createDocument(second, sentByFirst);
     expect((await firstSends).ok()).toBe(true);
     expect(secondRequests).toEqual([]);
@@ -102,7 +105,7 @@ test('another tab takes over when the syncing tab closes mid-send', async ({ bro
       .click();
     await expect(rowLink(second, sentByFirst)).toBeVisible();
     const held = first.waitForRequest((request) => sends(request, takenOver), {
-      timeout: PROMPTLY,
+      timeout: ONE_SYNC,
     });
     await createDocument(second, takenOver);
     await held;
@@ -145,12 +148,12 @@ test("signing in beside another tab doesn't wait for the interval", async ({ bro
     const first = await context.newPage();
     const firstRequests = syncRequests(first);
     await first.goto('/');
-    await expect(first.getByLabel('Email')).toBeVisible();
+    await expect(first.getByLabel('Email')).toBeVisible({ timeout: FIRST_LOAD });
     const second = await context.newPage();
     const secondRequests = syncRequests(second);
     await second.goto('/');
     // Until the form shows, the app is still redirecting, and signIn's own load can cut into that.
-    await expect(second.getByLabel('Email')).toBeVisible();
+    await expect(second.getByLabel('Email')).toBeVisible({ timeout: FIRST_LOAD });
     await expectWaiting(second);
 
     await signIn(second, user);
