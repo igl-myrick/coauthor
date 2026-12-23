@@ -144,7 +144,7 @@ test('a rename by someone who became a viewer is explained', async ({ browser })
     await expect(
       dialog.getByText(`Couldn't rename this document to "${title} final".`),
     ).toBeVisible();
-    await expect(dialog.getByText('You no longer have permission to edit it.')).toBeVisible();
+    await expect(dialog.getByText('You can no longer edit this document.')).toBeVisible();
     await expect(dialog.getByRole('button', { name: 'Dismiss' })).toBeFocused();
     // Everything fits, so there is nothing to scroll and no extra stop for Tab.
     await expect(dialog.getByRole('region')).toHaveCount(0);

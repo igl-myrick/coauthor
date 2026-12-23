@@ -29,7 +29,7 @@ export function wordsFor(change: RejectedChange, name: string): RejectedWords[] 
           ? []
           : [
               words(`Couldn't rename this document to "${displayTitle(title)}".`, {
-                forbidden: 'You no longer have permission to edit it.',
+                forbidden: 'You can no longer edit this document.',
               }),
             ]),
         ...(allowCopies === undefined
