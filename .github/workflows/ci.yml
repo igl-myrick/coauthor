@@ -55,10 +55,18 @@ jobs:
       - run: pnpm test
 
   # The end-to-end tests (task 2.5): Playwright drives `vite dev` against local Supabase and an
-  # in-process collab server. Runs in parallel with `check`.
+  # in-process collab server. Runs in parallel with `check`, split over five machines, each with
+  # its own database. Every test runs once, on one of them. Playwright splits by number of tests,
+  # not time: with four, one machine got over twice as much as another.
   e2e:
+    name: e2e (${{ matrix.shard }} of 5)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      # The others finish, so one run shows every failure.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
     steps:
       # As in `check`.
       - name: Reserve the Supabase ports
@@ -95,13 +103,13 @@ jobs:
       - name: Install Playwright browsers
         run: bash scripts/ci-playwright-install.sh chromium firefox webkit
 
-      - run: pnpm test:e2e
+      - run: pnpm test:e2e -- --shard=${{ matrix.shard }}/5
 
       - name: Upload the Playwright report
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           path: |
             apps/web/playwright-report
             apps/web/test-results
