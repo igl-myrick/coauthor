@@ -1,5 +1,5 @@
 // Steps a person takes in the app, found by role and accessible name.
-import { expect, type BrowserContext, type Page } from '@playwright/test';
+import { expect, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import type { TestUser } from './users';
 
 /** Signs in through the local-only email form and waits for the document list. */
@@ -20,6 +20,49 @@ export async function createDocument(page: Page, title: string): Promise<void> {
   const field = page.getByRole('textbox', { name: 'Title', exact: true });
   await field.fill(title);
   await field.press('Tab');
+}
+
+// One metadata sync: the worker pulls on start, on focus and every 30 seconds.
+const ONE_SYNC = 45_000;
+
+/**
+ * Adds someone to the open document in the share dialog, and waits until the server has it. The
+ * dialog stays open. Their row is waited for first: until it shows, nothing says "Waiting to
+ * sync", which would pass for synced, and the dialog is still changing size, so a click in it can
+ * miss.
+ */
+export async function addToDocument(
+  page: Page,
+  title: string,
+  person: TestUser,
+  role: 'viewer' | 'commenter' | 'editor',
+): Promise<Locator> {
+  await page.getByRole('button', { name: 'Share', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: `Share "${title}"` });
+  await dialog.getByRole('searchbox', { name: 'Add people' }).fill(person.email);
+  await dialog
+    .getByRole('list', { name: 'Search results' })
+    .getByRole('button', { name: `Add ${person.displayName}` })
+    .click();
+  await page.getByRole('menuitem', { name: `Add as ${role}` }).click();
+  const row = dialog
+    .getByRole('list', { name: 'People with access' })
+    .getByRole('listitem')
+    .filter({ hasText: person.displayName });
+  await expect(row).toBeVisible();
+  await expect(row.getByText('Waiting to sync')).toHaveCount(0, { timeout: ONE_SYNC });
+  return dialog;
+}
+
+/** Closes the share dialog, and checks it has: left open, it would block every later click. */
+export async function closeShareDialog(dialog: Locator): Promise<void> {
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(dialog).toHaveCount(0);
+}
+
+/** Shares the open document with someone, waits until the server has it, and closes the dialog. */
+export async function shareWith(...share: Parameters<typeof addToDocument>): Promise<void> {
+  await closeShareDialog(await addToDocument(...share));
 }
 
 /** The document's page: the editor, named by the document's title. */

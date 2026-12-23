@@ -3,7 +3,7 @@
 // discarded.
 import { randomBytes } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
-import { createDocument, editorOf, signIn } from './app';
+import { addToDocument, createDocument, editorOf, signIn } from './app';
 import { readUsers } from './users';
 
 // One metadata sync: the worker pulls on start, on focus and every 30 seconds.
@@ -95,20 +95,12 @@ test('a rename by someone who became a viewer is explained', async ({ browser })
     await signIn(pageA, ana);
     await createDocument(pageA, title);
     await expect(editorOf(pageA, title)).toBeVisible();
-    await pageA.getByRole('button', { name: 'Share', exact: true }).click();
-    const share = pageA.getByRole('dialog', { name: `Share "${title}"` });
-    await share.getByRole('searchbox', { name: 'Add people' }).fill(ben.email);
-    await share
-      .getByRole('list', { name: 'Search results' })
-      .getByRole('button', { name: `Add ${ben.displayName}` })
-      .click();
-    await pageA.getByRole('menuitem', { name: 'Add as editor' }).click();
+    const share = await addToDocument(pageA, title, ben, 'editor');
     const role = share.getByRole('button', { name: `Role for ${ben.displayName}` });
     const waiting = share
       .getByRole('list', { name: 'People with access' })
       .getByText('Waiting to sync');
     await expect(role).toHaveText('Editor');
-    await expect(waiting).toHaveCount(0, { timeout: ONE_SYNC });
 
     await signIn(pageB, ben);
     await rowLink(pageB, title).click({ timeout: ONE_SYNC });

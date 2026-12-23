@@ -2,28 +2,12 @@
 // doesn't): where focus lands when a confirmation or the share dialog closes, and that Escape
 // in a confirmation closes only the confirmation. Then B leaves a document A shared.
 import { randomBytes } from 'node:crypto';
-import { expect, test, type Page } from '@playwright/test';
-import { createDocument, editorOf, signIn } from './app';
+import { expect, test } from '@playwright/test';
+import { addToDocument, closeShareDialog, createDocument, editorOf, signIn } from './app';
 import { readUsers } from './users';
 
 // One metadata sync: the worker pulls on start, on focus and every 30 seconds.
 const ONE_SYNC = 45_000;
-
-/** Shares the open document with `email` as an editor and waits until the grant has synced. */
-async function shareWith(page: Page, title: string, email: string, name: string) {
-  await page.getByRole('button', { name: 'Share', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: `Share "${title}"` });
-  await dialog.getByRole('searchbox', { name: 'Add people' }).fill(email);
-  await dialog
-    .getByRole('list', { name: 'Search results' })
-    .getByRole('button', { name: `Add ${name}` })
-    .click();
-  await page.getByRole('menuitem', { name: 'Add as editor' }).click();
-  const withAccess = dialog.getByRole('list', { name: 'People with access' });
-  await expect(withAccess.getByRole('listitem').filter({ hasText: name })).toContainText(name);
-  await expect(withAccess.getByText('Waiting to sync')).toHaveCount(0, { timeout: ONE_SYNC });
-  return dialog;
-}
 
 test('focus returns to what opened a confirmation, and to Share when the dialog closes', async ({
   page,
@@ -33,7 +17,7 @@ test('focus returns to what opened a confirmation, and to Share when the dialog 
   await signIn(page, ana);
   await createDocument(page, title);
   await expect(editorOf(page, title)).toBeVisible();
-  const dialog = await shareWith(page, title, ben.email, ben.displayName);
+  const dialog = await addToDocument(page, title, ben, 'editor');
   const more = dialog.getByRole('button', { name: `More actions for ${ben.displayName}` });
   const confirmation = page.getByRole('alertdialog', {
     name: `Make ${ben.displayName} the owner?`,
@@ -83,8 +67,7 @@ test('focus returns to what opened a confirmation, and to Share when the dialog 
   await expect(more).toBeFocused();
 
   // Closing the share dialog puts focus back on the header's Share button.
-  await dialog.getByRole('button', { name: 'Close' }).click();
-  await expect(dialog).toHaveCount(0);
+  await closeShareDialog(dialog);
   await expect(page.getByRole('button', { name: 'Share', exact: true })).toBeFocused();
 });
 
@@ -99,7 +82,7 @@ test('B leaves a document A shared, after a confirmation that keeps focus', asyn
     await signIn(pageA, ana);
     await createDocument(pageA, title);
     await expect(editorOf(pageA, title)).toBeVisible();
-    await shareWith(pageA, title, ben.email, ben.displayName);
+    await addToDocument(pageA, title, ben, 'editor');
 
     await signIn(pageB, ben);
     await pageB

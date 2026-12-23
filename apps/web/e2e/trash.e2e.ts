@@ -2,7 +2,7 @@
 // owner restores it, and is gone for good once deleted forever. Offline too.
 import { randomBytes } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
-import { createDocument, editorOf, signIn } from './app';
+import { createDocument, editorOf, shareWith, signIn } from './app';
 import { readUsers } from './users';
 
 // One metadata sync: the worker pulls on start, on focus and every 30 seconds.
@@ -53,17 +53,7 @@ test('a trashed document goes for everyone and comes back', async ({ browser }) 
     await createDocument(pageA, title);
     await editorOf(pageA, title).click();
     await pageA.keyboard.type('Line from Ana.');
-    await pageA.getByRole('button', { name: 'Share', exact: true }).click();
-    const share = pageA.getByRole('dialog', { name: `Share "${title}"` });
-    await share.getByRole('searchbox', { name: 'Add people' }).fill(ben.email);
-    await share
-      .getByRole('list', { name: 'Search results' })
-      .getByRole('button', { name: `Add ${ben.displayName}` })
-      .click();
-    await pageA.getByRole('menuitem', { name: 'Add as editor' }).click();
-    const withAccess = share.getByRole('list', { name: 'People with access' });
-    await expect(withAccess.getByText('Waiting to sync')).toHaveCount(0, { timeout: ONE_SYNC });
-    await share.getByRole('button', { name: 'Close' }).click();
+    await shareWith(pageA, title, ben, 'editor');
     await expect(pageA.getByText('Saved', { exact: true })).toBeVisible({ timeout: ONE_SYNC });
 
     // Ben opens it.
