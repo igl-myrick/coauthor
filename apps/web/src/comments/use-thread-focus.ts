@@ -22,16 +22,20 @@ export type ThreadFocus = {
 
 /**
  * Where focus is among the document's threads. It moves only on what this person did: to a
- * thread they asked for, or past one that went while they were in it (its last comment deleted):
- * to the next listed, else the one before, else the text.
+ * thread they asked for, or past one that went while they were in it (its last comment deleted, or
+ * resolved, or reopened from under Resolved): to the next on screen, else the one before, else the text. In a card there is no
+ * other on screen.
  */
 export function useThreadFocus({
   editor,
   listed,
+  resolved,
 }: {
   editor: Editor;
   /** The IDs of the threads that show, in order; resolved ones aside. */
   listed: string[];
+  /** The IDs of those under Resolved, in order. */
+  resolved: string[];
 }): ThreadFocus {
   const toFocus = useRef<string | null>(null);
   const toScroll = useRef<string | null>(null);
@@ -73,19 +77,25 @@ export function useThreadFocus({
     };
   }, []);
 
-  const before = useRef<string[]>(listed);
+  const before = useRef({ listed, resolved });
   useLayoutEffect(() => {
-    const previous = before.current;
-    before.current = listed;
+    const was = before.current;
+    before.current = { listed, resolved };
     const gone = focusedThread.current;
-    if (gone === null || listed.includes(gone) || !previous.includes(gone)) return;
-    if (!focusIsLost()) return;
+    if (gone === null || !focusIsLost()) return;
+    const left = [
+      { previous: was.listed, now: listed },
+      { previous: was.resolved, now: resolved },
+    ].find(({ previous, now }) => previous.includes(gone) && !now.includes(gone));
+    if (left === undefined) return;
+    const { previous, now } = left;
     const at = previous.indexOf(gone);
-    const next =
-      previous.slice(at + 1).find((id) => listed.includes(id)) ??
-      previous.slice(0, at).findLast((id) => listed.includes(id));
-    if (next === undefined) toText();
-    else threadElement(next)?.focus();
+    const next = [...previous.slice(at + 1), ...previous.slice(0, at).reverse()]
+      .filter((id) => now.includes(id))
+      .map(threadElement)
+      .find((element) => element !== null);
+    if (next == null) toText();
+    else next.focus();
   });
 
   return useMemo(

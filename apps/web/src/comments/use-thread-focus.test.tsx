@@ -23,13 +23,24 @@ afterEach(() => {
   page.destroy();
 });
 
-function Threads({ ids, card = false }: { ids: string[]; card?: boolean }) {
+function Threads({
+  ids,
+  resolved = [],
+  shown = ids,
+  card = false,
+}: {
+  ids: string[];
+  resolved?: string[];
+  /** Those on screen: a card shows one of all that are listed. */
+  shown?: string[];
+  card?: boolean;
+}) {
   // eslint-disable-next-line react-hooks/globals -- the test's way to what the hook gives
-  focus = useThreadFocus({ editor: page.editor, listed: ids });
+  focus = useThreadFocus({ editor: page.editor, listed: ids, resolved });
   return (
     <>
       <div className={card ? 'thread-card' : undefined}>
-        {ids.map((id) => (
+        {shown.map((id) => (
           <article key={id} data-thread-id={id} tabIndex={-1} aria-label={id}>
             <button type="button">Reply to {id}</button>
           </article>
@@ -113,4 +124,24 @@ test('knows whether focus was lost with the card', () => {
   });
   expect(focus.lostWithCard()).toBe(false);
   view.unmount();
+});
+
+test('when the next thread listed is not on screen, focus goes to one that is, else the text', () => {
+  page.editor.view.dom.tabIndex = 0;
+  const view = render(<Threads ids={['a', 'b', 'c']} shown={['a', 'b']} />);
+  focusOn('Reply to b');
+  view.rerender(<Threads ids={['a', 'c']} shown={['a']} />);
+  expect(document.activeElement).toBe(thread('a'));
+  view.rerender(<Threads ids={['c']} shown={[]} />);
+  expect(document.activeElement).toBe(page.editor.view.dom);
+});
+
+test('when the resolved thread someone was in is reopened, focus goes to the next resolved, else the text', () => {
+  page.editor.view.dom.tabIndex = 0;
+  const view = render(<Threads ids={['a']} resolved={['r', 's']} shown={['r', 's']} />);
+  focusOn('Reply to r');
+  view.rerender(<Threads ids={['a', 'r']} resolved={['s']} shown={['s']} />);
+  expect(document.activeElement).toBe(thread('s'));
+  view.rerender(<Threads ids={['a', 'r', 's']} resolved={[]} shown={[]} />);
+  expect(document.activeElement).toBe(page.editor.view.dom);
 });

@@ -121,6 +121,11 @@ Calls made while building, where the design left room or a detail turned out oth
 - **The card** is drawn in the document's columns, not inside the editor's own elements, which Tiptap manages. It sits below the highlight's end, or above when there's no room below, and stays within the page's width.
 - **An empty composer** closes when focus or a click leaves it, by the app's popover rule. One with text stays open, as the design says.
 - **Escape** returns focus to the text for viewers and commenters too. On a read-only page the editor's own focus did nothing, so focus was lost; that was already so in 4.10c.
+- **Escape belongs to what is innermost** (2026-12-22, milestone 4 review): in a comment's menu, or in "Delete this comment?", it closes only that; the thread and its card stay.
+- **A changed edit** keeps the card open, as a reply with text does (same date). An edit opened and not changed doesn't: there is nothing to lose.
+- **Resolving the card's thread** closes the card and returns focus to the text (same date). In the panel or the margin, focus goes to the next thread there. Reopening one under Resolved does the same; on a phone, with no thread left there, focus stays on the sheet.
+- **Saving or cancelling an edit** returns focus to that comment's "⋯" button (same date).
+- **Threads on the same words** share one highlight element, so the panel scrolls to a thread by where its text is (same date).
 - **Posting a reply** keeps focus in the thread (on the "Reply…" field), so Escape still closes the card.
 - **On a phone**, closing the one-thread sheet also closes the thread; otherwise the sheet would open again at once.
 - **The message** counts every thread one change detaches. That includes typing over a phrase, where the tracker detaches the thread a step after the edit. It shows only to people who can change the text.

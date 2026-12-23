@@ -380,6 +380,76 @@ test.describe('one thread at a time (4.10f)', () => {
     );
   });
 
+  test('in a card, Escape closes only the menu or dialog; a changed edit stays; resolving goes back to the text', async ({
+    page,
+  }) => {
+    const { ana } = readUsers();
+    const title = `Card ${randomBytes(3).toString('hex')}`;
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await signIn(page, ana);
+    await createDocument(page, title);
+    const editor = editorOf(page, title);
+    await editor.click();
+    await page.keyboard.type('Hello brave new world');
+    // Another thread, listed but not on screen while the card shows this one.
+    await comment(page, editor, 'Hello', 'Another');
+    await page.keyboard.press('Escape');
+    await comment(page, editor, 'brave new', 'Which words?');
+    const card = page.locator('.thread-card');
+    const more = card.getByRole('button', { name: 'More for this comment' });
+
+    await more.click();
+    await expect(page.getByRole('menuitem', { name: 'Edit' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await expect(more).toBeFocused();
+
+    await more.click();
+    await page.getByRole('menuitem', { name: 'Delete' }).click();
+    const dialog = page.getByRole('alertdialog', { name: 'Delete this comment?' });
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(card).toContainText('Which words?');
+
+    await more.click();
+    await page.getByRole('menuitem', { name: 'Edit' }).click();
+    const edit = card.getByRole('textbox', { name: 'Edit comment' });
+    await edit.fill('These words?');
+    await editor.getByText('world').click();
+    await expect(edit).toHaveValue('These words?');
+    await card.getByRole('button', { name: 'Save' }).click();
+    await expect(card).toContainText('These words?');
+    await expect(more).toBeFocused();
+
+    await card.getByRole('button', { name: 'Resolve' }).click();
+    await expect(card).toHaveCount(0);
+    await expect(editor).toBeFocused();
+
+    // Reopening it takes it out of Resolved, and focus with it: on to the text, or on a phone,
+    // where the sheet covers the text, to the sheet.
+    const region = await threads(page);
+    await region.getByRole('button', { name: 'Resolved', exact: true }).click();
+    await region.getByRole('button', { name: 'Reopen' }).click();
+    await expect(region).toContainText('No resolved comments');
+    await expect(editor).toBeFocused();
+    await region.getByRole('button', { name: 'Open', exact: true }).click();
+    await region
+      .getByRole('article')
+      .filter({ hasText: 'These words?' })
+      .getByRole('button', { name: 'Resolve' })
+      .click();
+    await region.getByRole('button', { name: 'Close comments' }).click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    // Focus went on to the other thread, which selected it: a sheet opens with only that one.
+    const sheet = page.getByRole('complementary', { name: 'Comments' });
+    await sheet.getByRole('button', { name: 'All comments' }).click();
+    await sheet.getByRole('button', { name: 'Resolved', exact: true }).click();
+    await sheet.getByRole('button', { name: 'Reopen' }).click();
+    await expect(sheet).toContainText('No resolved comments');
+    await expect(page.locator('dialog.comments-sheet')).toBeFocused();
+  });
+
   test('deleting a thread’s text says it moved to Lost; Undo brings it back', async ({ page }) => {
     const { ana } = readUsers();
     const title = `Lost ${randomBytes(3).toString('hex')}`;

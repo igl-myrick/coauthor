@@ -1,6 +1,6 @@
 import { deleteComment, editComment, type Comment } from '@coauthor/editor/comments';
 import { Ellipsis } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type * as Y from 'yjs';
 import { Avatar, type AvatarPerson } from '../people/Avatar';
 import { ConfirmDialog } from '../sharing/ConfirmDialog';
@@ -38,6 +38,15 @@ export function CommentItem({
   const [confirming, setConfirming] = useState(false);
   const name = person === null ? 'Unknown user' : (person?.displayName ?? '');
   const changeable = rights.mayChange(comment);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  // An edit saved or cancelled takes the composer away, and focus with it: focus goes back to the
+  // button the edit was opened from, once it shows again.
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (editing || !refocus.current) return;
+    refocus.current = false;
+    menuButton.current?.focus();
+  }, [editing]);
 
   return (
     <div className="comment-item">
@@ -53,6 +62,7 @@ export function CommentItem({
         {changeable && !editing && (
           <Menu
             label="Comment actions"
+            buttonRef={menuButton}
             buttonLabel="More for this comment"
             buttonTitle="More for this comment"
             buttonClassName="btn btn-ghost btn-icon btn-sm comment-item-menu"
@@ -88,10 +98,15 @@ export function CommentItem({
           autoFocus
           onSubmit={(body) => {
             const saved = editComment(comments, threadId, comment.id, body);
-            if (saved) announce('Comment edited');
+            if (saved) {
+              announce('Comment edited');
+              refocus.current = true;
+            }
             return saved;
           }}
-          onCancel={() => undefined}
+          onCancel={() => {
+            refocus.current = true;
+          }}
         />
       ) : (
         <p className="comment-item-body">{comment.body}</p>
