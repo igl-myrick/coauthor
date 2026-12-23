@@ -208,7 +208,9 @@ test('a pending grant can still be changed', async () => {
 test('the row menu offers Make owner then Revoke access, the latter in the danger tone', async () => {
   await seedPeople();
   await open(3);
-  fireEvent.click(screen.getByRole('button', { name: 'More actions for Ana Diaz' }));
+  const more = screen.getByRole('button', { name: 'More actions for Ana Diaz' });
+  expect(more.title).toBe('More actions for Ana Diaz');
+  fireEvent.click(more);
   const items = await screen.findAllByRole('menuitem');
   expect(items.map((item) => item.textContent)).toEqual(['Make owner', 'Revoke access']);
   expect(items[1]?.dataset.tone).toBe('danger');

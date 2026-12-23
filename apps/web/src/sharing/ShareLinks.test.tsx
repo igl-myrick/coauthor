@@ -82,6 +82,12 @@ test('rows show role, dates and how many joined', async () => {
   expect(screen.getByText('Anyone who signs in through a link gets its role.')).toBeTruthy();
 });
 
+test('the icon-only menu button has a tooltip in the words of its name', async () => {
+  const link = shareLinkRow(documentId);
+  await openShareLinks(db, documentId, [link]);
+  expect((await more(link)).title).toBe(moreName(link));
+});
+
 test('hides an expired link nobody joined through', async () => {
   const live = shareLinkRow(documentId);
   await openShareLinks(db, documentId, [shareLinkRow(documentId, { days: -1 }), live]);

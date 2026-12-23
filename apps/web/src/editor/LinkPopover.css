@@ -20,7 +20,7 @@
 .link-popover-error {
   margin: 0;
   font-size: 13px;
-  color: var(--ply-color-danger);
+  color: var(--co-danger);
 }
 
 .link-popover-actions {

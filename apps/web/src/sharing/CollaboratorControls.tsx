@@ -80,8 +80,9 @@ export function CollaboratorControls({
       />
       <Menu
         label={`More actions for ${name}`}
+        buttonTitle={`More actions for ${name}`}
         button={<Ellipsis size={18} strokeWidth={1.75} aria-hidden />}
-        buttonClassName="btn btn-ghost btn-icon btn-sm"
+        buttonClassName="btn btn-ghost btn-icon btn-sm share-dialog-person-more"
         entries={[
           {
             kind: 'item',

@@ -152,6 +152,7 @@ describe('rejected changes', () => {
     [
       'Close',
       () => {
+        expect(button('Close').title).toBe('Close');
         fireEvent.click(button('Close'));
       },
     ],

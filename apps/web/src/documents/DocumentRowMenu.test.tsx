@@ -100,3 +100,9 @@ test('a document whose create was rejected only opens', async () => {
   fireEvent.click(await menuButton());
   expect(items()).toEqual(['Open']);
 });
+
+test('the icon-only button has a tooltip in the words of its name', async () => {
+  await createDocument(db, { title: 'Notes' });
+  renderApp(db, '/');
+  expect((await menuButton()).title).toBe('More actions for "Notes"');
+});

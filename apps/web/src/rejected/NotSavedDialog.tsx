@@ -136,6 +136,7 @@ export function NotSavedDialog({
               type="button"
               className="btn btn-ghost btn-icon"
               aria-label="Close"
+              title="Close"
               onClick={onClose}
             >
               <X size={18} strokeWidth={1.75} aria-hidden />

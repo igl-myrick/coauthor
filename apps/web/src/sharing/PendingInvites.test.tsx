@@ -95,6 +95,7 @@ const announced = (text: string) =>
   });
 async function openMore(email: string) {
   const more = await button(email, `More actions for ${email}`);
+  expect(more.title).toBe(`More actions for ${email}`);
   more.focus();
   fireEvent.click(more);
   return screen.findByRole('menuitem', { name: 'Revoke invite' });

@@ -21,22 +21,8 @@
   color: var(--ply-color-body);
   box-shadow: var(--ply-shadow-2);
   pointer-events: auto;
-  animation: lost-notice-in 150ms ease-out;
 }
 
 .lost-notice button {
   min-height: 44px;
-}
-
-@keyframes lost-notice-in {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .lost-notice {
-    animation: none;
-  }
 }

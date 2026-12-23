@@ -2,6 +2,7 @@ import { Ellipsis } from 'lucide-react';
 import { displayTitle } from '../documents/display-title';
 import { Menu, type MenuEntry } from '../shell/Menu';
 import type { CopyAvailability, ExportAvailability } from './document-rules';
+import './DocumentMenu.css';
 
 /**
  * The document header's "⋯" menu (design system §4.4): Make a copy (copies design), then Export
@@ -60,8 +61,9 @@ export function DocumentMenu({
   return (
     <Menu
       label={`More actions for "${displayTitle(title)}"`}
+      buttonTitle={`More actions for "${displayTitle(title)}"`}
       button={<Ellipsis size={18} strokeWidth={1.75} aria-hidden />}
-      buttonClassName="btn btn-ghost btn-icon btn-sm"
+      buttonClassName="btn btn-ghost btn-icon btn-sm document-menu-button"
       entries={entries}
       placement="auto"
     />

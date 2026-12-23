@@ -27,7 +27,13 @@ export function ShareButton({
   const Icon = access === 'share' ? UserPlus : Users;
   if (phone) {
     return (
-      <button type="button" className="btn btn-ghost btn-icon" aria-label={label} onClick={onClick}>
+      <button
+        type="button"
+        className="btn btn-ghost btn-icon"
+        aria-label={label}
+        title={label}
+        onClick={onClick}
+      >
         <Icon size={18} strokeWidth={1.75} aria-hidden />
       </button>
     );

@@ -134,6 +134,14 @@
   gap: var(--ply-space-xs);
 }
 
+/* The rows' "⋯" buttons are a touch target's size (design system §3.6). */
+.share-dialog-person-more,
+.share-dialog-invite-more,
+.share-dialog-link-more {
+  min-width: 44px;
+  min-height: 44px;
+}
+
 .share-dialog-invite-retry {
   margin-block-start: var(--ply-space-sm);
 }
@@ -242,14 +250,9 @@ input.share-dialog-link-url {
     .share-dialog-role,
     .share-dialog-add,
     .share-dialog-invite-action,
-    .share-dialog-invite-more,
     .share-dialog-invite-retry
   ) {
   min-height: 44px;
-}
-
-.share-dialog[data-layout='phone'] .share-dialog-invite-more {
-  min-width: 44px;
 }
 
 .share-dialog[data-layout='phone'] .share-dialog-leave {
@@ -278,15 +281,10 @@ input.share-dialog-link-url {
   :is(
     .share-dialog-link-create,
     .share-dialog-link-menu,
-    .share-dialog-link-more,
     .share-dialog-link-url,
     .share-dialog-link-actions .btn
   ) {
   min-height: 44px;
-}
-
-.share-dialog[data-layout='phone'] .share-dialog-link-more {
-  min-width: 44px;
 }
 
 /* One small button: it stays beside the link's text instead of taking a line of its own. */

@@ -91,6 +91,7 @@ export function ShareLinkRow({
         <span className="share-dialog-person-controls">
           <Menu
             label={`More actions for the ${role} link created ${created}`}
+            buttonTitle={`More actions for the ${role} link created ${created}`}
             button={<Ellipsis size={18} strokeWidth={1.75} aria-hidden />}
             buttonClassName="btn btn-ghost btn-icon btn-sm share-dialog-link-more"
             entries={[

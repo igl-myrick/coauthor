@@ -124,6 +124,7 @@ export function PendingInviteRow({
           </button>
           <Menu
             label={`More actions for ${email}`}
+            buttonTitle={`More actions for ${email}`}
             button={<Ellipsis size={18} strokeWidth={1.75} aria-hidden />}
             buttonClassName="btn btn-ghost btn-icon btn-sm share-dialog-invite-more"
             entries={[

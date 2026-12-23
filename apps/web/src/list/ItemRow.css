@@ -130,6 +130,21 @@
   order: 3;
 }
 
+.item-row-menu .btn-icon {
+  position: relative;
+}
+
+/* The button's touch target, larger than what shows (design system §3.6): as tall as the row. */
+.item-row-menu .btn-icon::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 44px;
+  height: 44px;
+  transform: translate(-50%, -50%);
+}
+
 .item-row-badge {
   /* Above the link that covers the row, as the menu is. */
   position: relative;

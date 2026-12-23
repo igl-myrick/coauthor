@@ -18,12 +18,12 @@ import {
   useState,
   type CSSProperties,
   type KeyboardEvent,
-  type ReactNode,
 } from 'react';
 import { useLayout } from '../shell/layout';
 import { Menu } from '../shell/Menu';
 import { ColorPicker } from './ColorPicker';
 import { LinkPopover } from './LinkPopover';
+import { ToolbarGroup } from './ToolbarGroup';
 import { useToolbarState, type BlockStyle } from './toolbar-state';
 import { useKeyboardInset } from './use-keyboard-inset';
 import './Toolbar.css';
@@ -216,7 +216,7 @@ export function Toolbar({
         style={phone ? ({ '--toolbar-inset': `${keyboardInset}px` } as CSSProperties) : undefined}
         onKeyDown={onKeyDown}
       >
-        <Group>{commentButton}</Group>
+        <ToolbarGroup>{commentButton}</ToolbarGroup>
       </div>
     );
   }
@@ -238,7 +238,7 @@ export function Toolbar({
       }}
       onBlur={settle}
     >
-      <Group>
+      <ToolbarGroup>
         <Menu
           label="Paragraph style"
           buttonLabel={`Paragraph style: ${styleLabel}`}
@@ -265,8 +265,8 @@ export function Toolbar({
             },
           }))}
         />
-      </Group>
-      <Group>
+      </ToolbarGroup>
+      <ToolbarGroup>
         {toggle('bold', 'Bold', Bold, state.bold, (chain) => chain.toggleBold(), 'B')}
         {toggle('italic', 'Italic', Italic, state.italic, (chain) => chain.toggleItalic(), 'I')}
         {toggle(
@@ -277,8 +277,8 @@ export function Toolbar({
           (chain) => chain.toggleUnderline(),
           'U',
         )}
-      </Group>
-      <Group>
+      </ToolbarGroup>
+      <ToolbarGroup>
         <ColorPicker
           kind="text"
           current={state.textColor}
@@ -304,8 +304,8 @@ export function Toolbar({
             run((chain) => chain.unsetHighlight());
           }}
         />
-      </Group>
-      <Group>
+      </ToolbarGroup>
+      <ToolbarGroup>
         {toggle(
           'bulletList',
           'Bulleted list',
@@ -322,8 +322,8 @@ export function Toolbar({
           (chain) => chain.toggleOrderedList(),
           'Shift+7',
         )}
-      </Group>
-      <Group>
+      </ToolbarGroup>
+      <ToolbarGroup>
         <button
           ref={linkRef}
           data-control="link"
@@ -355,8 +355,8 @@ export function Toolbar({
           />
         )}
         {commentButton}
-      </Group>
-      <Group>
+      </ToolbarGroup>
+      <ToolbarGroup>
         <Menu
           label="More"
           buttonTitle="More"
@@ -415,7 +415,7 @@ export function Toolbar({
             },
           ]}
         />
-      </Group>
+      </ToolbarGroup>
     </div>
   );
 }
@@ -435,8 +435,4 @@ const markControl = (name: Control) => (element: HTMLButtonElement | null) => {
 /** Pressing a toolbar button doesn't take focus or the selection from the editor. */
 function keepSelection(event: { preventDefault: () => void }) {
   event.preventDefault();
-}
-
-function Group({ children }: { children: ReactNode }) {
-  return <div className="btn-group joined toolbar-group">{children}</div>;
 }
