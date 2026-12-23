@@ -5,6 +5,9 @@ import { expect, test, type Page } from '@playwright/test';
 import { createDocument, editorOf, signIn } from './app';
 import { readUsers } from './users';
 
+// One metadata sync: the worker pulls on start, on focus and every 30 seconds.
+const ONE_SYNC = 45_000;
+
 const newTitle = () => `Lists ${randomBytes(3).toString('hex')}`;
 
 /** Opens a list from the rail. */
@@ -144,6 +147,7 @@ test('an open row menu stays when another document moves above its row', async (
   page,
   context,
 }) => {
+  test.setTimeout(90_000);
   const [older, newer] = [newTitle(), newTitle()];
   await signIn(page, readUsers().ana);
   for (const title of [older, newer]) {
@@ -160,12 +164,17 @@ test('an open row menu stays when another document moves above its row', async (
   await editorOf(other, older).click();
   await other.keyboard.type('Edited');
 
-  // The edit reaches the list and moves the older document above the newer.
+  // The edit reaches the list and moves the older document above the newer. Usually the sync that
+  // opening the document asks for brings it, but that one can run before the server has the edit;
+  // then it comes with the next one.
   await expect
-    .poll(async () => {
-      const titles = await page.locator('.item-row-link').allTextContents();
-      return titles.indexOf(older) < titles.indexOf(newer);
-    })
+    .poll(
+      async () => {
+        const titles = await page.locator('.item-row-link').allTextContents();
+        return titles.indexOf(older) < titles.indexOf(newer);
+      },
+      { timeout: ONE_SYNC },
+    )
     .toBe(true);
   await expect(page.getByRole('menuitem', { name: 'Archive' })).toBeVisible();
   expect((await openMenu(page)).topLayer).toBe(true);
