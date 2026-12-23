@@ -124,5 +124,7 @@ Calls made while building, where the design left room or a detail turned out oth
 - **Posting a reply** keeps focus in the thread (on the "Reply…" field), so Escape still closes the card.
 - **On a phone**, closing the one-thread sheet also closes the thread; otherwise the sheet would open again at once.
 - **The message** counts every thread one change detaches. That includes typing over a phrase, where the tracker detaches the thread a step after the edit. It shows only to people who can change the text.
+- **The message leaves out resolved threads** (2026-12-22, milestone 4 review): they stay under Resolved, so nothing moved to Lost.
+- **After an undo or redo**, the message waits until the record of moves says which letters came back (same date). Undoing a heading, a list or an Enter brings a thread's text back as new letters, and for a moment its thread looks detached; the message used to appear then, though the highlight was still there.
 - **Undo** is the editor's undo, so it takes back one undo step. Yjs merges edits less than half a second apart into one step, so an edit that quick after the one before it is undone with it, as Ctrl+Z would.
 - **Selecting a thread from the panel** brings its highlight into view, scrolling the page only as far as needed. Selecting never scrolls to the top.

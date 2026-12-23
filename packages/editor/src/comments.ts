@@ -4,4 +4,4 @@ export * from './comment-anchors';
 export * from './comment-tracking';
 export * from './comment-highlights';
 export { readMoves } from './text-moves';
-export { editOrigin } from './text-recording';
+export { editOrigin, onceRecorded } from './text-recording';

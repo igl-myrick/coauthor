@@ -78,7 +78,7 @@ export function useDocumentComments({
   const loaded = comments.status === 'loaded' ? comments.doc : null;
   // Only someone who can change the text can detach threads by editing it (4.10f).
   const showsNotice = mayEditText && loaded !== null;
-  const lostNotice = useLostNotice(showsNotice ? editor : null);
+  const lostNotice = useLostNotice(showsNotice ? editor : null, loaded);
   const threads = useThreads(loaded);
   const placements = usePlacements(editor);
   const arranged = useMemo(

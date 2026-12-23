@@ -173,6 +173,30 @@ export function editOrigin(
   return undo?.undoManager?.redoing === true ? 'redo' : 'undo';
 }
 
+/**
+ * Runs `done` once the content doc's current change is over, or now when none is under way. Undo
+ * and redo bring text back as new letters, and which old ones they are is recorded only after the
+ * editor shows them: until then a thread on that text looks detached. Gives a way to cancel.
+ */
+export function onceRecorded(state: EditorState, done: () => void): () => void {
+  const content = contentOf(state)?.doc;
+  // Yjs has closed the transaction by the time it tells the editor, but is not done with it.
+  if (content === undefined || content._transactionCleanups.length === 0) {
+    done();
+    return () => undefined;
+  }
+  // Not `once`, which wraps the callback so that `off` can't find it.
+  const cancel = () => {
+    content.off('afterAllTransactions', finish);
+  };
+  const finish = () => {
+    cancel();
+    done();
+  };
+  content.on('afterAllTransactions', finish);
+  return cancel;
+}
+
 function isFromContent(transaction: Transaction): boolean {
   const synced = transaction.getMeta(ySyncPluginKey) as { isChangeOrigin?: boolean } | undefined;
   return synced?.isChangeOrigin === true;

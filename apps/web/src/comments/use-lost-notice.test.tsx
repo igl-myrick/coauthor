@@ -1,7 +1,9 @@
 import { act, renderHook } from '@testing-library/react';
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { reopenThread, resolveThread } from '@coauthor/editor/comments';
 import {
   device,
+  EDITS,
   newUndoStep,
   send,
   syncAll,
@@ -28,7 +30,7 @@ function setup(phrases: string[] = ['brave']) {
   const on = open({ content: THREE_LINES });
   phrases.forEach((phrase, index) => on.comment(phrase, `t${index}`));
   newUndoStep(on);
-  const hook = renderHook(() => useLostNotice(on.editor));
+  const hook = renderHook(() => useLostNotice(on.editor, on.comments));
   return { on, hook };
 }
 
@@ -115,7 +117,7 @@ test('an undo that detaches a thread shows it, and its Undo redoes', () => {
   on.editor.commands.insertContentAt(1, 'Fresh ');
   newUndoStep(on);
   on.comment('Fresh', 'fresh');
-  const hook = renderHook(() => useLostNotice(on.editor));
+  const hook = renderHook(() => useLostNotice(on.editor, on.comments));
   act(() => {
     on.editor.commands.undo();
   });
@@ -147,4 +149,72 @@ test('typing over a thread’s text shows the notice (the tracker detaches it a 
   });
   expect(on.shows('t0')).toBe('detached');
   expect(hook.result.current?.count).toBe(1);
+});
+
+describe('undo and redo that keep a thread’s text', () => {
+  // They bring text back as new letters, which are known as the thread's a moment later.
+  test.each(EDITS.filter(([, , shows]) => shows !== 'detached'))('%s', (_name, edit) => {
+    const { on, hook } = setup(['brave new']);
+    act(() => {
+      edit(on);
+    });
+    expect(hook.result.current).toBeNull();
+    const edited = on.editor.getHTML();
+    const notices: unknown[] = [];
+    act(() => {
+      on.editor.commands.undo();
+    });
+    expect(on.editor.getHTML()).not.toBe(edited);
+    expect(on.shows('t0')).not.toBe('detached');
+    notices.push(hook.result.current);
+    act(() => {
+      on.editor.commands.redo();
+    });
+    expect(on.editor.getHTML()).toBe(edited);
+    expect(on.shows('t0')).not.toBe('detached');
+    notices.push(hook.result.current);
+    expect(notices).toEqual([null, null]);
+  });
+});
+
+test('a redo that detaches a thread again shows it, and its Undo undoes', () => {
+  const { on, hook } = setup();
+  act(() => {
+    on.editor.commands.deleteRange(on.find('brave'));
+  });
+  act(() => {
+    on.editor.commands.undo();
+  });
+  expect(hook.result.current).toBeNull();
+  act(() => {
+    on.editor.commands.redo();
+  });
+  expect(on.shows('t0')).toBe('detached');
+  expect(hook.result.current?.count).toBe(1);
+  act(() => {
+    hook.result.current?.undo();
+  });
+  expect(on.shows('t0')).toBe('brave');
+  expect(hook.result.current).toBeNull();
+});
+
+test('nothing for a resolved thread, which stays under Resolved', () => {
+  const { on, hook } = setup(['Hello', 'brave']);
+  resolveThread(on.comments, 't1', 'ana');
+  act(() => {
+    on.editor.commands.deleteRange(on.find('brave'));
+  });
+  expect(on.shows('t1')).toBe('detached');
+  expect(hook.result.current).toBeNull();
+});
+
+test('only the unresolved threads are counted, as they are at the edit', () => {
+  const { on, hook } = setup(['First', 'brave', 'Last']);
+  resolveThread(on.comments, 't0', 'ana');
+  resolveThread(on.comments, 't1', 'ana');
+  reopenThread(on.comments, 't1');
+  act(() => {
+    on.editor.commands.deleteRange({ from: 0, to: on.editor.state.doc.content.size });
+  });
+  expect(hook.result.current?.count).toBe(2);
 });
