@@ -89,6 +89,10 @@ export function ColorPicker({
               setOpen(false);
               onClear();
             }}
+            onCancel={() => {
+              setOpen(false);
+              anchorRef.current?.focus();
+            }}
           />
         </ToolbarPopover>
       )}

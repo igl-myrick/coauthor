@@ -72,17 +72,59 @@ test('None clears', () => {
   expect(onPick).not.toHaveBeenCalled();
 });
 
-test('custom applies once, on change', () => {
+const customInput = () => screen.getByLabelText<HTMLInputElement>('Custom color');
+/** Picks in the browser's color window, then closes it. */
+function pickCustom(value: string) {
+  fireEvent.input(customInput(), { target: { value } });
+  fireEvent.change(customInput(), { target: { value } });
+}
+
+test('a custom color waits for Apply, which has focus once it is picked', () => {
   const { onPick, open } = renderPicker();
   open();
-  const input = screen.getByLabelText<HTMLInputElement>('Custom color');
-  for (const value of ['#111111', '#222222', '#336699']) {
-    fireEvent.input(input, { target: { value } });
-  }
+  expect(screen.queryByRole('button', { name: 'Apply' })).toBeNull();
+  fireEvent.input(customInput(), { target: { value: '#111111' } });
+  // Still picking: focus stays out of the way of the browser's color window.
+  expect(document.activeElement).not.toBe(screen.getByRole('button', { name: 'Apply' }));
+  pickCustom('#336699');
   expect(onPick).not.toHaveBeenCalled();
-  fireEvent.change(input, { target: { value: '#336699' } });
-  expect(onPick).toHaveBeenCalledTimes(1);
-  expect(onPick).toHaveBeenCalledWith('#336699');
+  const apply = screen.getByRole('button', { name: 'Apply' });
+  expect(document.activeElement).toBe(apply);
+  fireEvent.click(apply);
+  expect(onPick.mock.calls).toEqual([['#336699']]);
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+test('Cancel backs out of a custom color: nothing changes, and focus is on the button', () => {
+  const { onPick, onClear, open, name } = renderPicker('text', '#123456');
+  open();
+  pickCustom('#336699');
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(onPick).not.toHaveBeenCalled();
+  expect(onClear).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(screen.getByRole('button', { name }));
+  open();
+  expect(customInput().value).toBe('#123456');
+  expect(screen.queryByRole('button', { name: 'Apply' })).toBeNull();
+});
+
+test('picking again before Apply applies the last one', () => {
+  const { onPick, open } = renderPicker();
+  open();
+  pickCustom('#336699');
+  pickCustom('#996633');
+  fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+  expect(onPick.mock.calls).toEqual([['#996633']]);
+});
+
+test('Escape after picking a custom color changes nothing', () => {
+  const { onPick, open } = renderPicker();
+  open();
+  pickCustom('#336699');
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Apply' }), { key: 'Escape' });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(onPick).not.toHaveBeenCalled();
 });
 
 test('custom starts at the current custom color', () => {
@@ -134,7 +176,7 @@ test('on a phone it is a sheet', () => {
   expect(screen.getByRole('dialog', { name: 'Text color' }).dataset.variant).toBe('sheet');
 });
 
-test('a click outside while choosing a custom color keeps the panel, so the color applies', () => {
+test('a click outside while choosing a custom color keeps the panel, so the color can be applied', () => {
   const { onPick, open } = renderPicker();
   open();
   const input = screen.getByLabelText<HTMLInputElement>('Custom color');
@@ -142,7 +184,8 @@ test('a click outside while choosing a custom color keeps the panel, so the colo
   // The browser's color picker closing: its click can land on the page.
   fireEvent.pointerDown(document.body);
   expect(screen.getByRole('dialog', { name: 'Text color' })).toBeDefined();
-  fireEvent.change(input, { target: { value: '#336699' } });
+  pickCustom('#336699');
+  fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
   expect(onPick).toHaveBeenCalledWith('#336699');
 });
 

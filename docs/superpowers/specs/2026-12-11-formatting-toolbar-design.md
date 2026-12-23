@@ -93,7 +93,7 @@ Text color
 - The eight swatches are one radio group named "Text color" or "Highlight". Text swatches show an "A" in the preset's text value on the page color. Highlight swatches are filled with the preset's highlight value. Both use the `--co-*` variables, so they follow the theme.
 - The current color is checked. A highlight with no color is treated as yellow: the Yellow swatch is checked, the button shows yellow, and a content rule renders `mark:not([data-highlight-color])` with `--co-highlight-yellow`, so it falls under the same contrast check. Mod+Shift+H stays **(call, after the builder check)**. A custom color or an unknown preset checks no swatch. With a mixed selection, the color reported by `editor.getAttributes` (where the selection starts) is shown **(call)**.
 - "None" runs `unsetTextColor` or `unsetHighlight`.
-- "Custom…" is a native `<input type="color">`, starting at the color that shows now: a custom color, a preset's, or the page's own (2026-12-22; it started at black, and a color input says nothing when the color picked is the one it had, so picking black could do nothing). The color is applied on its `change` event (when the picker closes), not on `input`, so dragging writes one change, not hundreds **(call)**.
+- "Custom…" is a native `<input type="color">`, starting at the color that shows now: a custom color, a preset's, or the page's own (2026-12-22; it started at black, and a color input says nothing when the color picked is the one it had, so picking black could do nothing). A picked color waits for **Apply**, which shows with **Cancel** once a color is picked and has focus when the browser's color window closes **(maintainer, 2026-12-22; it applied as that window closed, with nothing to say so)**. Cancel, Escape and a click outside change nothing. Presets and None still apply at once.
 - Choosing a swatch or None closes the popover and returns focus to the editor. Escape or an outside click closes it without a change and returns focus to its button.
 - On phones the popover is a bottom sheet, like `Menu` there **(call)**.
 
@@ -141,7 +141,7 @@ A unit test reads both theme blocks from `theme.css` and computes WCAG contrast 
 
 - **`packages/editor` (Vitest):** pasted `color:#000000` (and `rgb(0, 0, 0)`, `black`) parses to no text color; other colors and presets are unchanged; `unsetTextColor` removes the color and drops an empty `textStyle` mark.
 - **Toolbar (Vitest + React Testing Library):** each button applies its format and reflects it in `aria-pressed` or the style name; the toolbar is absent when the screen can't edit (viewer, commenter, outdated, locked); keyboard movement in the toolbar.
-- **Color picker:** a swatch sets `preset:<name>`; None unsets; Custom applies `#rrggbb` once, on `change`; the current color is checked; an unknown preset checks nothing.
+- **Color picker:** a swatch sets `preset:<name>`; None unsets; Custom applies `#rrggbb` once, on Apply, and Cancel changes nothing; the current color is checked; an unknown preset checks nothing.
 - **Link popover:** apply to a selection, a bare email becoming `mailto:`, edit an existing link, insert with an empty selection, adding `https://`, refusing a `javascript:` address, Remove link.
 - **Phone layout:** at a phone width the toolbar renders in its bottom variant, shown only while the editor has focus.
 - **CSS:** a preset rule for every name; the contrast test above.
