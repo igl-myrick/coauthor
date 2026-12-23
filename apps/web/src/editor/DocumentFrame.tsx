@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { DocumentHeader } from './DocumentHeader';
 // `.document-screen` and `.document-body` are the document screen's.
 import './DocumentScreen.css';
@@ -11,7 +11,8 @@ import './DocumentScreen.css';
 export function DocumentFrame({ children }: { children?: ReactNode }) {
   const messageRef = useRef<HTMLParagraphElement>(null);
   const hasMessage = children !== undefined;
-  useEffect(() => {
+  // As the message shows, not in an effect after it: focus is never on nothing in between.
+  useLayoutEffect(() => {
     const active = document.activeElement;
     if (hasMessage && (active === null || active === document.body)) messageRef.current?.focus();
   }, [hasMessage]);

@@ -715,6 +715,27 @@ describe('changes the server rejected', () => {
     expect(document.activeElement).toBe(message);
   });
 
+  test('focus is on that message as soon as it shows, never on the page in between', async () => {
+    const shared = await sharedDocument('editor');
+    await putRejectedRename(db, shared.id, 'Plan');
+    renderApp(db, path(shared.id));
+    await openDetails();
+    const text = "This document isn't on this device.";
+    const focusedWhenShown = new Promise<string | null | undefined>((resolve) => {
+      const observer = new MutationObserver(() => {
+        if (screen.queryByText(text) === null) return;
+        observer.disconnect();
+        resolve(document.activeElement?.textContent);
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    });
+    // Not in act, which would run every effect before the observer is told.
+    await db.documents.delete(shared.id);
+
+    await screen.findByText(text);
+    expect(await focusedWhenShown).toBe(text);
+  });
+
   test('Retry with a rejected share left keeps focus on Details', async () => {
     const id = await createDocument(db, { title: 'Mine' });
     await db.outbox.clear();
