@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto';
 import { ADMIN_DATABASE_URL, setLocalGrant } from '@coauthor/server/local-stack';
 import { expect, test, type BrowserContext, type WebSocketRoute } from '@playwright/test';
-import { createDocument, editorOf, signIn } from './app';
+import { createDocument, editorOf, shareWith, signIn } from './app';
 import { E2E_COLLAB_PORT } from './ports';
 import { readUsers } from './users';
 
@@ -53,17 +53,7 @@ test("Ben's access changes while he has the document open", async ({ browser }) 
     await createDocument(pageA, TITLE);
     await editorOf(pageA, TITLE).click();
     await pageA.keyboard.type('Line from Ana.');
-    await pageA.getByRole('button', { name: 'Share', exact: true }).click();
-    const dialog = pageA.getByRole('dialog', { name: `Share "${TITLE}"` });
-    await dialog.getByRole('searchbox', { name: 'Add people' }).fill(ben.email);
-    await dialog
-      .getByRole('list', { name: 'Search results' })
-      .getByRole('button', { name: `Add ${ben.displayName}` })
-      .click();
-    await pageA.getByRole('menuitem', { name: 'Add as editor' }).click();
-    const withAccess = dialog.getByRole('list', { name: 'People with access' });
-    await expect(withAccess.getByText('Waiting to sync')).toHaveCount(0, { timeout: ONE_SYNC });
-    await dialog.getByRole('button', { name: 'Close' }).click();
+    await shareWith(pageA, TITLE, ben, 'editor');
     await expect(pageA.getByText('Saved', { exact: true })).toBeVisible({ timeout: ONE_SYNC });
 
     // Ben opens it and writes.

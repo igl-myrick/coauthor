@@ -2,7 +2,7 @@
 // the owner turns copying off, the viewer is told so, and the owner can still copy.
 import { randomBytes } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
-import { createDocument, editorOf, signIn } from './app';
+import { closeShareDialog, createDocument, editorOf, shareWith, signIn } from './app';
 import { readUsers } from './users';
 
 // One metadata sync: the worker pulls on start, on focus and every 30 seconds.
@@ -41,18 +41,7 @@ test('a viewer copies a shared document, until the owner turns copying off', asy
     await createDocument(pageA, title);
     await editorOf(pageA, title).click();
     await pageA.keyboard.type('Shared words');
-    await pageA.getByRole('button', { name: 'Share', exact: true }).click();
-    const dialog = pageA.getByRole('dialog', { name: `Share "${title}"` });
-    await dialog.getByRole('searchbox', { name: 'Add people' }).fill(ben.email);
-    await dialog
-      .getByRole('list', { name: 'Search results' })
-      .getByRole('button', { name: `Add ${ben.displayName}` })
-      .click();
-    await pageA.getByRole('menuitem', { name: 'Add as viewer' }).click();
-    await expect(
-      dialog.getByRole('list', { name: 'People with access' }).getByText('Waiting to sync'),
-    ).toHaveCount(0, { timeout: ONE_SYNC });
-    await dialog.getByRole('button', { name: 'Close' }).click();
+    await shareWith(pageA, title, ben, 'viewer');
     await expect(pageA.getByText('Saved', { exact: true })).toBeVisible({ timeout: ONE_SYNC });
 
     // Ben copies it: the copy is his to edit, holds the words, and reaches the server.
@@ -74,11 +63,12 @@ test('a viewer copies a shared document, until the owner turns copying off', asy
 
     // Ana turns copying off; once Ben's device hears of it, he is told why he can't.
     await pageA.getByRole('button', { name: 'Share', exact: true }).click();
+    const dialog = pageA.getByRole('dialog', { name: `Share "${title}"` });
     // It shows the stored setting, so it turns off once the write lands, just after the click.
     const setting = dialog.getByRole('checkbox', { name: SETTING });
     await setting.click();
     await expect(setting).not.toBeChecked();
-    await dialog.getByRole('button', { name: 'Close' }).click();
+    await closeShareDialog(dialog);
     await pageB.goto(source);
     await expect(editorOf(pageB, title)).toContainText('Shared words', { timeout: ONE_SYNC });
     await expect(async () => {

@@ -14,6 +14,7 @@ import {
   editorOf,
   highestScrollDuring,
   pageScroll,
+  shareWith,
   showAllThreads,
   signIn,
 } from './app';
@@ -70,18 +71,7 @@ async function withBen(
     await pageA.keyboard.type('Hello brave new world');
     await pageA.keyboard.press('Enter');
     await pageA.keyboard.type('Second line');
-    await pageA.getByRole('button', { name: 'Share', exact: true }).click();
-    const dialog = pageA.getByRole('dialog', { name: `Share "${title}"` });
-    await dialog.getByRole('searchbox', { name: 'Add people' }).fill(ben.email);
-    await dialog
-      .getByRole('list', { name: 'Search results' })
-      .getByRole('button', { name: `Add ${ben.displayName}` })
-      .click();
-    await pageA.getByRole('menuitem', { name: `Add as ${role}` }).click();
-    await expect(
-      dialog.getByRole('list', { name: 'People with access' }).getByText('Waiting to sync'),
-    ).toHaveCount(0, { timeout: ONE_SYNC });
-    await dialog.getByRole('button', { name: 'Close' }).click();
+    await shareWith(pageA, title, ben, role);
     await expect(pageA.getByText('Saved', { exact: true })).toBeVisible({ timeout: ONE_SYNC });
 
     await signIn(pageB, ben);

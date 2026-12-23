@@ -2,7 +2,7 @@
 // and both edit it together in real time in two browsers, seeing each other there (4.1b).
 import { randomBytes } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
-import { createDocument, editorOf, signIn } from './app';
+import { addToDocument, closeShareDialog, createDocument, editorOf, signIn } from './app';
 import { E2E_COLLAB_PORT, E2E_WEB_PORT } from './ports';
 import { readUsers } from './users';
 
@@ -38,21 +38,14 @@ test('A shares a document with B and both edit it live', async ({ browser }) => 
     await pageA.keyboard.type('Line from Ana.');
 
     // A shares it with B as an editor (the default role).
-    await pageA.getByRole('button', { name: 'Share', exact: true }).click();
-    const dialog = pageA.getByRole('dialog', { name: `Share "${TITLE}"` });
-    await dialog.getByRole('searchbox', { name: 'Add people' }).fill(ben.email);
-    await dialog
-      .getByRole('list', { name: 'Search results' })
-      .getByRole('button', { name: `Add ${ben.displayName}` })
-      .click();
-    await pageA.getByRole('menuitem', { name: 'Add as editor' }).click();
-    const withAccess = dialog.getByRole('list', { name: 'People with access' });
+    const dialog = await addToDocument(pageA, TITLE, ben, 'editor');
     await expect(
-      withAccess.getByRole('listitem').filter({ hasText: ben.displayName }),
+      dialog
+        .getByRole('list', { name: 'People with access' })
+        .getByRole('listitem')
+        .filter({ hasText: ben.displayName }),
     ).toContainText('Editor');
-    // The grant has reached the server (checked while the dialog, and so the list, is open).
-    await expect(withAccess.getByText('Waiting to sync')).toHaveCount(0, { timeout: ONE_SYNC });
-    await dialog.getByRole('button', { name: 'Close' }).click();
+    await closeShareDialog(dialog);
 
     // A's content has reached the collab server before B looks.
     await expect(pageA.getByText('Saved', { exact: true })).toBeVisible({ timeout: ONE_SYNC });

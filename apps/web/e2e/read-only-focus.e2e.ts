@@ -4,7 +4,7 @@
 import { randomBytes } from 'node:crypto';
 import { ADMIN_DATABASE_URL, setLocalGrant } from '@coauthor/server/local-stack';
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
-import { createDocument, editorOf, signIn } from './app';
+import { createDocument, editorOf, shareWith, signIn } from './app';
 import { readUsers } from './users';
 
 // One metadata sync: the worker pulls on start, on focus and every 30 seconds.
@@ -31,18 +31,7 @@ async function withViewer(browser: Browser, run: (scene: Scene) => Promise<void>
     await pageA.keyboard.type('Hello brave new world');
     await pageA.keyboard.press('Enter');
     await pageA.keyboard.type('Second line');
-    await pageA.getByRole('button', { name: 'Share', exact: true }).click();
-    const dialog = pageA.getByRole('dialog', { name: `Share "${title}"` });
-    await dialog.getByRole('searchbox', { name: 'Add people' }).fill(ben.email);
-    await dialog
-      .getByRole('list', { name: 'Search results' })
-      .getByRole('button', { name: `Add ${ben.displayName}` })
-      .click();
-    await pageA.getByRole('menuitem', { name: 'Add as viewer' }).click();
-    await expect(
-      dialog.getByRole('list', { name: 'People with access' }).getByText('Waiting to sync'),
-    ).toHaveCount(0, { timeout: ONE_SYNC });
-    await dialog.getByRole('button', { name: 'Close' }).click();
+    await shareWith(pageA, title, ben, 'viewer');
     await expect(pageA.getByText('Saved', { exact: true })).toBeVisible({ timeout: ONE_SYNC });
 
     await signIn(pageB, ben);
