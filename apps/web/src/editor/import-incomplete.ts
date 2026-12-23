@@ -4,9 +4,10 @@ const NAMES: Readonly<Record<DroppedKind, string>> = {
   image: 'images',
   table: 'tables',
   checklist: 'checklists',
+  comment: 'comments',
 };
 
-const ORDER: readonly DroppedKind[] = ['image', 'table', 'checklist'];
+const ORDER: readonly DroppedKind[] = ['image', 'table', 'checklist', 'comment'];
 
 /** The import-incomplete banner's words (import/export design, "The banner"). */
 export function importIncompleteText(dropped: readonly DroppedKind[]): string {

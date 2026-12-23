@@ -36,6 +36,55 @@ test('round-trips markup-like text', () => {
   expect(jsonOf(imported.content)).toEqual(jsonOf(source));
 });
 
+test('round-trips repeated, leading and trailing spaces, and tabs', () => {
+  const marked = (value: string, type: string): JSONContent => ({
+    ...text(value),
+    marks: [{ type }],
+  });
+  const source = docOf({
+    type: 'doc',
+    content: [
+      para('two  spaces'),
+      para('  leading and trailing  '),
+      para('a\ttab'),
+      para('   '),
+      { type: 'heading', attrs: { level: 1 }, content: [text('a  heading')] },
+      {
+        type: 'paragraph',
+        content: [text('before '), marked(' bold ', 'bold'), marked('x  =  1', 'code')],
+      },
+      { type: 'bulletList', content: [{ type: 'listItem', content: [para('an  item')] }] },
+      { type: 'codeBlock', content: [text('if x:\n\ty  = 1\n')] },
+    ],
+  });
+  const imported = importHtml(exportHtml(source, 'My  plan'), 'x.html');
+  expect(jsonOf(imported.content)).toEqual(jsonOf(source));
+  expect(imported.title).toBe('My  plan');
+});
+
+test('an export another program laid out again gains no empty paragraphs', () => {
+  const source = docOf({ type: 'doc', content: [para('one'), para('two')] });
+  const html = exportHtml(source, 'T').replaceAll(/<(p|main|h1)/g, '\n    <$1');
+  expect(jsonOf(importHtml(html, 'x.html').content)).toEqual(jsonOf(source));
+});
+
+test('other files keep collapsing whitespace, as HTML shows it', () => {
+  const imported = importHtml(page('<p>two  spaces\n   and a line</p>'), 'f.html');
+  expect(jsonOf(imported.content)).toEqual({
+    type: 'doc',
+    content: [para('two spaces and a line')],
+  });
+});
+
+test('round-trips black text, which someone chose', () => {
+  const black = { type: 'textStyle', attrs: { color: '#000000' } };
+  const source = docOf({
+    type: 'doc',
+    content: [{ type: 'paragraph', content: [{ ...text('black'), marks: [black] }] }],
+  });
+  expect(jsonOf(importHtml(exportHtml(source, 'T'), 'x.html').content)).toEqual(jsonOf(source));
+});
+
 test('round-trips direction', () => {
   const source = docOf({
     type: 'doc',

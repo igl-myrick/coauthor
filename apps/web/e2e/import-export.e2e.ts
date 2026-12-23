@@ -21,7 +21,7 @@ test('exports a document and imports it back, offline', async ({ page, context }
   await signIn(page, ana);
   await createDocument(page, title);
   await editorOf(page, title).click();
-  await page.keyboard.type('Round trip ');
+  await page.keyboard.type('Round  trip ');
   await page.keyboard.press('ControlOrMeta+b');
   await page.keyboard.type('bold');
 
@@ -37,7 +37,10 @@ test('exports a document and imports it back, offline', async ({ page, context }
   await importInput(page).setInputFiles(file);
   await expect(page).not.toHaveURL(before);
   const imported = editorOf(page, title);
-  await expect(imported).toContainText('Round trip bold');
+  // Exactly, both spaces included: `toContainText` would collapse them.
+  await expect
+    .poll(() => imported.evaluate((element) => element.textContent))
+    .toBe('Round  trip bold');
   await expect(imported.locator('strong')).toHaveText('bold');
   await expect(page.getByText(/Some content wasn't imported/)).toHaveCount(0);
   await context.setOffline(false);
@@ -48,11 +51,27 @@ test('imports a Google Docs export with the banner', async ({ page }) => {
   await signIn(page, ana);
   await importInput(page).setInputFiles(GOOGLE_FIXTURE);
   await expect(
-    page.getByText("Some content wasn't imported: images, tables, checklists."),
+    page.getByText("Some content wasn't imported: images, tables, checklists, comments."),
   ).toBeVisible();
   const editor = editorOf(page, 'google-docs');
   await expect(editor.getByRole('heading', { name: 'Header 1' })).toBeVisible();
   await expect(editor.getByText(/^iPhone /)).toBeVisible();
+  // What a comment said would be readable by everyone the document is shared with.
+  await expect(editor.getByText('Text with a comment!')).toBeVisible();
+  await expect(editor.getByText('test comment')).toHaveCount(0);
+});
+
+test('on a phone, an import opens its document with the drawer closed', async ({ page }) => {
+  const { ana } = readUsers();
+  await signIn(page, ana);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await importInput(page).setInputFiles(GOOGLE_FIXTURE);
+  await expect(editorOf(page, 'google-docs')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Close navigation' })).toHaveCount(0);
+  // The page takes taps again.
+  await page.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(page.getByText(/Some content wasn't imported/)).toHaveCount(0);
 });
 
 test('refuses a zip', async ({ page }) => {

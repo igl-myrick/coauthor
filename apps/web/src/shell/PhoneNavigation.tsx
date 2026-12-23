@@ -1,4 +1,4 @@
-import { useMatches } from '@tanstack/react-router';
+import { useLocation, useMatches } from '@tanstack/react-router';
 import {
   useCallback,
   useEffect,
@@ -39,6 +39,13 @@ export function PhoneNavigation({
   // Leaving the phone width closes the drawer; it stays closed on coming back. Adjusted
   // while rendering (React's pattern for state derived from a changing prop).
   if (!phone && open) setOpen(false);
+  // So does going to another page by anything but a link: an import opens its document.
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const [shownPath, setShownPath] = useState(pathname);
+  if (pathname !== shownPath) {
+    setShownPath(pathname);
+    setOpen(false);
+  }
   const drawerId = useId();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);

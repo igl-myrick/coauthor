@@ -20,6 +20,7 @@ const FILE_NAME_GRAPHEMES = 100;
 const STYLESHEET = `
 body { max-width: 46rem; margin-block: 2rem; margin-inline: auto; padding-inline: 1.5rem; color: #1f2328; background: #ffffff; font-family: system-ui, sans-serif; line-height: 1.6; }
 p, h1, h2, h3, li, blockquote, pre { unicode-bidi: plaintext; text-align: start; }
+p, h1, h2, h3 { white-space: pre-wrap; }
 blockquote { border-inline-start: 3px solid #d0d7de; padding-inline-start: 1em; margin-inline: 0; color: #57606a; }
 pre, code { font-family: ui-monospace, monospace; background: #f6f8fa; }
 pre { padding-block: 0.75em; padding-inline: 1em; overflow-x: auto; }

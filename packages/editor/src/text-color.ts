@@ -13,13 +13,16 @@ declare module '@tiptap/core' {
   }
 }
 
+const readTextColor = (element: ColorElement): StoredColor | null =>
+  parseColorAttribute(element, 'data-text-color', element.style.color);
+
 /**
  * Pasted black is dropped, so the text follows the theme: Google Docs stamps `color:#000000` on
  * plain text, which would be invisible on the dark page (maintainer, 2026-12-11). A preset in
  * the data attribute wins over the style, so it is never dropped.
  */
 export const parseTextColor = (element: ColorElement): StoredColor | null => {
-  const color = parseColorAttribute(element, 'data-text-color', element.style.color);
+  const color = readTextColor(element);
   return color === '#000000' ? null : color;
 };
 
@@ -37,8 +40,14 @@ export const TextStyleWithColor = TextStyle.extend({
 });
 
 /** Adds a `color` attribute to the `textStyle` mark: a preset by name or a custom `#rrggbb`. */
-export const TextColor = Extension.create({
+export const TextColor = Extension.create<{ keepBlack: boolean }>({
   name: 'textColor',
+
+  addOptions() {
+    // Importing coauthor's own export keeps black: someone chose it. It changes only what is
+    // read from HTML, never the schema.
+    return { keepBlack: false };
+  },
 
   addGlobalAttributes() {
     return [
@@ -47,7 +56,8 @@ export const TextColor = Extension.create({
         attributes: {
           color: {
             default: null,
-            parseHTML: (element) => parseTextColor(element),
+            parseHTML: (element) =>
+              this.options.keepBlack ? readTextColor(element) : parseTextColor(element),
             renderHTML: (attributes) => renderTextColor(attributes.color),
           },
         },

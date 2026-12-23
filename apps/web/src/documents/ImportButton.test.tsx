@@ -105,6 +105,33 @@ test('on a phone, Import is in the drawer', async () => {
   expect(within(rail()).getByRole('button', { name: 'Import' })).toBeTruthy();
 });
 
+test('on a phone, importing closes the drawer over the new document', async () => {
+  installMatchMedia(false, 375);
+  await createDocument(db, { title: 'Plan' });
+  const { router } = renderApp(db, '/');
+  await screen.findByRole('link', { name: 'Plan' });
+  fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
+  pick(fileInput(rail()), page('<p>Hi</p><img src="x.png">'));
+  await waitFor(() => {
+    expect(router.state.location.pathname).toMatch(/^\/documents\//);
+  });
+  await waitFor(() => {
+    expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull();
+  });
+  expect(document.querySelector('.app-page')?.hasAttribute('inert')).toBe(false);
+  expect(await screen.findByText("Some content wasn't imported: images.")).toBeTruthy();
+});
+
+test('on a phone, a refused file leaves the drawer open with the reason', async () => {
+  installMatchMedia(false, 375);
+  await createDocument(db, { title: 'Plan' });
+  renderApp(db, '/');
+  await screen.findByRole('link', { name: 'Plan' });
+  fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
+  pick(fileInput(rail()), new File(['just text'], 'a.txt', { type: 'text/plain' }));
+  expect((await within(rail()).findByRole('alert')).textContent).toBe('Choose an .html file');
+});
+
 test('the empty state offers Import beside New document', async () => {
   renderApp(db, '/');
   await screen.findByRole('heading', { name: 'Start your first document' });
