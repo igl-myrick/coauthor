@@ -25,6 +25,8 @@ export type CursorPerson = { name: string; color: PresetColor };
 
 export type PresenceCursorsOptions = {
   source: PresenceSource;
+  /** Whoever is at this device: carets of their other tabs and devices aren't drawn. */
+  ownUserId: string | null;
   /** The person behind a server-stamped user ID. */
   describe: (userId: string) => CursorPerson;
 };
@@ -77,12 +79,14 @@ export const PresenceCursors = Extension.create<PresenceCursorsOptions>({
   name: 'presenceCursors',
 
   addProseMirrorPlugins() {
-    const { source, describe } = this.options;
+    const { source, ownUserId, describe } = this.options;
     return [
       yCursorPlugin(awarenessFor(source), {
         // The source's own ID, not the doc's: the app may move it off the doc's.
-        awarenessStateFilter: (_docClientId, clientId, state) =>
-          clientId !== source.clientId && userIdOf(state) !== null,
+        awarenessStateFilter: (_docClientId, clientId, state) => {
+          const userId = userIdOf(state);
+          return clientId !== source.clientId && userId !== null && userId !== ownUserId;
+        },
         cursorBuilder: (user) => {
           const caret = document.createElement('span');
           caret.className = 'presence-caret';

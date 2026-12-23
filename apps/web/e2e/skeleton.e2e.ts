@@ -1,7 +1,7 @@
 // Milestone 2's "done when": A signs in, creates a document, shares it with B as an editor,
 // and both edit it together in real time in two browsers, seeing each other there (4.1b).
 import { randomBytes } from 'node:crypto';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { createDocument, editorOf, signIn } from './app';
 import { E2E_COLLAB_PORT, E2E_WEB_PORT } from './ports';
 import { readUsers } from './users';
@@ -86,6 +86,21 @@ test('A shares a document with B and both edit it live', async ({ browser }) => 
     await expect(
       pageB.locator('.presence-caret').filter({ hasText: ana.displayName }),
     ).toBeVisible();
+
+    // A's second tab: B sees both of A's carets; A sees neither as someone else's.
+    const secondTab = await contextA.newPage();
+    await secondTab.goto(pageA.url());
+    const editorA2 = editorOf(secondTab, TITLE);
+    await expect(editorA2).toContainText('Second line from Ana.');
+    await editorA2.click();
+    const caretsOfA = (page: Page) =>
+      page.locator('.presence-caret').filter({ hasText: ana.displayName });
+    await expect(caretsOfA(pageB)).toHaveCount(2);
+    await expect(secondTab.getByRole('img', { name: /^Here now: / })).toBeVisible();
+    await expect(secondTab.locator('.presence-caret').first()).toBeVisible();
+    await expect(caretsOfA(secondTab)).toHaveCount(0);
+    await expect(caretsOfA(pageA)).toHaveCount(0);
+    await secondTab.close();
 
     expect(sockets.length).toBeGreaterThan(0);
     for (const url of sockets) expect(url.startsWith(COLLAB_URL), url).toBe(true);

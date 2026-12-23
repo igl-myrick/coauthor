@@ -38,6 +38,7 @@ test('presence cursors add no node, mark or attribute', () => {
   const withPresence = getSchema(
     editorExtensions(new Y.Doc(), {
       source,
+      ownUserId: null,
       describe: () => ({ name: 'Unknown user', color: 'gray' }),
     }),
   );

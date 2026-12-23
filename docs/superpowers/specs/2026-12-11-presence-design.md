@@ -23,7 +23,7 @@ Presence travels over Yjs awareness, which Hocuspocus relays between clients (`C
 
 **4.1b (web):**
 
-5. The page shows each other person's caret and selection, with a name label, in their color.
+5. The page shows each other person's caret and selection, with a name label, in their color. A person's own other tabs and devices get none, as they get no avatar **(maintainer, 2026-12-22)**; everyone else sees a caret for each.
 6. The header shows an avatar for each other person with the document open, once per person however many tabs or devices they use. On phones it is one avatar with a count (design system §4.5).
 7. Presence survives reconnects: after a dropped and recreated connection, this user's presence and other people's cursors are back within about two seconds, and a short drop doesn't make anyone's avatar flicker out and back **(call, after the builder check: on the wire every recreated provider is a new server connection, which Hocuspocus announces as leaving, so "no flicker" is met on the client, by a grace period, not on the wire)**.
 8. Names come from the profiles on this device, by the server-set user ID; a profile the device doesn't have shows as "Unknown user" (spec §4.2).

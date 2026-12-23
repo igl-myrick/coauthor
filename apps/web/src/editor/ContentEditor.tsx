@@ -42,6 +42,7 @@ export function ContentEditor({
   onContentError,
   onReady,
   presence,
+  ownUserId = null,
   describe,
   comments,
   highlights,
@@ -55,6 +56,8 @@ export function ContentEditor({
   onReady?: (editor: Editor) => void;
   /** Who else is here, and where: other people's carets are drawn from it. */
   presence?: PresenceSource;
+  /** This device's user, whose other tabs and devices get no caret here. */
+  ownUserId?: string | null;
   /** The person behind a user ID, for caret labels. */
   describe?: (userId: string) => CursorPerson;
   /** The document's comments, whose threads are placed in the text. */
@@ -80,7 +83,9 @@ export function ContentEditor({
     {
       extensions: editorExtensions(
         doc,
-        presence === undefined ? undefined : { source: presence, describe: people.describe },
+        presence === undefined
+          ? undefined
+          : { source: presence, ownUserId, describe: people.describe },
         comments === undefined ? undefined : { comments },
       ),
       editable: false,
@@ -96,7 +101,7 @@ export function ContentEditor({
         attributes: { role: 'textbox', 'aria-multiline': 'true', 'aria-label': label },
       },
     },
-    [doc, presence, comments],
+    [doc, presence, ownUserId, comments],
   );
 
   // A profile arrived or changed: the carets' names and colors follow.

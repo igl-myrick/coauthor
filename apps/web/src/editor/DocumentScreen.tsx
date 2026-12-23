@@ -280,6 +280,7 @@ export function DocumentScreen({
                 onContentError={onContentError}
                 onReady={setEditor}
                 {...(lease.presence === null ? {} : { presence: lease.presence })}
+                ownUserId={userId}
                 describe={describe}
                 {...commentsUi.page}
               />
