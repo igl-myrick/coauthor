@@ -194,8 +194,9 @@ function caretState(doc: Y.Doc): Map<number, Record<string, unknown>> {
 function renderWithPresence(doc: Y.Doc, name: string) {
   const presence = fakePresence();
   const editors: Editor[] = [];
-  const props = (who: string) => ({
+  const props = (who: string, ownUserId = 'someone-else') => ({
     doc,
+    ownUserId,
     editable: true,
     label: LABEL,
     onContentError: vi.fn(),
@@ -211,6 +212,9 @@ function renderWithPresence(doc: Y.Doc, name: string) {
     rename: (who: string) => {
       view.rerender(<ContentEditor {...props(who)} />);
     },
+    setOwnUser: (id: string) => {
+      view.rerender(<ContentEditor {...props(name, id)} />);
+    },
   };
 }
 
@@ -225,6 +229,18 @@ test("draws other people's carets from the presence handle", async () => {
   await waitFor(() => {
     expect(label(container)).toBe('Ada');
   });
+});
+
+test("does not draw the carets of this user's other tabs", async () => {
+  const doc = docWithParagraph('Hello');
+  const { container, presence, setOwnUser } = renderWithPresence(doc, 'Ada');
+  setOwnUser(ADA);
+  act(() => {
+    presence.put(caretState(doc));
+  });
+  // Drawn on a zero-delay timer after a presence change.
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(container.querySelector('.presence-caret')).toBeNull();
 });
 
 test('redraws when the people map changes', async () => {

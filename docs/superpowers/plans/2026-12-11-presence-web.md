@@ -28,7 +28,7 @@
 
 ## Review Focus
 
-1. **Two tabs of the same user.** Each tab has a different `doc.clientID` but the same user ID. The other tab must not appear as "someone else here" in the avatars (dedupe by user ID, omit own user ID, not just own client ID), but its caret is drawn: it is another place this user is working. Pinned in Task 4 (`omits every state of this user`) and Task 2 (`draws another client of the same user`).
+1. **Two tabs of the same user.** Each tab has a different `doc.clientID` but the same user ID. The other tab must not appear as "someone else here" in the avatars (dedupe by user ID, omit own user ID, not just own client ID), but its caret is drawn: it is another place this user is working. **(Replaced, maintainer, 2026-12-22: it isn't drawn; see the design.)** Pinned in Task 4 (`omits every state of this user`) and Task 2 (`draws another client of the same user`).
 2. **A remote state with `cursor` but no `user`** (an old client, or the window before the server's stamp arrives in tests): not drawn, not counted, no throw. Pinned in Task 2 and Task 4.
 3. **A profile arriving after the cursor is drawn** (pull brings a new collaborator): the label changes from "Unknown user" to the name without a keystroke. Pinned in Task 3 (`redraws when the people map changes`).
 4. **Releasing while offline:** setting local state to `null` when there's no provider must not throw, and the next acquire starts clean. Pinned in Task 1 (`release with no provider`).

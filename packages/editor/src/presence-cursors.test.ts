@@ -8,6 +8,8 @@ import { fakePresence } from './test/fake-presence';
 
 const A = '0190a000-0000-7000-8000-00000000000a';
 const B = '0190a000-0000-7000-8000-00000000000b';
+/** Whoever is at this device. */
+const ME = '0190a000-0000-7000-8000-00000000000e';
 
 const editors: Editor[] = [];
 
@@ -31,7 +33,7 @@ function editorOn(
 ) {
   const editor = new Editor({
     element: document.createElement('div'),
-    extensions: editorExtensions(doc, { source, describe: describeUser }),
+    extensions: editorExtensions(doc, { source, ownUserId: ME, describe: describeUser }),
   });
   editors.push(editor);
   return editor;
@@ -90,7 +92,7 @@ test('draws nothing for a state with a null cursor', async () => {
   expect(carets(editor)).toEqual([]);
 });
 
-test('draws another client of the same user', async () => {
+test('draws every client of someone else', async () => {
   const doc = helloDoc();
   const source = fakeSource();
   const editor = editorOn(doc, source);
@@ -102,6 +104,21 @@ test('draws another client of the same user', async () => {
   );
   await settle();
   expect(carets(editor)).toHaveLength(2);
+});
+
+test('does not draw this user’s other tabs and devices', async () => {
+  const doc = helloDoc();
+  const source = fakeSource();
+  const editor = editorOn(doc, source);
+  source.put(
+    new Map([
+      [7, { user: { id: ME }, cursor: { anchor: at(doc, 0), head: at(doc, 5) } }],
+      [8, { user: { id: A }, cursor: { anchor: at(doc, 7), head: at(doc, 7) } }],
+    ]),
+  );
+  await settle();
+  expect(carets(editor).map((caret) => caret.getAttribute('data-user-id'))).toEqual([A]);
+  expect(editor.view.dom.querySelector('.presence-selection')).toBeNull();
 });
 
 test('does not draw this device’s own client ID, whatever the doc’s is', async () => {
