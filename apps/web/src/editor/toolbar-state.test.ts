@@ -1,7 +1,7 @@
 import { contentExtensions } from '@coauthor/editor';
 import { Editor, type JSONContent } from '@tiptap/react';
 import { afterEach, expect, test } from 'vitest';
-import { readToolbarState } from './toolbar-state';
+import { readToolbarState, type ToolbarState } from './toolbar-state';
 
 let editor: Editor | undefined;
 afterEach(() => {
@@ -111,4 +111,31 @@ test('reads the link', () => {
   );
   ed.commands.setTextSelection(6);
   expect(readToolbarState(ed).link).toBe('https://a.example');
+});
+
+test.each<[string, JSONContent, (state: ToolbarState) => unknown]>([
+  [
+    'a list',
+    { type: 'bulletList', content: [{ type: 'listItem', content: [paragraph(text('two'))] }] },
+    (state) => state.bulletList,
+  ],
+  ['a blockquote', { type: 'blockquote', content: [paragraph(text('two'))] }, (s) => s.blockquote],
+  ['a code block', { type: 'codeBlock', content: [text('two')] }, (state) => state.codeBlock],
+  [
+    'a heading',
+    { type: 'heading', attrs: { level: 1 }, content: [text('two')] },
+    (state) => state.block === 'heading1',
+  ],
+])('a line the selection only touches does not hide that it is in %s', (_name, block, shown) => {
+  // The tools leave such a line out, so what they show does too.
+  const ed = editorWith(paragraph(text('one')), block, paragraph(text('four')));
+  const from = positionOf(ed, 'two');
+  const next = positionOf(ed, 'four');
+  ed.commands.setTextSelection({ from, to: next });
+  expect(shown(readToolbarState(ed))).toBe(true);
+  ed.commands.setTextSelection({ from: positionOf(ed, 'one') + 3, to: from + 3 });
+  expect(shown(readToolbarState(ed))).toBe(true);
+  // One letter of the next line is selected: not all of it is in the block.
+  ed.commands.setTextSelection({ from, to: next + 1 });
+  expect(shown(readToolbarState(ed))).toBe(false);
 });

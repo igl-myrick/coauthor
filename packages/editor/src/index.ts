@@ -19,4 +19,5 @@ export {
 } from './presence-cursors';
 export { BLOCK_DIRECTION_TYPES, BlockDirection } from './block-direction';
 export { ReadOnlySelection } from './read-only-selection';
+export { withSelectedLines } from './selected-lines';
 export { rebuildContent } from './rebuild-content';

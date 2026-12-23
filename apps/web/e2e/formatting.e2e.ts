@@ -154,6 +154,39 @@ test('a custom color waits for Apply, and panel buttons are rounded on every cor
   );
 });
 
+test('a list takes the lines selected, not one the selection only touches', async ({ page }) => {
+  await signIn(page, readUsers().ana);
+  await createDocument(page, 'Selected lines');
+  const editor = editorOf(page, 'Selected lines');
+  await editor.click();
+  for (const [index, line] of ['one', 'two', 'three', 'four'].entries()) {
+    if (index > 0) await page.keyboard.press('Enter');
+    await page.keyboard.type(line);
+  }
+  // Down from the start of "two" to the start of "four".
+  await editor.getByText('two').click();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Shift+ArrowDown');
+  await page.keyboard.press('Shift+ArrowDown');
+  const list = page
+    .getByRole('toolbar', { name: 'Formatting' })
+    .getByRole('button', { name: 'Bulleted list' });
+  await list.click();
+  await expect(editor.getByRole('listitem')).toHaveText(['two', 'three']);
+  await expect(list).toHaveAttribute('aria-pressed', 'true');
+
+  // By shortcut, up from the end of "three" to the end of "one".
+  await list.click();
+  await expect(editor.getByRole('listitem')).toHaveCount(0);
+  await editor.getByText('three').click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Shift+ArrowUp');
+  await page.keyboard.press('Shift+ArrowUp');
+  await page.keyboard.press('Shift+End');
+  await page.keyboard.press('ControlOrMeta+Shift+8');
+  await expect(editor.getByRole('listitem')).toHaveText(['two', 'three']);
+});
+
 test('turning a phone upright keeps an open panel over its backdrop', async ({ page }) => {
   await signIn(page, readUsers().ana);
   await createDocument(page, 'Turned panel');

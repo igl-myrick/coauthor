@@ -7,6 +7,7 @@ import { CommentTracking, type CommentTrackingOptions } from './comment-tracking
 import { CONTENT_FIELD, contentExtensions } from './content-extensions';
 import { PresenceCursors, type PresenceCursorsOptions } from './presence-cursors';
 import { ReadOnlySelection } from './read-only-selection';
+import { SelectedLines } from './selected-lines';
 import { TextRecording } from './text-recording';
 
 /**
@@ -26,6 +27,7 @@ export function editorExtensions(
     Collaboration.configure({ document: doc, field: CONTENT_FIELD }),
     ReadOnlySelection,
     BlockDirection,
+    SelectedLines,
     // Never optional: text whose move isn't recorded is lost to its comments (docs/adr/0006).
     TextRecording,
   ];

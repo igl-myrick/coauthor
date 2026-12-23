@@ -1,5 +1,5 @@
-import { toStoredColor, type StoredColor } from '@coauthor/editor';
-import { useEditorState, type Editor } from '@tiptap/react';
+import { toStoredColor, withSelectedLines, type StoredColor } from '@coauthor/editor';
+import { isActive, useEditorState, type Editor } from '@tiptap/react';
 import { draftFromSelection } from '../comments/start-comment';
 
 export type BlockStyle = 'paragraph' | 'heading1' | 'heading2' | 'heading3' | 'other';
@@ -30,29 +30,31 @@ export type ToolbarState = {
 const storedOrNull = (value: unknown): StoredColor | null =>
   typeof value === 'string' ? toStoredColor(value) : null;
 
-function blockStyle(editor: Editor): BlockStyle {
-  if (editor.isActive('codeBlock')) return 'other';
+function blockStyle(lines: Editor['state']): BlockStyle {
+  if (isActive(lines, 'codeBlock')) return 'other';
   for (const level of [1, 2, 3] as const) {
-    if (editor.isActive('heading', { level })) return `heading${level}`;
+    if (isActive(lines, 'heading', { level })) return `heading${level}`;
   }
-  return editor.isActive('paragraph') ? 'paragraph' : 'other';
+  return isActive(lines, 'paragraph') ? 'paragraph' : 'other';
 }
 
 export function readToolbarState(editor: Editor): ToolbarState {
+  // Whole-line formats are read on the lines their tools change.
+  const lines = withSelectedLines(editor.state);
   const highlighted = editor.isActive('highlight');
   const href: unknown = editor.getAttributes('link')['href'];
   return {
-    block: blockStyle(editor),
+    block: blockStyle(lines),
     bold: editor.isActive('bold'),
     italic: editor.isActive('italic'),
     underline: editor.isActive('underline'),
     strike: editor.isActive('strike'),
     code: editor.isActive('code'),
-    bulletList: editor.isActive('bulletList'),
-    orderedList: editor.isActive('orderedList'),
-    taskList: editor.isActive('taskList'),
-    codeBlock: editor.isActive('codeBlock'),
-    blockquote: editor.isActive('blockquote'),
+    bulletList: isActive(lines, 'bulletList'),
+    orderedList: isActive(lines, 'orderedList'),
+    taskList: isActive(lines, 'taskList'),
+    codeBlock: isActive(lines, 'codeBlock'),
+    blockquote: isActive(lines, 'blockquote'),
     textColor: storedOrNull(editor.getAttributes('textStyle')['color']),
     highlight: highlighted
       ? (storedOrNull(editor.getAttributes('highlight')['color']) ?? 'preset:yellow')
