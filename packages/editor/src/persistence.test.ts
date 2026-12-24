@@ -522,11 +522,17 @@ describe('upload records', () => {
       { rows: [{}, {}], recorded: 1, waits: false },
       { rows: [{}, {}], recorded: 0, waits: true },
       { rows: [{}, { received: 1 as const }], recorded: 0, waits: false },
+      // Merged since: the row its record names is gone.
+      { rows: [{}, {}], recorded: 0, waits: true, merged: true },
     ];
     // Every state between every two others.
     const all = states.flatMap((a) => states.flatMap((b) => states.flatMap((c) => [a, b, c])));
     await db.transaction('rw', contentTables(db), async () => {
-      for (const [n, { rows, recorded }] of all.entries()) await store(keyAt(n), rows, recorded);
+      for (const [n, { rows, recorded, merged }] of all.entries()) {
+        await store(keyAt(n), rows, recorded);
+        const { through } = (merged && (await db.contentUploads.get(keyAt(n)))) || {};
+        if (through !== undefined) await updates().delete(through);
+      }
     });
 
     const found = (await waitingContent(db)).map(({ documentId, kind }) =>
