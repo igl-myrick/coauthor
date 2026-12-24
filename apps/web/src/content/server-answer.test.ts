@@ -114,6 +114,58 @@ test('it lacks a deletion the server never got', () => {
   expect(answerOf(server, client).hasAllOf(client)).toBe(false);
 });
 
+/**
+ * A doc holding "hello", and an edit that builds on one it never got: Yjs keeps such an edit
+ * apart, as pending, until the missing one arrives.
+ */
+function docWithPendingEdit(): Y.Doc {
+  const { server: doc, client: writer } = syncedDocs();
+  writer.getText('t').insert(5, ' lost');
+  const before = Y.encodeStateVector(writer);
+  writer.getText('t').insert(10, ' kept');
+  Y.applyUpdate(doc, Y.encodeStateAsUpdate(writer, before));
+  expect(doc.store.pendingStructs).not.toBeNull();
+  expect(doc.getText('t').toJSON()).toBe('hello');
+  return doc;
+}
+
+test('it has all of a doc whose only extra is an edit still missing the one before it', () => {
+  const server = docWithPendingEdit();
+  const client = new Y.Doc();
+  // As the provider applies the answer: the server passes on what it holds as pending.
+  Y.applyUpdate(client, Y.encodeStateAsUpdate(server));
+  expect(client.store.pendingStructs).not.toBeNull();
+  expect(answerOf(server, client).hasAllOf(client)).toBe(true);
+});
+
+test('with an edit pending, it still lacks a deletion or an insertion the server never got', () => {
+  const server = docWithPendingEdit();
+  const deleted = new Y.Doc();
+  Y.applyUpdate(deleted, Y.encodeStateAsUpdate(server));
+  deleted.getText('t').delete(1, 2);
+  expect(answerOf(server, deleted).hasAllOf(deleted)).toBe(false);
+  const inserted = new Y.Doc();
+  Y.applyUpdate(inserted, Y.encodeStateAsUpdate(server));
+  inserted.getText('t').insert(0, '!');
+  expect(answerOf(server, inserted).hasAllOf(inserted)).toBe(false);
+});
+
+test('a deletion the server holds as pending doesn’t pass for the text it deletes', () => {
+  const { server, client } = syncedDocs();
+  client.getText('t').insert(5, ' lost');
+  const insertion = Y.encodeStateAsUpdate(client, Y.encodeStateVector(server));
+  const before = Y.snapshot(client);
+  client.getText('t').delete(5, 5);
+  // Only the deletion arrives: no new structs, just the delete set.
+  Y.applyUpdate(server, Y.encodeStateAsUpdate(client, Y.encodeStateVector(before.sv)));
+  expect(server.store.pendingDs).not.toBeNull();
+
+  const answer = answerOf(server, client);
+  expect(answer.hasAllOf(client)).toBe(false);
+  // The record stops at the first saved change the answer lacks: here the insertion.
+  expect(Y.snapshotContainsUpdate(answer.onServer, insertion)).toBe(false);
+});
+
 test('step 2 alone, an update and other messages give nothing', () => {
   const { server, client } = syncedDocs();
   const reader = createAnswerReader();

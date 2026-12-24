@@ -88,6 +88,8 @@ A document closed before its last answer stays waiting, and the uploader checks 
 
 **The bug fix.** `ConnectionState` keeps its shape, but `synced` changes meaning. After each connect it is false until, on a writable connection, an answer contains the whole doc, or, on a read-only one, the server has answered. Asking again later never turns it back to false. The status line and the Leave warning already need both `synced` and a count of 0, so they need no change. A released document also stays open until both hold, not only the count.
 
+"The whole doc" means the edits and deletions it has integrated. If someone's edit reaches the server without the one it builds on, the server keeps it as pending and passes it on, but its state vector never reaches it until the author sends the missing edit. Counting it would leave everyone else at "Syncing…" for good.
+
 The builder first reproduces the bug with a failing test. If it can't be reproduced, they say so; the record still needs the server's answer.
 
 ## The uploader

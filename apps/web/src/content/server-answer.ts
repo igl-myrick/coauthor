@@ -9,13 +9,31 @@ import * as Y from 'yjs';
 export type ServerAnswer = {
   /** What the server has. */
   onServer: Y.Snapshot;
-  /** Whether that is everything in `doc` now. */
+  /**
+   * Whether that is everything in `doc` now. Edits `doc` was sent without the ones they build
+   * on don't count (`hasIntegrated`).
+   */
   hasAllOf(doc: Y.Doc): boolean;
 };
 
 // The sync protocol's message types.
 const SYNC_STEP_1 = 0;
 const SYNC_STEP_2 = 1;
+
+/**
+ * Whether `onServer` has every edit and deletion `doc` has integrated. Yjs keeps an edit whose
+ * predecessor is missing apart, as pending, and `encodeStateAsUpdate` includes those. They must not
+ * count: they came from the server, which holds them as pending too, so its state vector never
+ * reaches them until their author sends the missing edit, and that may never happen. An edit made
+ * here is always integrated.
+ */
+function hasIntegrated(onServer: Y.Snapshot, doc: Y.Doc): boolean {
+  const local = Y.snapshot(doc);
+  for (const [client, clock] of local.sv) {
+    if ((onServer.sv.get(client) ?? 0) < clock) return false;
+  }
+  return Y.equalDeleteSets(onServer.ds, Y.mergeDeleteSets([onServer.ds, local.ds]));
+}
 
 /** Collects one connection's sync messages into the server's answers. */
 export function createAnswerReader(): {
@@ -39,15 +57,12 @@ export function createAnswerReader(): {
     if (syncType !== SYNC_STEP_2 || stateVector === null) return null;
     const vector = stateVector;
     stateVector = null;
-    const onServer = Y.createSnapshot(Y.decodeUpdate(message.readVarUint8Array()).ds, vector);
-    return {
-      onServer,
-      hasAllOf: (doc) =>
-        Y.snapshotContainsUpdate(
-          onServer,
-          Y.encodeStateAsUpdate(doc, Y.encodeStateVector(onServer.sv)),
-        ),
-    };
+    // Merged with nothing, the set is sorted and joined up, as the comparisons with it need. It can
+    // name deletions the server holds as pending, of text it lacks. They claim nothing false: the
+    // vector doesn't reach that text, so neither a doc nor a saved change that has it is covered.
+    const deleted = Y.mergeDeleteSets([Y.decodeUpdate(message.readVarUint8Array()).ds]);
+    const onServer = Y.createSnapshot(deleted, vector);
+    return { onServer, hasAllOf: (doc) => hasIntegrated(onServer, doc) };
   }
 
   return {

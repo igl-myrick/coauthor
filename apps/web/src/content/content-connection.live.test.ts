@@ -14,7 +14,7 @@ import {
 } from '@coauthor/server/testing';
 import { uuidv7 } from '@coauthor/shared';
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider';
-import { afterEach, beforeAll, expect, test, vi } from 'vitest';
+import { afterEach, beforeAll, expect, test, vi, type MockInstance } from 'vitest';
 import * as Y from 'yjs';
 import type { ConnectionState } from './connection-state';
 import {
@@ -524,6 +524,58 @@ test('after offline edits, it never reads synced with nothing unsynced before th
   );
   await until(connection, isSettled);
   expect(early).toEqual([]);
+});
+
+test('an edit whose predecessor the server never got leaves nobody else syncing for good', async () => {
+  const port = await startServer();
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, 'editor');
+  const held = () => current!.hocuspocus.documents.get(`doc:${documentId}`)?.store.pendingStructs;
+  // Ben keeps the document open on the server throughout.
+  const ben = connect(socketTo(port), documentId, tokenOf(other));
+  ben.connection.start();
+  await until(ben.connection, isSettled);
+
+  // Ana reopens the document with an edit made offline, and types before the server has asked
+  // for that one. Everything she sends after that is lost.
+  const socket = socketTo(port);
+  const ana = connect(socket, documentId, tokenOf(owner));
+  ana.doc.getText('t').insert(0, 'offline');
+  let lost: MockInstance | undefined;
+  const unsubscribe = ana.connection.subscribe(() => {
+    if (!isConnected(ana.connection.getState())) return;
+    unsubscribe();
+    ana.doc.getText('t').insert(7, ' typed');
+    lost = vi.spyOn(socket, 'send').mockImplementation(() => {});
+  });
+  ana.connection.start();
+  await vi.waitFor(() => {
+    expect(held()).toBeTruthy();
+  });
+  expect(textOnServer(documentId)).toBe('');
+  await goOffline(socket, ana.connection);
+
+  ben.doc.getText('t').insert(0, 'from ben');
+  await until(ben.connection, isSettled);
+  const opened = connect(socketTo(port), documentId, tokenOf(other));
+  opened.connection.start();
+  await until(opened.connection, isSettled);
+  expect(opened.doc.getText('t').toJSON()).toBe('from ben');
+  // It was passed what the server can't use yet, and still settled.
+  expect(opened.doc.store.pendingStructs).not.toBeNull();
+
+  lost!.mockRestore();
+  void socket.connect();
+  await until(ana.connection, isSettled);
+  const everyone = [ana, ben, opened];
+  await vi.waitFor(() => {
+    const texts = everyone.map(({ doc }) => doc.getText('t').toJSON());
+    expect(texts[0]).toContain('offline typed');
+    expect(texts[0]).toContain('from ben');
+    expect(new Set([...texts, textOnServer(documentId)]).size).toBe(1);
+  });
+  for (const { connection } of everyone) await until(connection, isSettled);
+  expect(held()).toBeNull();
 });
 
 test('edits keep coming after a reconnect: it still settles', async () => {
