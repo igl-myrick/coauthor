@@ -1,7 +1,7 @@
 // Uploads the changes waiting in documents nobody has open (background upload design, "The
 // uploader"). One tab per database does it, a round at a time.
 
-import { waitingContent, type WaitingContent } from '@coauthor/editor/persistence';
+import { contentKey, waitingContent, type WaitingContent } from '@coauthor/editor/persistence';
 import type { Uuid } from '@coauthor/shared';
 import { signedInUserId, type LocalDatabase } from '@coauthor/sync';
 import type { ContentManager } from './content-manager';
@@ -52,12 +52,8 @@ export function startBackgroundUpload(options: {
   /** Documents whose content can't be loaded: left until the app restarts. */
   const unreadable = new Set<Uuid>();
 
-  function keyOf({ documentId, kind }: WaitingContent): string {
-    return kind === 'content' ? documentId : `${documentId}:comments`;
-  }
-
   function stillRefused(waiting: WaitingContent, now: Omit<Refusal, 'last'>): boolean {
-    const refusal = refusals.get(keyOf(waiting));
+    const refusal = refusals.get(contentKey(waiting.documentId, waiting.kind));
     return (
       refusal !== undefined &&
       refusal.last === waiting.last &&
@@ -94,7 +90,7 @@ export function startBackgroundUpload(options: {
     // next round takes it.
     for (const each of await waitingContent(db)) {
       if (each.documentId !== documentId || !outcome.refused.includes(each.kind)) continue;
-      refusals.set(keyOf(each), { last: each.last, ...now });
+      refusals.set(contentKey(each.documentId, each.kind), { last: each.last, ...now });
     }
   }
 

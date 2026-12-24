@@ -3,6 +3,7 @@
 // document's metadata. This is the only module that imports `y-dexie`; it imports nothing else
 // from this package, so `@coauthor/sync` can use it without loading the Tiptap schema.
 
+import type { DocumentKind } from '@coauthor/shared';
 import { Dexie, type Table } from 'dexie';
 import yDexie, { DexieYProvider } from 'y-dexie';
 import * as Y from 'yjs';
@@ -62,14 +63,18 @@ const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const DOCUMENT_ID = new RegExp(`^${UUID}$`);
 const KEY = new RegExp(`^${UUID}(:comments)?$`);
 
+/** The key a document's content (`{id}`) or comments (`{id}:comments`) are saved under. */
+export function contentKey(documentId: string, kind: DocumentKind): string {
+  return kind === 'content' ? documentId : `${documentId}:comments`;
+}
+
 // Marks the bridge's own applications, so neither side sends them back.
 const BRIDGE = Symbol('persistence bridge');
 
 /**
- * Saves `doc` under `key` (`{documentId}` for content, `{documentId}:comments` for comments)
- * and loads what is stored there into it. `y-dexie` owns the doc it persists, so the caller's
- * doc is bridged to it rather than replaced: `y-dexie` destroying its doc never touches the
- * caller's. The handle detaches by itself when the stored row is deleted (here, in another tab
+ * Saves `doc` under `key` (from `contentKey`) and loads what is stored there into it.
+ * `y-dexie` owns the doc it persists, so the caller's doc is bridged to it rather than
+ * replaced: `y-dexie` destroying its doc never touches the caller's. The handle detaches by itself when the stored row is deleted (here, in another tab
  * or by a committed transaction) and when the caller's doc is destroyed.
  */
 export function attachPersistence(db: ContentDatabase, doc: Y.Doc, key: string): PersistenceHandle {
@@ -208,7 +213,7 @@ export async function clearPersistence(db: ContentDatabase, documentId: string):
   if (!DOCUMENT_ID.test(documentId)) {
     throw new Error(`Not a document ID: ${JSON.stringify(documentId)}`);
   }
-  const keys = [documentId, `${documentId}:comments`];
+  const keys = [contentKey(documentId, 'content'), contentKey(documentId, 'comments')];
   await inContentTransaction(db, async () => {
     await db.contents.bulkDelete(keys);
     await db.contentUploads.bulkDelete(keys);

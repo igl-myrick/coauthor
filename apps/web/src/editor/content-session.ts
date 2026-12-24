@@ -2,7 +2,7 @@
 // through content persistence (ADR 0005). Plain TypeScript so its lifecycle is testable
 // without React.
 
-import { attachPersistence } from '@coauthor/editor/persistence';
+import { attachPersistence, contentKey } from '@coauthor/editor/persistence';
 import type { DocumentKind, Uuid } from '@coauthor/shared';
 import type { LocalDatabase } from '@coauthor/sync';
 import * as Y from 'yjs';
@@ -28,9 +28,7 @@ export function openContentSession(
   kind: DocumentKind = 'content',
 ): ContentSession {
   const doc = new Y.Doc();
-  // The content key is the bare document ID, and the comments' is `{id}:comments` (spec §7.1).
-  const key = kind === 'content' ? documentId : `${documentId}:comments`;
-  const persistence = attachPersistence(db, doc, key);
+  const persistence = attachPersistence(db, doc, contentKey(documentId, kind));
   let closed = false;
   persistence.onSaveError((error) => {
     console.warn(`Saving document ${kind} on this device failed`, error);

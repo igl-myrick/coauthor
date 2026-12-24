@@ -4,7 +4,7 @@
 // them. Plain TypeScript; `main.tsx` creates one and wires the session to `pause` and `resume`.
 
 import { CONTENT_SCHEMA_VERSION } from '@coauthor/editor';
-import { markUploaded } from '@coauthor/editor/persistence';
+import { contentKey, markUploaded } from '@coauthor/editor/persistence';
 import type { DocumentKind, Uuid } from '@coauthor/shared';
 import type { LocalDatabase } from '@coauthor/sync';
 import { HocuspocusProviderWebsocket, WebSocketStatus } from '@hocuspocus/provider';
@@ -254,10 +254,9 @@ export function createContentManager(options: {
 
   /** Records what the server has of one of the entry's docs. Never throws. */
   function recordUploaded(entry: Entry, kind: DocumentKind, onServer: Y.Snapshot): void {
-    const key = kind === 'content' ? entry.documentId : `${entry.documentId}:comments`;
     const mark = async () => {
       try {
-        await markUploaded(db, key, onServer);
+        await markUploaded(db, contentKey(entry.documentId, kind), onServer);
       } catch (error) {
         // The changes stay waiting. Expected when the database went away with the entry.
         if (entry.closed && !db.isOpen()) return;
