@@ -23,6 +23,9 @@ export type DocumentAtRisk = {
  * or comments not known to be uploaded, or a rejected create. `unsaved` adds the open documents
  * with edits that failed to save, which the database can't know about (the content manager's
  * `unsavedDocuments`). Joins a surrounding transaction.
+ *
+ * Tables are read whole and filtered here: Dexie's `filter` steps through the rows one request at a
+ * time, and WebKit can take about 15 ms for each.
  */
 export function documentsAtRisk(
   db: LocalDatabase,
@@ -31,10 +34,11 @@ export function documentsAtRisk(
   return db.transaction('r', [db.documents, db.outbox, ...contentTables(db)], async () => {
     // A waiting open doesn't count: losing it loses only when a document was last opened, and
     // the user changed nothing (lists design).
-    const entries = await db.outbox.filter((entry) => entry.op !== 'userState.touch').toArray();
+    const entries = (await db.outbox.toArray()).filter((entry) => entry.op !== 'userState.touch');
     const changed = new Set(entries.map(documentIdOf));
     const waiting = new Set((await waitingContent(db)).map(({ documentId }) => documentId));
-    const rejected = await db.documents.filter(isRejectedCreate).primaryKeys();
+    const conflicts = await db.documents.where('syncState').equals('conflict').toArray();
+    const rejected = conflicts.filter(isRejectedCreate).map(({ id }) => id);
 
     const ids = [...new Set([...changed, ...waiting, ...rejected, ...unsaved])];
     const rows = await db.documents.bulkGet(ids);

@@ -18,6 +18,7 @@ import {
   type ContentRow,
   type ContentUploadRow,
 } from './persistence';
+import { countRequests } from './test/count-requests';
 
 class TestDatabase extends Dexie {
   declare readonly contents: Table<ContentRow, string>;
@@ -483,6 +484,62 @@ describe('upload records', () => {
     await markUploaded(db, id, await everything(id));
 
     expect(await waitingContent(db)).toEqual([]);
+  });
+
+  // Written straight to the tables: these are about which rows are read, not how they got there.
+  const keyAt = (n: number) =>
+    `00000000-0000-4000-8000-${Math.floor(n / 2)
+      .toString(16)
+      .padStart(12, '0')}${n % 2 === 0 ? '' : ':comments'}`;
+  const u = new Uint8Array([0, 0]);
+  const store = async (key: string, rows: { received?: 1 }[], recorded: number | null) => {
+    await db.contents.add({ key });
+    const numbers: number[] = [];
+    for (const row of rows) {
+      numbers.push(
+        await db.table<object, number>('$contents.doc_updates').add({ k: key, u, ...row }),
+      );
+    }
+    const through = recorded === null ? undefined : numbers[recorded];
+    if (through !== undefined) await db.contentUploads.add({ key, through });
+  };
+
+  it('reading what is waiting takes no more requests with more documents', async () => {
+    const requests = [];
+    for (const upTo of [6, 60]) {
+      for (let n = await db.contents.count(); n < upTo; n += 1) await store(keyAt(n), [{}], 0);
+      if (upTo === 6) await store(keyAt(1000), [{}, {}], 0);
+      requests.push(await countRequests(() => waitingContent(db)));
+    }
+    expect(requests[1]).toBe(requests[0]);
+  });
+
+  it('finds what is waiting whatever is stored beside it', async () => {
+    const states = [
+      { rows: [], recorded: null, waits: false },
+      { rows: [{}], recorded: null, waits: true },
+      { rows: [{}], recorded: 0, waits: false },
+      { rows: [{}, {}], recorded: 1, waits: false },
+      { rows: [{}, {}], recorded: 0, waits: true },
+      { rows: [{}, { received: 1 as const }], recorded: 0, waits: false },
+      // Merged since: the row its record names is gone.
+      { rows: [{}, {}], recorded: 0, waits: true, merged: true },
+    ];
+    // Every state between every two others.
+    const all = states.flatMap((a) => states.flatMap((b) => states.flatMap((c) => [a, b, c])));
+    await db.transaction('rw', contentTables(db), async () => {
+      for (const [n, { rows, recorded, merged }] of all.entries()) {
+        await store(keyAt(n), rows, recorded);
+        const { through } = (merged && (await db.contentUploads.get(keyAt(n)))) || {};
+        if (through !== undefined) await updates().delete(through);
+      }
+    });
+
+    const found = (await waitingContent(db)).map(({ documentId, kind }) =>
+      kind === 'comments' ? `${documentId}:comments` : documentId,
+    );
+
+    expect(found).toEqual(all.flatMap(({ waits }, n) => (waits ? [keyAt(n)] : [])));
   });
 
   it('comments are their own entry', async () => {
