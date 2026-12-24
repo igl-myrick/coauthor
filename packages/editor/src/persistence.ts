@@ -4,7 +4,7 @@
 // from this package, so `@coauthor/sync` can use it without loading the Tiptap schema.
 
 import type { DocumentKind } from '@coauthor/shared';
-import { Dexie, liveQuery, type Table } from 'dexie';
+import { Dexie, liveQuery, type DBCore, type Table } from 'dexie';
 import yDexie, { DexieYProvider } from 'y-dexie';
 import * as Y from 'yjs';
 
@@ -14,9 +14,11 @@ export const CONTENT_STORES = { contents: 'key, doc: Y.Doc' };
 /** The upload records table, for a database version after the one with CONTENT_STORES. */
 export const CONTENT_UPLOAD_STORES = { contentUploads: 'key' };
 
-/** `y-dexie`'s addon, with our hook on its rows, for the database's `addons`. */
+/** `y-dexie`'s addon, with what we add to the saving of its rows, for the database's `addons`. */
 export const contentAddon = (db: Dexie): void => {
   yDexie(db);
+  // Outside Dexie's hooks (2), and inside `y-dexie`'s own part (50).
+  db.use({ stack: 'dbcore', name: 'refuseReplaced', level: 10, create: refuseReplaced });
   // Every tab compresses, even one that never attaches a doc, so the hook can't wait for that.
   // Dexie runs this before any other request, each time the database opens.
   db.on('ready', () => hookRows(db), true);
@@ -76,10 +78,18 @@ export type PersistenceHandle = {
  * A row of `y-dexie`'s updates table: `i` numbers it, `k` is its key, `u` is a V2 update.
  * `received` is ours: the change came from the server, so it isn't waiting. `y-dexie` drops it when
  * it merges rows, and the merged row then counts as waiting until the server is asked.
- * `r` is ours too: the replacement of the content that the doc which made the change had loaded.
- * Merged rows and those of a doc given on `add` don't have it.
  */
-type UpdateRow = { i: number; k: string; u: Uint8Array; received?: 1; r?: number };
+type UpdateRow = { i: number; k: string; u: Uint8Array; received?: 1 };
+
+/**
+ * A row of ours in the same table, once `key`'s content was replaced: the same `replacement` as in
+ * its `ContentRow`. `y-dexie` saves an update in a transaction with this table only, so this is
+ * where that transaction can see whether the content is still the one the update was made in
+ * (`refuseReplaced`). Without a `k`, nothing that reads a key's updates finds it. `y-dexie` keeps
+ * rows with a string for number to hold its merging back, but only by fields this one lacks.
+ */
+type ReplacementMarker = { i: string; replacement: number };
+const markerNumber = (key: string) => `replaced:${key}`;
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const DOCUMENT_ID = new RegExp(`^${UUID}$`);
@@ -99,13 +109,50 @@ const RECEIVED = Symbol('persistence bridge, received');
 const receivedUpdates = new WeakSet<Uint8Array>();
 /** The replacement each of `y-dexie`'s docs was loaded for. */
 const replacementOf = new WeakMap<Y.Doc, number>();
-/** The same for each update of those docs, by the array it saves. */
-const updateReplacements = new WeakMap<Uint8Array, number>();
+/** Which of those docs each update was made in, by the array it saves. */
+const madeIn = new WeakMap<Uint8Array, Y.Doc>();
 const markUpdate = (update: Uint8Array, origin: unknown, stored: Y.Doc) => {
   if (origin === RECEIVED) receivedUpdates.add(update);
-  const replacement = replacementOf.get(stored);
-  if (replacement !== undefined) updateReplacements.set(update, replacement);
+  madeIn.set(update, stored);
 };
+
+/** Why an update wasn't saved: its content was replaced since the doc it was made in loaded. */
+class ReplacedError extends Error {
+  override name = 'ReplacedError';
+}
+
+/**
+ * Has the database refuse an update made in content that was replaced since. It asks in the
+ * transaction that saves the update, so the new content never holds it, not even for a moment in
+ * which another doc could load it. A `creating` hook can't wait for the answer. Aborting from
+ * one instead fails the write itself, which breaks Dexie's cache of live queries.
+ */
+function refuseReplaced(core: DBCore): Partial<DBCore> {
+  return {
+    ...core,
+    table(name) {
+      const table = core.table(name);
+      if (name !== UPDATES_TABLE) return table;
+      return {
+        ...table,
+        mutate(request) {
+          // `y-dexie` saves each update by itself.
+          const row = request.type === 'add' ? (request.values[0] as UpdateRow) : undefined;
+          const stored = row && madeIn.get(row.u);
+          if (!stored) return table.mutate(request);
+          return table
+            .get({ trans: request.trans, key: markerNumber(row.k) })
+            .then((marker: ReplacementMarker | undefined) => {
+              if ((marker?.replacement ?? 0) !== replacementOf.get(stored)) {
+                throw new ReplacedError('Content was replaced');
+              }
+              return table.mutate(request);
+            });
+        },
+      };
+    },
+  };
+}
 
 /** `y-dexie`'s docs that were destroyed because their content was replaced, not deleted. */
 const replacedDocs = new WeakSet<Y.Doc>();
@@ -120,8 +167,8 @@ function destroyReplaced(stored: Y.Doc): void {
 
 const hookedRows = new WeakSet<Dexie>();
 /**
- * Has `db` mark the rows of updates (`UpdateRow`), in the same write that saves them, and refuse
- * a merged row that a compression made from old rows.
+ * Has `db` mark the rows of received updates, in the same write that saves them, and refuse a
+ * merged row that a compression made from old rows.
  */
 function hookRows(db: Dexie): void {
   if (hookedRows.has(db)) return;
@@ -136,8 +183,6 @@ function hookRows(db: Dexie): void {
       throw new Error('Compression stopped: it read old rows that are gone');
     }
     if (receivedUpdates.has(row.u)) row.received = 1;
-    const replacement = updateReplacements.get(row.u);
-    if (replacement !== undefined) row.r = replacement;
   });
 }
 
@@ -179,8 +224,31 @@ export function attachPersistence(
     if (origin === BRIDGE || !stored || stored.isDestroyed) return;
     Y.applyUpdate(stored, update, isFromServer(origin) ? RECEIVED : BRIDGE);
   };
+  // `y-dexie` may load a replacement into the doc it already had, before the watch below hears of
+  // it. So what it loads goes to the caller only once the content turns out, after that, to still
+  // be the same.
+  const toForward: Uint8Array[] = [];
+  let forwarding = false;
+  const forward = async () => {
+    if (forwarding) return;
+    forwarding = true;
+    try {
+      while (toForward.length > 0) {
+        const loadedBefore = toForward.length;
+        const row = await db.contents.get(key);
+        // Whoever noticed it is gone detaches this.
+        if (detached || !row || (row.replacement ?? 0) !== replacement) return;
+        for (const update of toForward.splice(0, loadedBefore)) Y.applyUpdate(doc, update, BRIDGE);
+      }
+    } finally {
+      forwarding = false;
+    }
+  };
   const toCaller = (update: Uint8Array, origin: unknown) => {
-    if (origin !== BRIDGE && origin !== RECEIVED) Y.applyUpdate(doc, update, BRIDGE);
+    if (origin === BRIDGE || origin === RECEIVED) return;
+    toForward.push(update);
+    // If the database can't be read, they stay in line for the next time.
+    if (loaded) void forward().catch(() => undefined);
   };
 
   const detach = (reason: unknown = new Error('Persistence was detached before it loaded')) => {
@@ -202,14 +270,14 @@ export function attachPersistence(
   };
   const onCallerDestroy = () => void detach();
   // While we hold a reference, `y-dexie`'s doc is destroyed only when the row is gone or its content
-  // was replaced. Until that was noticed, edits here (or in another tab) were still written as
-  // update rows for the old content; every such write was queued before this point, so the removal
-  // runs after them. It comes before the listeners, which may attach a new doc.
+  // was replaced. Until it noticed a missing row, edits here (or in another tab) were still written
+  // as update rows for the deleted row; every such write was queued before this point, so the
+  // removal runs after them. (After a replacement they are refused.)
   const onStoredDestroy = () => {
     const replaced = stored !== undefined && replacedDocs.has(stored);
     const listeners = replaced ? [...replacedListeners] : [];
     void detach(replaced ? new Error('Content was replaced') : undefined);
-    void removeLeftoverUpdates(db, key).catch(() => undefined);
+    void removeOrphanedUpdates(db, key).catch(() => undefined);
     for (const listener of listeners) listener();
   };
   doc.on('destroy', onCallerDestroy);
@@ -220,10 +288,7 @@ export function attachPersistence(
     const loading = await db.transaction('rw', contentTables(db), async () => {
       const row = await db.contents.get(key);
       if (!row) await db.contents.add({ key });
-      const found = row?.replacement ?? 0;
-      // A tab that closed before it heard of a replacement may have left some.
-      if (found > 0) await deleteOtherReplacements(db, key, found);
-      return found;
+      return row?.replacement ?? 0;
     });
     if (detached) return;
 
@@ -242,7 +307,8 @@ export function attachPersistence(
     // `y-dexie` reports a failed write of an update here. Before the load, the same errors
     // reject `whenLoaded`, and the handle detaches.
     const onProviderError = (error: unknown) => {
-      if (!loaded || detached) return;
+      // A save refused because the content was replaced isn't a device that can't save.
+      if (!loaded || detached || error instanceof ReplacedError) return;
       saveFailed = true;
       for (const listener of [...saveErrorListeners]) listener(error);
     };
@@ -266,12 +332,21 @@ export function attachPersistence(
     await provider.whenLoaded;
     if (detached) return;
 
-    Y.applyUpdate(doc, Y.encodeStateAsUpdate(current), BRIDGE);
-    Y.applyUpdate(current, Y.encodeStateAsUpdate(doc), BRIDGE);
+    const content = Y.encodeStateAsUpdate(current);
     current.on('update', toCaller);
+    // As in `forward`: what was loaded may already be a replacement.
+    const row = await db.contents.get(key);
+    if (detached) return;
+    if (row && (row.replacement ?? 0) !== loading) {
+      destroyReplaced(current);
+      return;
+    }
+    Y.applyUpdate(doc, content, BRIDGE);
+    Y.applyUpdate(current, Y.encodeStateAsUpdate(doc), BRIDGE);
     doc.on('update', toStored);
     replacement = loading;
     loaded = true;
+    void forward().catch(() => undefined);
     settle?.resolve();
   };
   load().catch((error: unknown) => void detach(error));
@@ -327,6 +402,9 @@ export async function replaceContent(db: ContentDatabase, key: string, doc: Y.Do
     await db.contents.delete(key);
     await db.contentUploads.delete(key);
     await db.contents.add({ key, replacement, doc });
+    await db
+      .table<ReplacementMarker, string>(UPDATES_TABLE)
+      .put({ i: markerNumber(key), replacement });
     const through = await lastRowNumber(db, key);
     // An empty doc has no update to record.
     if (through !== undefined) await db.contentUploads.add({ key, through });
@@ -348,26 +426,11 @@ export function contentStamp(
   }));
 }
 
-/** Deletes the update rows of `key` that were made in content other than `replacement`. */
-async function deleteOtherReplacements(
-  db: ContentDatabase,
-  key: string,
-  replacement: number,
-): Promise<void> {
-  await db
-    .table<UpdateRow, number>(UPDATES_TABLE)
-    .where('k')
-    .equals(key)
-    .filter(({ r }) => r !== undefined && r !== replacement)
-    .delete();
-}
-
-/** Deletes the update rows left for `key` by content that has since been deleted or replaced. */
-function removeLeftoverUpdates(db: ContentDatabase, key: string): Promise<void> {
+/** Deletes the update rows left for `key`, unless its row exists again (it was re-attached). */
+function removeOrphanedUpdates(db: ContentDatabase, key: string): Promise<void> {
   return db.transaction('rw', contentTables(db), async () => {
-    const row = await db.contents.get(key);
-    if (row) await deleteOtherReplacements(db, key, row.replacement ?? 0);
-    else await db.table(UPDATES_TABLE).where('k').equals(key).delete();
+    if (await db.contents.get(key)) return;
+    await db.table(UPDATES_TABLE).where('k').equals(key).delete();
   });
 }
 
@@ -391,6 +454,7 @@ export async function clearPersistence(db: ContentDatabase, documentId: string):
   const keys = [contentKey(documentId, 'content'), contentKey(documentId, 'comments')];
   await inContentTransaction(db, async () => {
     await db.contents.bulkDelete(keys);
+    await db.table<ReplacementMarker, string>(UPDATES_TABLE).bulkDelete(keys.map(markerNumber));
     await db.contentUploads.bulkDelete(keys);
   });
 }
@@ -398,6 +462,7 @@ export async function clearPersistence(db: ContentDatabase, documentId: string):
 /** Deletes every document's content and comments (sign-out). Joins a surrounding transaction. */
 export async function clearAllPersistence(db: ContentDatabase): Promise<void> {
   await inContentTransaction(db, async () => {
+    // This empties `y-dexie`'s updates table too, with our markers.
     await db.contents.clear();
     await db.contentUploads.clear();
   });
