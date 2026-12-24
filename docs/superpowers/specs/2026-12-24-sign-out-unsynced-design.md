@@ -48,6 +48,7 @@ The dialog names documents rather than counting changes (maintainer, 2026-12-24)
 
 - an outbox entry changes it, other than `userState.touch`;
 - `waitingContent(db)` lists its content or its comments;
+- it is open in this tab with edits that failed to save and that the server isn't known to have;
 - its create was rejected (`isRejectedCreate`), even with no content.
 
 `onlyHere` is true when the server isn't known to have the document (`version` 0 and `changeSeq` `null`), so signing out loses all of it.
@@ -84,12 +85,12 @@ Syncing carries on during the wait and while the dialog is open; only step 4 pau
 
 `uploadNow` joins `syncNow` in the router context. Both places that sign out, the account menu and "Sign out and use another account" on the share page, get all of this from `useSignOut`.
 
-### Known limits (from the branch review, 2026-12-24)
+### Known limits
 
-- **Someone else typing without a 3-second pause** in a document open here keeps it at risk: received changes count until the server is asked again, and each one puts that off. Signing out then waits the full 10 seconds and names the document, though this user may have changed nothing.
-- **An edit that failed to save on the device** (storage full) is only in the open document, so it isn't counted. The document's banner has warned about it by then.
+The branch review (2026-12-24) found two: someone else typing kept an open document at risk, and an edit that failed to save on the device wasn't counted. The [open documents design](2026-12-24-open-documents-at-risk-design.md) fixes both. What remains:
 
-Both need changes to the content connection or manager, outside this task.
+- **An edit that failed to save in another tab** isn't counted. That tab's banner has warned about it by then.
+- **Rows that `y-dexie` merges in the instant between the last check and the clear** can still bring up the dialog. Nothing is lost.
 
 ## On screen
 

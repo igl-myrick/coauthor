@@ -55,10 +55,10 @@ In both, the change is still on the device that made it, and uploads when that d
 
 A new table, `contentUploads: 'key'`, with rows `{ key, through }`. `key` is the content key (`{id}` or `{id}:comments`). `through` is the number (`i`) of the last update row the server has; no record means none.
 
-**A key is waiting** when its `contents` row exists and its highest update row number is above `through`. This reads row numbers only, never content.
+**A key is waiting** when its `contents` row exists and its highest update row number is above `through`. Rows received from the server don't count. For a document with nothing saved since the record, this reads row numbers only.
 
 - `y-dexie` numbers rows upward and never reuses a number, and its compression keeps the highest number of the rows it merges. So compression never makes a waiting edit look uploaded.
-- Changes received from others are saved as rows too. They count as waiting until the record moves past them. At worst that costs one extra check.
+- Changes received from others are saved as rows too, marked as received, and don't count as waiting (changed 2026-12-24, [open documents design](2026-12-24-open-documents-at-risk-design.md)). Compression drops the mark; the merged row then waits until the server is asked, which costs one extra check.
 - Copies and imports are waiting from the start, because `saveContent` adds a row.
 
 Three changes to the interface:
@@ -82,7 +82,8 @@ The answer is used once the messages have been applied, so changes it brought ar
 **When it is asked:**
 
 - Every connect does it already. On a writable connection whose first answer lacks some of the doc, the connection asks again with `provider.forceSync()` until an answer has everything: at once, then after 300 ms, doubling up to 5 seconds **(call)**.
-- 3 seconds after a doc's last change, its own or received, on any connection **(call)**. So it costs nothing while someone types.
+- 3 seconds after the user's own last change, on any connection **(call)**. So it costs nothing while they type.
+- After a received change, only if something is still waiting on the device, which is checked within 5 seconds (changed 2026-12-24, as above). Someone else's typing doesn't put off the check on the user's own edits.
 
 A document closed before its last answer stays waiting, and the uploader checks it. A failed `markUploaded` is logged and changes nothing else.
 
