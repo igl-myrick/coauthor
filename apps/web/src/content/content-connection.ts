@@ -18,8 +18,13 @@ import { createAnswerReader, type ServerAnswer } from './server-answer';
 
 export type ContentConnection = {
   getState(): ConnectionState;
-  /** Called after every state change; returns the unsubscribe function. */
+  /** Called after every state change, and as `serverHasAll` says; returns the unsubscribe function. */
   subscribe(listener: () => void): () => void;
+  /**
+   * Whether the server has said it has everything now in the doc. Listeners are also called when
+   * this becomes true.
+   */
+  serverHasAll(): boolean;
   /** Connects, unless already connecting or refused; ends a wait for a retry. */
   start(): void;
   /** Stops the connection and any retry; the state is `paused` until `start`. */
@@ -99,6 +104,8 @@ export function createContentConnection(options: {
   let closed = false;
   /** The server's last answer was read-only; every disconnected state carries it on. */
   let wasReadOnly = false;
+  /** Outlives a dropped connection: what the server had, it still has. */
+  let serverHasAll = false;
 
   function setState(next: ConnectionState): void {
     if (closed) return;
@@ -212,8 +219,12 @@ export function createContentConnection(options: {
   }
 
   function onDocUpdate(_update: Uint8Array, origin: unknown): void {
-    if (isFromServer(origin)) checkAfterReceived();
-    else askAfterChange();
+    if (isFromServer(origin)) {
+      checkAfterReceived();
+    } else {
+      serverHasAll = false;
+      askAfterChange();
+    }
   }
 
   /** The server said what it has, and any changes it sent are applied. */
@@ -225,10 +236,15 @@ export function createContentConnection(options: {
     } catch (error) {
       console.warn(`Handing on what the server has of document ${kind} failed`, error);
     }
+    if (closed) return;
+    const hasAll = answer.hasAllOf(doc);
+    if (hasAll !== serverHasAll) {
+      serverHasAll = hasAll;
+      if (hasAll) for (const listener of listeners) listener();
+    }
     // Once synced it stays so until the connection drops; later edits only raise the count.
     if (provider !== from || state.kind !== 'connected' || state.synced) return;
     // A read-only server never takes this device's edits, so any answer is the last word.
-    const hasAll = answer.hasAllOf(doc);
     if (state.readOnly || hasAll) {
       clearAskAgain();
       // Asking reset the count, so earlier acknowledgements may have used it up. Count one again
@@ -380,6 +396,7 @@ export function createContentConnection(options: {
 
   return {
     getState: () => state,
+    serverHasAll: () => serverHasAll,
     subscribe(listener) {
       listeners.add(listener);
       return () => {

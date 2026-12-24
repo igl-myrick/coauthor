@@ -1267,6 +1267,137 @@ test('changes that lost their mark stop waiting while someone else keeps typing'
   await untilReceived(editor, 5);
 });
 
+/** From now on, nothing more can be saved in `db`'s documents: the device is full. */
+function fillDevice(db: LocalDatabase): void {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const add = vi
+    .spyOn(db.table('$contents.doc_updates'), 'add')
+    .mockRejectedValue(new DOMException('The quota has been exceeded.', 'QuotaExceededError'));
+  cleanups.push(() => {
+    add.mockRestore();
+    warn.mockRestore();
+  });
+}
+
+test('an edit that failed to save is listed until the server has it', async () => {
+  const server = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const db = newDatabase();
+  const manager = managerFor(server.port, tokenOf(owner), {}, db);
+  const lease = await openLive(manager, documentId, owner);
+  await until(lease, isSettled);
+  const changed = vi.fn<() => void>();
+  manager.onUnsavedChange(changed);
+  await server.stop();
+  await until(lease, (state) => state.kind === 'offline');
+
+  fillDevice(db);
+  expect(manager.unsavedDocuments()).toEqual([]);
+  lease.session.doc.getText('t').insert(0, 'only in the open document');
+  await vi.waitFor(() => {
+    expect(manager.unsavedDocuments()).toEqual([documentId]);
+  });
+  expect(changed).toHaveBeenCalled();
+  // As sign-out does before it clears, and again if it is cancelled.
+  manager.pause();
+  expect(manager.unsavedDocuments()).toEqual([documentId]);
+  manager.resume(owner.id);
+  expect(manager.unsavedDocuments()).toEqual([documentId]);
+
+  const listed: string[][] = [];
+  const stop = manager.onUnsavedChange(() => listed.push(manager.unsavedDocuments()));
+  await startServer(server.port);
+  await vi.waitFor(
+    () => {
+      expect(listed.at(-1)).toEqual([]);
+    },
+    { timeout: 10_000 },
+  );
+  stop();
+  expect(await serverText(server.port, documentId)).toBe('only in the open document');
+});
+
+test('an edit that failed to save stays listed where the server refuses it', async () => {
+  const { port } = await startServer();
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, 'viewer');
+  const db = newDatabase();
+  const manager = managerFor(port, tokenOf(other), {}, db);
+  const lease = await openLive(manager, documentId, other);
+
+  fillDevice(db);
+  lease.session.doc.getText('t').insert(0, 'refused');
+  await vi.waitFor(() => {
+    expect(manager.unsavedDocuments()).toEqual([documentId]);
+  });
+  // Once the server has been asked again, and has answered without it.
+  manager.pause();
+  manager.resume(other.id);
+  await until(lease, isSynced);
+  expect(manager.unsavedDocuments()).toEqual([documentId]);
+});
+
+test('a comment that failed to save counts, beside read-only content', async () => {
+  const server = await startServer();
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, 'commenter');
+  const db = newDatabase();
+  const manager = managerFor(server.port, tokenOf(other), {}, db);
+  const lease = await openLive(manager, documentId, other);
+  const letGo = server.holdBack(`doc:${documentId}:comments`);
+
+  fillDevice(db);
+  comments(lease).insert(0, 'only in the open document');
+  await vi.waitFor(() => {
+    expect(manager.unsavedDocuments()).toEqual([documentId]);
+  });
+
+  letGo();
+  await vi.waitFor(() => {
+    expect(manager.unsavedDocuments()).toEqual([]);
+  });
+});
+
+test("someone else's change that failed to save isn't listed", async () => {
+  const { port } = await startServer();
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, 'viewer');
+  const db = newDatabase();
+  const writer = await openLive(managerFor(port, tokenOf(owner)), documentId, owner);
+  const manager = managerFor(port, tokenOf(other), {}, db);
+  const viewer = await openLive(manager, documentId, other);
+
+  fillDevice(db);
+  const seen: string[][] = [];
+  manager.onUnsavedChange(() => seen.push(manager.unsavedDocuments()));
+  writer.session.doc.getText('t').insert(0, 'theirs');
+  await vi.waitFor(() => {
+    expect(viewer.session.saveFailed).toBe(true);
+    expect(seen.length).toBeGreaterThan(0);
+  });
+
+  expect(text(viewer)).toBe('theirs');
+  expect(seen.flat()).toEqual([]);
+  expect(manager.unsavedDocuments()).toEqual([]);
+});
+
+test('an edit saved on the device is never listed as unsaved', async () => {
+  const server = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const db = newDatabase();
+  const manager = managerFor(server.port, tokenOf(owner), {}, db);
+  const lease = await openLive(manager, documentId, owner);
+  await server.stop();
+  await until(lease, (state) => state.kind === 'offline');
+
+  lease.session.doc.getText('t').insert(0, 'saved');
+  await vi.waitFor(async () => {
+    expect(await waitingKinds(db)).toEqual(['content']);
+  });
+
+  expect(manager.unsavedDocuments()).toEqual([]);
+});
+
 test('edits made offline stay waiting after the document closes', async () => {
   const server = await startServer();
   const documentId = await seedDocument(owner.id);
