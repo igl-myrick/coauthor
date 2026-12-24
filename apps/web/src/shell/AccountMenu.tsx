@@ -1,6 +1,7 @@
 import { useRouteContext } from '@tanstack/react-router';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { CircleUser } from 'lucide-react';
+import { SignOutDialog } from '../auth/SignOutDialog';
 import { useSignOut } from '../auth/use-sign-out';
 import { usePreferences } from '../preferences-store';
 import type { ThemeSetting } from '../theme/theme';
@@ -27,7 +28,7 @@ export function AccountMenu({ collapsed }: { collapsed: boolean }) {
 
   const theme = usePreferences((state) => state.theme);
   const setTheme = usePreferences((state) => state.setTheme);
-  const { signOut, pending, message } = useSignOut(userId);
+  const { signOut, pending, waiting, message, asking } = useSignOut(userId);
 
   const entries: MenuEntry[] = [
     {
@@ -73,6 +74,26 @@ export function AccountMenu({ collapsed }: { collapsed: boolean }) {
         }
         entries={entries}
       />
+      {waiting && (
+        <p role="status" className="account-menu-alert text-secondary">
+          Signing out…
+        </p>
+      )}
+      {asking !== null && (
+        <div
+          // On a phone this is inside the drawer, which would close on the dialog's Escape. Only
+          // stopped, not prevented: the browser still has to close the dialog.
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') event.stopPropagation();
+          }}
+        >
+          <SignOutDialog
+            documents={asking.documents}
+            onConfirm={asking.confirm}
+            onCancel={asking.cancel}
+          />
+        </div>
+      )}
       {message !== null && (
         <p role="alert" className="account-menu-alert error">
           {message}

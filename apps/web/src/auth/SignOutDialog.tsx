@@ -1,0 +1,90 @@
+import type { DocumentAtRisk } from '@coauthor/sync';
+import { useId } from 'react';
+import { displayTitle } from '../documents/display-title';
+import { ConfirmDialog } from '../sharing/ConfirmDialog';
+import './SignOutDialog.css';
+
+/** How many documents each part names before it counts the rest. */
+const NAMED = 5;
+
+/**
+ * Asks before signing out would lose something (sign-out design, "On screen"): the documents
+ * that would go entirely, then those that would lose changes, then how many the user left or
+ * deleted would come back. Mounted to open and unmounted to close.
+ */
+export function SignOutDialog({
+  documents,
+  onConfirm,
+  onCancel,
+}: {
+  /** Every document at risk; never empty. */
+  documents: readonly DocumentAtRisk[];
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const lost: string[] = [];
+  const changed: string[] = [];
+  let gone = 0;
+  for (const { title, onlyHere } of documents) {
+    if (title === null) gone += 1;
+    else (onlyHere ? lost : changed).push(displayTitle(title));
+  }
+
+  let title = 'Sign out before this syncs?';
+  if (lost.length > 0) title = 'Sign out and lose documents?';
+  else if (changed.length > 0) title = 'Sign out and lose changes?';
+
+  return (
+    <ConfirmDialog
+      title={title}
+      body={
+        <>
+          {lost.length > 0 && (
+            <Titles
+              intro={
+                lost.length === 1
+                  ? 'This document is only on this device. Signing out deletes it for good:'
+                  : 'These documents are only on this device. Signing out deletes them for good:'
+              }
+              titles={lost}
+            />
+          )}
+          {changed.length > 0 && (
+            <Titles
+              intro={`Changes to ${changed.length === 1 ? 'this document' : 'these documents'} may not have uploaded. Signing out loses those changes:`}
+              titles={changed}
+            />
+          )}
+          {gone > 0 && (
+            <p>
+              {gone === 1 ? '1 document' : `${gone} documents`} you left or deleted forever will
+              come back, because that hasn&apos;t synced yet.
+            </p>
+          )}
+        </>
+      }
+      confirmLabel="Sign out anyway"
+      tone="danger"
+      onConfirm={onConfirm}
+      onCancel={onCancel}
+    />
+  );
+}
+
+function Titles({ intro, titles }: { intro: string; titles: string[] }) {
+  const introId = useId();
+  const sorted = [...titles].sort((a, b) => a.localeCompare(b));
+  const more = sorted.length - NAMED;
+  return (
+    <>
+      <p id={introId}>{intro}</p>
+      <ul className="sign-out-dialog-titles" aria-labelledby={introId}>
+        {sorted.slice(0, NAMED).map((title, index) => (
+          // Titles can repeat, and the list is only ever shown whole.
+          <li key={index}>{title}</li>
+        ))}
+        {more > 0 && <li>and {more} more</li>}
+      </ul>
+    </>
+  );
+}

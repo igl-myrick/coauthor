@@ -70,7 +70,7 @@ function collaborationDoc(element: HTMLElement): unknown {
 
 // Review focus 2 of the editor-live plan: the screen's lease keeps the document open through
 // the stopped sign-out. It is never released, and the editor stays bound to the lease's doc.
-test('a sign-out stopped by an unsynced change leaves the open document editable, with its text', async () => {
+test('a sign-out the user cancels leaves the open document editable, with its text', async () => {
   const userId = uuidv7();
   await bindUser(db, userId);
   const id = await createDocument(db, { title: 'Plan' });
@@ -88,10 +88,10 @@ test('a sign-out stopped by an unsynced change leaves the open document editable
   fireEvent.click(screen.getByRole('button', { name: /, Account$/ }));
   fireEvent.click(screen.getByRole('menuitem', { name: 'Sign out' }));
 
-  expect((await screen.findByRole('alert')).textContent).toBe(
-    "1 change hasn't synced yet. You can sign out once it has.",
-  );
-  expect(content.calls).toEqual(['pause', `resume:${userId}`]);
+  await screen.findByRole('alertdialog');
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  // Nothing pauses before the user confirms.
+  expect(content.calls).toEqual([]);
   const after = screen.getByRole('textbox', { name: 'Plan' });
   expect(after.textContent).toBe('Keep this');
   expect(after.getAttribute('contenteditable')).toBe('true');

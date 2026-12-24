@@ -1,0 +1,111 @@
+import { uuidv7 } from '@coauthor/shared';
+import type { DocumentAtRisk } from '@coauthor/sync';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { expect, test, vi } from 'vitest';
+import { SignOutDialog } from './SignOutDialog';
+
+const changed = (title: string): DocumentAtRisk => ({
+  documentId: uuidv7(),
+  title,
+  onlyHere: false,
+  rejected: false,
+});
+const onlyHere = (title: string): DocumentAtRisk => ({ ...changed(title), onlyHere: true });
+const gone = (): DocumentAtRisk => ({ ...changed(''), title: null });
+
+function open(documents: DocumentAtRisk[]) {
+  const onConfirm = vi.fn();
+  const onCancel = vi.fn();
+  render(<SignOutDialog documents={documents} onConfirm={onConfirm} onCancel={onCancel} />);
+  return { onConfirm, onCancel, dialog: screen.getByRole('alertdialog') };
+}
+
+const itemsOf = (name: string) =>
+  within(screen.getByRole('list', { name }))
+    .getAllByRole('listitem')
+    .map((item) => item.textContent);
+
+const ONLY_HERE = 'These documents are only on this device. Signing out deletes them for good:';
+const CHANGED =
+  'Changes to these documents may not have uploaded. Signing out loses those changes:';
+
+test('one document that is only here', () => {
+  open([onlyHere('Budget')]);
+  expect(screen.getByRole('alertdialog', { name: 'Sign out and lose documents?' })).toBeDefined();
+  expect(itemsOf('This document is only on this device. Signing out deletes it for good:')).toEqual(
+    ['Budget'],
+  );
+  expect(screen.getAllByRole('list')).toHaveLength(1);
+});
+
+test('one document with changes', () => {
+  open([changed('Trip plan')]);
+  expect(screen.getByRole('alertdialog', { name: 'Sign out and lose changes?' })).toBeDefined();
+  expect(
+    itemsOf('Changes to this document may not have uploaded. Signing out loses those changes:'),
+  ).toEqual(['Trip plan']);
+  expect(screen.getAllByRole('list')).toHaveLength(1);
+});
+
+test.each([
+  [1, "1 document you left or deleted forever will come back, because that hasn't synced yet."],
+  [2, "2 documents you left or deleted forever will come back, because that hasn't synced yet."],
+])('%i left or deleted', (count, text) => {
+  open(Array.from({ length: count }, gone));
+  expect(screen.getByRole('alertdialog', { name: 'Sign out before this syncs?' })).toBeDefined();
+  expect(screen.getByText(text)).toBeDefined();
+  expect(screen.queryByRole('list')).toBeNull();
+});
+
+test('every part together, each list in order, all of it in the description', () => {
+  const { dialog } = open([
+    changed('Zebra'),
+    gone(),
+    onlyHere('Meeting notes'),
+    changed('apple'),
+    onlyHere('Budget'),
+  ]);
+  expect(screen.getByRole('alertdialog', { name: 'Sign out and lose documents?' })).toBe(dialog);
+  expect(itemsOf(ONLY_HERE)).toEqual(['Budget', 'Meeting notes']);
+  expect(itemsOf(CHANGED)).toEqual(['apple', 'Zebra']);
+  const description = document.getElementById(dialog.getAttribute('aria-describedby') ?? '');
+  const text = description?.textContent ?? '';
+  const order = ['Budget', 'apple', '1 document you left'].map((part) => text.indexOf(part));
+  expect(order).not.toContain(-1);
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+});
+
+test('changes and a left document: the title is about the changes', () => {
+  open([gone(), changed('Trip plan')]);
+  expect(screen.getByRole('alertdialog', { name: 'Sign out and lose changes?' })).toBeDefined();
+});
+
+test('each part names five, then counts the rest', () => {
+  const titles = ['A', 'B', 'C', 'D', 'E', 'F'];
+  open([...titles.map(onlyHere), ...titles.map(changed), changed('G'), changed('H')]);
+  expect(itemsOf(ONLY_HERE)).toEqual(['A', 'B', 'C', 'D', 'E', 'and 1 more']);
+  expect(itemsOf(CHANGED)).toEqual(['A', 'B', 'C', 'D', 'E', 'and 3 more']);
+});
+
+test('five are all named', () => {
+  open(['A', 'B', 'C', 'D', 'E'].map(changed));
+  expect(itemsOf(CHANGED)).toEqual(['A', 'B', 'C', 'D', 'E']);
+});
+
+test('a blank title reads as the app shows it', () => {
+  open([changed(' '), changed('Trip plan')]);
+  expect(itemsOf(CHANGED)).toEqual(['Trip plan', 'Untitled document']);
+});
+
+test('focus starts on Cancel; the buttons answer', () => {
+  const { onConfirm, onCancel } = open([changed('Trip plan')]);
+  const cancel = screen.getByRole('button', { name: 'Cancel' });
+  expect(document.activeElement).toBe(cancel);
+  fireEvent.click(cancel);
+  expect(onCancel).toHaveBeenCalledTimes(1);
+  expect(onConfirm).not.toHaveBeenCalled();
+  const confirm = screen.getByRole('button', { name: 'Sign out anyway' });
+  expect(confirm.dataset.tone).toBe('danger');
+  fireEvent.click(confirm);
+  expect(onConfirm).toHaveBeenCalledTimes(1);
+});
