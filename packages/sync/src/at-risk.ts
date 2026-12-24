@@ -1,0 +1,78 @@
+// Which documents would lose something if this device were cleared now (sign-out design, "What
+// is at risk"). Sign-out names them, and the clear itself checks the list again.
+
+import { contentTables, waitingContent } from '@coauthor/editor/persistence';
+import type { Uuid } from '@coauthor/shared';
+import { liveQuery } from 'dexie';
+import type { LocalDatabase } from './database';
+import { isRejectedCreate } from './records';
+import { documentIdOf } from './rejected';
+
+export type DocumentAtRisk = {
+  documentId: Uuid;
+  /** `null` once the document was left or deleted forever: its row is gone. */
+  title: string | null;
+  /** The server isn't known to have it, so clearing the device loses all of it. */
+  onlyHere: boolean;
+  /** The server rejected its create, so waiting can't help. */
+  rejected: boolean;
+};
+
+/**
+ * The documents with changes the server may not have, each once: a change in the outbox, content
+ * or comments not known to be uploaded, or a rejected create. Joins a surrounding transaction.
+ */
+export function documentsAtRisk(db: LocalDatabase): Promise<DocumentAtRisk[]> {
+  return db.transaction('r', [db.documents, db.outbox, ...contentTables(db)], async () => {
+    // A waiting open doesn't count: losing it loses only when a document was last opened, and
+    // the user changed nothing (lists design).
+    const entries = await db.outbox.filter((entry) => entry.op !== 'userState.touch').toArray();
+    const changed = new Set(entries.map(documentIdOf));
+    const waiting = new Set((await waitingContent(db)).map(({ documentId }) => documentId));
+    const rejected = await db.documents.filter(isRejectedCreate).primaryKeys();
+
+    const ids = [...new Set([...changed, ...waiting, ...rejected])];
+    const rows = await db.documents.bulkGet(ids);
+    const neverSent = new Set(
+      entries
+        .filter((entry) => entry.op === 'document.create' && entry.attempts === 0)
+        .map(documentIdOf),
+    );
+    return ids.flatMap((documentId, index): DocumentAtRisk[] => {
+      const row = rows[index];
+      if (row === undefined) {
+        // Nobody can open content without a document, and one deleted before the server heard of
+        // it just disappears, as the user wanted.
+        if (!changed.has(documentId) || neverSent.has(documentId)) return [];
+        return [{ documentId, title: null, onlyHere: false, rejected: false }];
+      }
+      return [
+        {
+          documentId,
+          title: row.title,
+          onlyHere: row.version === 0 && row.changeSeq === null,
+          rejected: isRejectedCreate(row),
+        },
+      ];
+    });
+  });
+}
+
+/**
+ * Calls `onChange` with the documents at risk, now and after every change to them, in this tab or
+ * another. `onError` ends it, except that a closed database only goes quiet, as Dexie's live queries
+ * do. Returns the unsubscribe.
+ */
+export function watchDocumentsAtRisk(
+  db: LocalDatabase,
+  onChange: (documents: DocumentAtRisk[]) => void,
+  onError: (error: unknown) => void,
+): () => void {
+  const subscription = liveQuery(() => documentsAtRisk(db)).subscribe({
+    next: onChange,
+    error: onError,
+  });
+  return () => {
+    subscription.unsubscribe();
+  };
+}

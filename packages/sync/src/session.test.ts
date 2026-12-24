@@ -1,13 +1,19 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { attachPersistence } from '@coauthor/editor/persistence';
 import { uuidv7 } from '@coauthor/shared';
 import { createLocalDatabase, type LocalDatabase } from './database';
 import { createDocument } from './documents';
 import { UnsyncedChangesError } from './errors';
 import { signedInUserId } from './context';
 import { bindUser, clearLocalData } from './session';
-import { seedDocument, seedGrant, seedRejectedChange, seedUserState, signIn } from './testing';
+import {
+  seedDocument,
+  seedGrant,
+  seedRejectedChange,
+  seedUserState,
+  signIn,
+  writeContent,
+} from './testing';
 import { recordOpened, setStarred } from './userState';
 
 let db: LocalDatabase;
@@ -19,28 +25,6 @@ beforeEach(() => {
 afterEach(async () => {
   await db.delete();
 });
-
-type YDoc = Parameters<typeof attachPersistence>[1];
-
-// `yjs` is not a dependency of this package, so a new Y.Doc comes from the class of the one
-// `y-dexie` puts on a content row (as in `removal.test.ts`).
-const newYDoc = async (): Promise<YDoc> => {
-  const key = uuidv7();
-  await db.contents.add({ key });
-  const row = (await db.contents.get(key)) as unknown as { doc: YDoc };
-  const YDocClass = row.doc.constructor as new () => YDoc;
-  await db.contents.delete(key);
-  return new YDocClass();
-};
-
-const writeContent = async (key: string) => {
-  const doc = await newYDoc();
-  const handle = attachPersistence(db, doc, key);
-  await handle.whenSynced;
-  doc.getText('t').insert(0, 'secret');
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  await handle.detach();
-};
 
 const updateRows = () => db.table('$contents.doc_updates').count();
 
@@ -61,8 +45,8 @@ const seedUserData = async (userId: string) => {
   });
   await seedRejectedChange(db, doc.id);
   await db.syncMeta.put({ key: 'cursor', value: 42 });
-  await writeContent(doc.id);
-  await writeContent(`${doc.id}:comments`);
+  await writeContent(db, doc.id);
+  await writeContent(db, `${doc.id}:comments`);
   await db.contentUploads.bulkPut([
     { key: doc.id, through: 1 },
     { key: `${doc.id}:comments`, through: 1 },

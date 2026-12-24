@@ -92,8 +92,8 @@ export async function dropOrphanedChanges(db: LocalDatabase): Promise<void> {
   await db.rejectedChanges.where('documentId').anyOf(orphaned).delete();
 }
 
-/** The document an entry changes. */
-function documentIdOf(entry: OutboxEntry): Uuid {
+/** The document an entry changes. Internal to the package. */
+export function documentIdOf(entry: OutboxEntry): Uuid {
   if ('resourceId' in entry.payload) return entry.payload.resourceId;
   if ('documentId' in entry.payload) return entry.payload.documentId;
   return entry.payload.id;

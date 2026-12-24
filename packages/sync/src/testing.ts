@@ -14,6 +14,7 @@ import {
   type RejectionReason,
   type Uuid,
 } from '@coauthor/shared';
+import { attachPersistence } from '@coauthor/editor/persistence';
 import type { LocalDatabase } from './database';
 import type {
   AccessGrantRecord,
@@ -297,4 +298,28 @@ export function fakeLocks(): Pick<LockManager, 'request'> {
     });
   };
   return { request } as Pick<LockManager, 'request'>;
+}
+
+type YDoc = Parameters<typeof attachPersistence>[1];
+
+/**
+ * Types into the content or comments stored under `key`, as an open document would, and returns
+ * once it is saved. `yjs` is not a dependency of this package, so the `Y.Doc` comes from the
+ * class of the one `y-dexie` puts on a content row.
+ */
+export async function writeContent(db: LocalDatabase, key: string): Promise<void> {
+  const probe = uuidv7();
+  await db.contents.add({ key: probe });
+  const row = (await db.contents.get(probe)) as unknown as { doc: YDoc };
+  const YDocClass = row.doc.constructor as new () => YDoc;
+  await db.contents.delete(probe);
+
+  const doc = new YDocClass();
+  const handle = attachPersistence(db, doc, key);
+  await handle.whenSynced;
+  const rows = () => db.table('$contents.doc_updates').where('k').equals(key).count();
+  const before = await rows();
+  doc.getText('t').insert(0, 'secret');
+  while ((await rows()) <= before) await new Promise((resolve) => setTimeout(resolve, 5));
+  await handle.detach();
 }
