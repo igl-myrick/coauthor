@@ -108,7 +108,7 @@ Both need changes to the content connection or manager, outside this task.
 >
 > - Trip plan
 >
-> 1 document you left or deleted forever will come back, because that hasn't synced yet.
+> You left or deleted 1 document forever, but that hasn't synced yet. If you sign out now, it may come back.
 >
 > [Cancel] [Sign out anyway]
 
@@ -117,7 +117,7 @@ Both need changes to the content connection or manager, outside this task.
 - The first part lists the documents with `onlyHere`: new ones that haven't synced, and ones whose create the server rejected.
 - The second says "may not have uploaded" because it can include documents in Trash that were never checked, and changes the server refused.
 - Titles go through `displayTitle` and are sorted by title. In each part, after five the rest become "and 3 more" **(call)**.
-- Leaving or deleting forever removes the title from the device at once, so the third part is a count **(call)**.
+- Leaving or deleting forever removes the title from the device at once, so the third part is a count **(call)**. "May", because a document made and deleted offline might never have reached the server.
 - Each part has a singular form, such as "This document is only on this device. Signing out deletes it for good:".
 
 **Another account signing in** on this device is still undone while the first account has documents at risk. The message counts documents and doesn't name them, since a different person may be reading **(call)**: "The other account wasn't signed in: 2 documents from the account already on this device may have changes that haven't uploaded. Sign out of that account first."

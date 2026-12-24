@@ -10,7 +10,7 @@ const NAMED = 5;
 /**
  * Asks before signing out would lose something (sign-out design, "On screen"): the documents
  * that would go entirely, then those that would lose changes, then how many the user left or
- * deleted would come back. Mounted to open and unmounted to close.
+ * deleted may come back. Mounted to open and unmounted to close.
  */
 export function SignOutDialog({
   documents,
@@ -53,8 +53,9 @@ export function SignOutDialog({
           )}
           {gone > 0 && (
             <p>
-              {gone === 1 ? '1 document' : `${gone} documents`} you left or deleted forever will
-              come back, because that hasn&apos;t synced yet.
+              You left or deleted {gone === 1 ? '1 document' : `${gone} documents`} forever, but
+              that hasn&apos;t synced yet. If you sign out now, {gone === 1 ? 'it' : 'they'} may
+              come back.
             </p>
           )}
         </>

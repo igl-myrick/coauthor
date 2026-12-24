@@ -48,8 +48,14 @@ test('one document with changes', () => {
 });
 
 test.each([
-  [1, "1 document you left or deleted forever will come back, because that hasn't synced yet."],
-  [2, "2 documents you left or deleted forever will come back, because that hasn't synced yet."],
+  [
+    1,
+    "You left or deleted 1 document forever, but that hasn't synced yet. If you sign out now, it may come back.",
+  ],
+  [
+    2,
+    "You left or deleted 2 documents forever, but that hasn't synced yet. If you sign out now, they may come back.",
+  ],
 ])('%i left or deleted', (count, text) => {
   open(Array.from({ length: count }, gone));
   expect(screen.getByRole('alertdialog', { name: 'Sign out?' })).toBeDefined();
@@ -70,7 +76,7 @@ test('every part together, each list in order, all of it in the description', ()
   expect(itemsOf(CHANGED)).toEqual(['apple', 'Zebra']);
   const description = document.getElementById(dialog.getAttribute('aria-describedby') ?? '');
   const text = description?.textContent ?? '';
-  const order = ['Budget', 'apple', '1 document you left'].map((part) => text.indexOf(part));
+  const order = ['Budget', 'apple', 'You left or deleted 1'].map((part) => text.indexOf(part));
   expect(order).not.toContain(-1);
   expect(order).toEqual([...order].sort((a, b) => a - b));
 });
@@ -78,7 +84,7 @@ test('every part together, each list in order, all of it in the description', ()
 test('changes and a left document', () => {
   open([gone(), changed('Trip plan')]);
   expect(screen.getByRole('listitem').textContent).toBe('Trip plan');
-  expect(screen.getByText(/^1 document you left or deleted forever/)).toBeDefined();
+  expect(screen.getByText(/^You left or deleted 1 document forever/)).toBeDefined();
 });
 
 test('each part names five, then counts the rest', () => {

@@ -234,11 +234,11 @@ export function useSignOut(userId: Uuid): {
 
 **Exact copy** (one / several):
 
-| Part | Shown for                   | Text                                                                                                                                                                                 |
-| ---- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 1    | `onlyHere`                  | `This document is only on this device. Signing out deletes it for good:` / `These documents are only on this device. Signing out deletes them for good:`                             |
-| 2    | has a title, not `onlyHere` | `Changes to this document may not have uploaded. Signing out loses those changes:` / `Changes to these documents may not have uploaded. Signing out loses those changes:`            |
-| 3    | `title` is `null`           | `1 document you left or deleted forever will come back, because that hasn't synced yet.` / `2 documents you left or deleted forever will come back, because that hasn't synced yet.` |
+| Part | Shown for                   | Text                                                                                                                                                                                                                           |
+| ---- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1    | `onlyHere`                  | `This document is only on this device. Signing out deletes it for good:` / `These documents are only on this device. Signing out deletes them for good:`                                                                       |
+| 2    | has a title, not `onlyHere` | `Changes to this document may not have uploaded. Signing out loses those changes:` / `Changes to these documents may not have uploaded. Signing out loses those changes:`                                                      |
+| 3    | `title` is `null`           | `You left or deleted 1 document forever, but that hasn't synced yet. If you sign out now, it may come back.` / `You left or deleted 2 documents forever, but that hasn't synced yet. If you sign out now, they may come back.` |
 
 Title: `Sign out?` (changed by the maintainer during the build, 2026-12-24). Confirm: `Sign out anyway`, tone `danger`. After five titles: `and 3 more`. While waiting: `Signing out…`.
 
