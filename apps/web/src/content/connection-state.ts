@@ -17,6 +17,11 @@ export type ConnectionState =
   | ({ kind: 'offline' } & LastAnswer)
   /** The server couldn't check access; retrying on a delay. */
   | ({ kind: 'unavailable' } & LastAnswer)
+  /**
+   * `synced` is false after each connect until the server has answered with all of the doc or, on a
+   * read-only connection, answered at all; then it holds until the connection drops. Edits made
+   * since are in `unsyncedChanges`, so everything is on the server only with both.
+   */
   | { kind: 'connected'; readOnly: boolean; synced: boolean; unsyncedChanges: number }
   /** A final answer for this document; not retried while it stays open. */
   | { kind: 'refused'; reason: FinalRefusalReason };
