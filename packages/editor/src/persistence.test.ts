@@ -1127,4 +1127,73 @@ describe('replacing', () => {
     await handle.detach();
     expect(await read(id)).toBe('new server');
   });
+
+  describe('while a compression is halfway', () => {
+    /**
+     * Compresses in another tab, which has no document open, and runs `meanwhile` here once it
+     * has read the rows and before it merges them.
+     */
+    const compressDuring = async (otherTab: TestDatabase, meanwhile: () => Promise<void>) => {
+      const transaction = otherTab.transaction.bind(otherTab) as (...args: unknown[]) => unknown;
+      let calls = 0;
+      const spy = vi.spyOn(otherTab, 'transaction').mockImplementation(((...args: unknown[]) => {
+        calls += 1;
+        // The first notes that a compression runs; the second merges the document's rows.
+        return calls === 2 ? meanwhile().then(() => transaction(...args)) : transaction(...args);
+      }) as never);
+      try {
+        await compressYDocs(otherTab);
+      } finally {
+        spy.mockRestore();
+        expect(calls).toBeGreaterThanOrEqual(2);
+      }
+    };
+
+    const stale = /old rows/;
+
+    it('a replacement stays as it is, and later compressions work', async () => {
+      await write(id, 'also ');
+      expect(await updateRowsFor(id)).toBe(2);
+
+      await inAnotherTab(async (otherTab) => {
+        const compressing = compressDuring(otherTab, () => replaceContent(db, id, server));
+        await expect(compressing).rejects.toThrow(stale);
+
+        expect(await read(id)).toBe('server');
+        expect(await waitingContent(db)).toEqual([]);
+        expect(await contentStamp(db, id)).toEqual({ replacement: 1, lastOwn: 0 });
+
+        await write(id, 'new ');
+        expect(await updateRowsFor(id)).toBe(2);
+        await compressYDocs(otherTab);
+        expect(await updateRowsFor(id)).toBe(1);
+        expect(await read(id)).toBe('new server');
+      });
+    });
+
+    it('content saved again after a clear stays as it is', async () => {
+      await inAnotherTab(async (otherTab) => {
+        const compressing = compressDuring(otherTab, async () => {
+          await clearPersistence(db, id);
+          await saveContent(db, id, server);
+        });
+        await expect(compressing).rejects.toThrow(stale);
+
+        expect(await read(id)).toBe('server');
+        await compressYDocs(otherTab);
+        expect(await read(id)).toBe('server');
+      });
+    });
+
+    it('an edit saved meanwhile is kept', async () => {
+      await inAnotherTab(async (otherTab) => {
+        await compressDuring(otherTab, () => write(id, 'not '));
+
+        expect(await read(id)).toBe('not refused');
+        await compressYDocs(otherTab);
+        expect(await updateRowsFor(id)).toBe(1);
+        expect(await read(id)).toBe('not refused');
+      });
+    });
+  });
 });

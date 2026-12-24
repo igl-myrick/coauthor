@@ -14,8 +14,13 @@ export const CONTENT_STORES = { contents: 'key, doc: Y.Doc' };
 /** The upload records table, for a database version after the one with CONTENT_STORES. */
 export const CONTENT_UPLOAD_STORES = { contentUploads: 'key' };
 
-/** `y-dexie`'s addon, for the database's `addons`. */
-export const contentAddon = yDexie;
+/** `y-dexie`'s addon, with our hook on its rows, for the database's `addons`. */
+export const contentAddon = (db: Dexie): void => {
+  yDexie(db);
+  // Every tab compresses, even one that never attaches a doc, so the hook can't wait for that.
+  // Dexie runs this before any other request, each time the database opens.
+  db.on('ready', () => hookRows(db), true);
+};
 
 // `y-dexie` keeps each row's updates in a table named after the table and its Y.Doc property.
 const UPDATES_TABLE = '$contents.doc_updates';
@@ -113,12 +118,23 @@ function destroyReplaced(stored: Y.Doc): void {
   stored.destroy();
 }
 
-const marksRows = new WeakSet<ContentDatabase>();
-/** Has `db` mark the rows of updates (`UpdateRow`), in the same write that saves them. */
-function markRows(db: ContentDatabase): void {
-  if (marksRows.has(db)) return;
-  marksRows.add(db);
-  db.table<UpdateRow, number>(UPDATES_TABLE).hook('creating', (_key, row) => {
+const hookedRows = new WeakSet<Dexie>();
+/**
+ * Has `db` mark the rows of updates (`UpdateRow`), in the same write that saves them, and refuse
+ * a merged row that a compression made from old rows.
+ */
+function hookRows(db: Dexie): void {
+  if (hookedRows.has(db)) return;
+  hookedRows.add(db);
+  db.table<UpdateRow, number>(UPDATES_TABLE).hook('creating', (key: number | undefined, row) => {
+    // `y-dexie` compresses by reading rows in one transaction and merging them in a later one. If
+    // the content was replaced or cleared in between, that would bring the old text back. New rows
+    // get their number from the database, and a merged row goes over the last one it merges, so a
+    // number given for a row that doesn't exist means the rows read are gone. Throwing undoes the
+    // merge, and the next compression reads again. (Number 0 is `y-dexie`'s own note of its runs.)
+    if (typeof key === 'number' && key > 0) {
+      throw new Error('Compression stopped: it read old rows that are gone');
+    }
     if (receivedUpdates.has(row.u)) row.received = 1;
     const replacement = updateReplacements.get(row.u);
     if (replacement !== undefined) row.r = replacement;
@@ -142,7 +158,6 @@ export function attachPersistence(
   { isFromServer = () => false }: { isFromServer?: (origin: unknown) => boolean } = {},
 ): PersistenceHandle {
   if (!KEY.test(key)) throw new Error(`Not a content key: ${JSON.stringify(key)}`);
-  markRows(db);
 
   let detached = false;
   let loaded = false;
