@@ -10,8 +10,10 @@ import {
   CONTENT_STORES,
   CONTENT_UPLOAD_STORES,
   contentAddon,
+  contentStamp,
   contentTables,
   markUploaded,
+  replaceContent,
   saveContent,
   settleReceived,
   waitingContent,
@@ -956,5 +958,173 @@ describe('upload records', () => {
     await markUploaded(db, id, onServer);
 
     expect(await db.contentUploads.count()).toBe(0);
+  });
+});
+
+describe('replacing', () => {
+  let id: string;
+  let server: Y.Doc;
+
+  beforeEach(async () => {
+    id = crypto.randomUUID();
+    server = new Y.Doc();
+    server.getText('t').insert(0, 'server');
+    await write(id, 'refused');
+  });
+
+  /** A doc attached to the document, with a listener for its replacement. */
+  const open = async () => {
+    const doc = new Y.Doc();
+    const handle = attachPersistence(db, doc, id);
+    const replaced = vi.fn();
+    handle.onReplaced(replaced);
+    await handle.whenSynced;
+    return { doc, handle, replaced };
+  };
+
+  const heard = (replaced: () => void) =>
+    vi.waitFor(() => expect(replaced).toHaveBeenCalledTimes(1));
+
+  const inAnotherTab = async (work: (otherTab: TestDatabase) => Promise<void>) => {
+    const otherTab = new TestDatabase(name);
+    try {
+      await work(otherTab);
+    } finally {
+      otherTab.close();
+    }
+  };
+
+  it('replaces the content and leaves the comments', async () => {
+    await write(`${id}:comments`, 'comments');
+
+    await replaceContent(db, id, server);
+
+    expect(await read(id)).toBe('server');
+    expect(await read(`${id}:comments`)).toBe('comments');
+  });
+
+  it('the replacement is not waiting', async () => {
+    expect((await contentStamp(db, id)).lastOwn).toBe((await waitingContent(db))[0]?.last);
+
+    await replaceContent(db, id, server);
+
+    expect(await waitingContent(db)).toEqual([]);
+    expect(await contentStamp(db, id)).toEqual({ replacement: 1, lastOwn: 0 });
+  });
+
+  it('counts up', async () => {
+    await replaceContent(db, id, server);
+    await replaceContent(db, id, server);
+
+    expect((await contentStamp(db, id)).replacement).toBe(2);
+    const { handle } = await open();
+    expect(handle.replacement).toBe(2);
+  });
+
+  it('rolls back with a surrounding transaction', async () => {
+    await expect(
+      db.transaction('rw', contentTables(db), async () => {
+        await replaceContent(db, id, server);
+        expect((await contentStamp(db, id)).replacement).toBe(1);
+        throw new Error('abort');
+      }),
+    ).rejects.toThrow('abort');
+
+    expect(await read(id)).toBe('refused');
+    expect((await contentStamp(db, id)).replacement).toBe(0);
+  });
+
+  it('rejects keys that are not a document’s', async () => {
+    await expect(replaceContent(db, 'not-a-uuid', server)).rejects.toThrow(/key/);
+  });
+
+  it('an open doc in this tab hears of it and saves nothing more', async () => {
+    const { doc, replaced } = await open();
+
+    await replaceContent(db, id, server);
+    await heard(replaced);
+    doc.getText('t').insert(0, 'late');
+    // Nothing to wait for: the point is that nothing is saved, so give a wrong save time to.
+    await wait();
+
+    expect(replaced).toHaveBeenCalledTimes(1);
+    expect(await updateRowsFor(id)).toBe(1);
+    expect(await read(id)).toBe('server');
+  });
+
+  it('an open doc in another tab does too', async () => {
+    const { doc, replaced } = await open();
+
+    await inAnotherTab(async (otherTab) => {
+      await replaceContent(otherTab, id, server);
+      await heard(replaced);
+      doc.getText('t').insert(0, 'late');
+      // As above.
+      await wait();
+
+      expect(replaced).toHaveBeenCalledTimes(1);
+      expect(await updateRowsFor(id)).toBe(1);
+      expect(await read(id)).toBe('server');
+    });
+  });
+
+  it('an edit made before it was heard of is not kept', async () => {
+    const { doc, replaced } = await open();
+
+    await inAnotherTab(async (otherTab) => {
+      await replaceContent(otherTab, id, server);
+      expect(replaced).not.toHaveBeenCalled();
+      // In its own type, so it would show without the refused text it was typed beside.
+      doc.getText('other').insert(0, 'typed at once');
+      doc.getText('t').insert(0, 'typed at once');
+      await heard(replaced);
+
+      await vi.waitFor(async () => {
+        expect(await updateRowsFor(id)).toBe(1);
+        expect(await read(id)).toBe('server');
+        expect(await waitingContent(db)).toEqual([]);
+      });
+    });
+  });
+
+  it('an edit left by a tab that closed before it heard is not loaded', async () => {
+    const late = new Y.Doc();
+    late.getText('t').insert(0, 'late');
+    await replaceContent(db, id, server);
+    await db
+      .table('$contents.doc_updates')
+      .add({ k: id, u: Y.encodeStateAsUpdateV2(late), f: 1, r: 0 });
+
+    expect(await read(id)).toBe('server');
+    expect(await waitingContent(db)).toEqual([]);
+  });
+
+  it('reopened in the same tab at once, only the replacement shows', async () => {
+    const old = await open();
+
+    await replaceContent(db, id, server);
+    const reopened = await open();
+
+    expect(text(reopened.doc)).toBe('server');
+    await heard(old.replaced);
+    await old.handle.detach();
+    // Nothing to wait for: the point is that nothing changes.
+    await wait();
+    expect(text(reopened.doc)).toBe('server');
+    expect(reopened.replaced).not.toHaveBeenCalled();
+  });
+
+  it("a doc attached after a replacement isn't told of it", async () => {
+    await replaceContent(db, id, server);
+    const { doc, handle, replaced } = await open();
+
+    doc.getText('t').insert(0, 'new ');
+    await vi.waitFor(async () => expect(await updateRowsFor(id)).toBe(2));
+    // Nothing to wait for: the point is that it isn't called.
+    await wait();
+
+    expect(replaced).not.toHaveBeenCalled();
+    await handle.detach();
+    expect(await read(id)).toBe('new server');
   });
 });
