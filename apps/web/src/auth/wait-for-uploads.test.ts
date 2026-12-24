@@ -58,11 +58,14 @@ function start() {
   return state;
 }
 
+/** Waits for `done` without moving a faked clock, as `vi.waitFor` would. */
+async function until(done: () => boolean): Promise<void> {
+  while (!done()) await new Promise((resolve) => setImmediate(resolve));
+}
+
 async function startWaiting() {
   const state = start();
-  await vi.waitFor(() => {
-    expect(onWaiting).toHaveBeenCalledTimes(1);
-  });
+  await until(() => onWaiting.mock.calls.length > 0);
   expect(state.result).toBeNull();
   return state;
 }
@@ -157,7 +160,8 @@ test('it waits no longer than the limit', async () => {
   expect(state.result).toBeNull();
 
   vi.advanceTimersByTime(1);
-  await endsWith(state, [id]);
+  await until(() => state.result !== null);
+  expect(state.result).toEqual([id]);
   expect(UPLOAD_WAIT_MS).toBe(10_000);
 });
 
@@ -206,7 +210,6 @@ test('a database that closes makes it reject by the limit', async () => {
   const state = await startWaiting();
   db.close({ disableAutoOpen: true });
   vi.advanceTimersByTime(UPLOAD_WAIT_MS);
-  await vi.waitFor(() => {
-    expect(state.error).toMatchObject({ name: 'DatabaseClosedError' });
-  });
+  await until(() => state.error !== null);
+  expect(state.error).toMatchObject({ name: 'DatabaseClosedError' });
 });
