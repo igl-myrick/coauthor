@@ -1745,3 +1745,41 @@ test('while paused, or for another user, an upload is interrupted at once and co
   expect(server.asked).toEqual([]);
   expect(server.openSockets.size).toBe(0);
 });
+
+test('a role raised mid-upload interrupts it and leaves no connection behind', async () => {
+  const server = await startServer();
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, 'commenter');
+  const { manager } = await deviceWithChanges(server.port, documentId, other);
+  server.holdBack(`doc:${documentId}:comments`);
+  const upload = manager.uploadInBackground(documentId, other.id);
+  await untilOpen(manager, documentId, other, isSynced);
+
+  await setGrantRole(documentId, other.id, 'editor');
+  expect(await upload).toEqual(INTERRUPTED);
+  expect(manager.observe(documentId, other.id)).toBeNull();
+  const askedBefore = server.asked.filter((name) => name.includes(documentId));
+
+  // Anything left on the shared socket would ask ahead of the next document.
+  const next = await seedDocument(other.id);
+  await openLive(manager, next, other);
+  expect(admittedTo(server)).toEqual(expect.arrayContaining(bothDocs(next, other)));
+  expect(server.asked.filter((name) => name.includes(documentId))).toEqual(askedBefore);
+});
+
+test('starting an upload of an open document whose connections had paused doesn’t interrupt it', async () => {
+  const { port } = await startServer();
+  const documentId = await seedDocument(owner.id);
+  let token: string | null = null;
+  const { db, manager } = await deviceWithChanges(port, documentId, owner, {}, () =>
+    Promise.resolve(token),
+  );
+  const lease = manager.acquire(documentId, owner.id);
+  lease.setOnServer();
+  await until(lease, (state) => state.kind === 'paused');
+  await until(lease.comments, (state) => state.kind === 'paused');
+
+  token = owner.token;
+  expect(await manager.uploadInBackground(documentId, owner.id)).toEqual(FINISHED);
+  expect(await waitingContent(db)).toEqual([]);
+});

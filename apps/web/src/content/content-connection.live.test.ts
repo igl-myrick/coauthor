@@ -13,7 +13,7 @@ import {
   trashDocument,
 } from '@coauthor/server/testing';
 import { uuidv7 } from '@coauthor/shared';
-import { HocuspocusProviderWebsocket } from '@hocuspocus/provider';
+import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider';
 import { afterEach, beforeAll, expect, test, vi } from 'vitest';
 import * as Y from 'yjs';
 import type { ConnectionState } from './connection-state';
@@ -491,6 +491,9 @@ function recordEarlyReadings(connection: ContentConnection, doc: Y.Doc, document
   return early;
 }
 
+/** The sync protocol's message type for one edit. */
+const SYNC_UPDATE = 2;
+
 /** Drops the socket, and waits for the connection to notice. */
 async function goOffline(
   socket: HocuspocusProviderWebsocket,
@@ -649,6 +652,108 @@ test('a read-only connection is synced once the server answers', async () => {
   const onServer = onServerHas.mock.lastCall![0];
   expect(Y.snapshotContainsUpdate(onServer, Y.encodeStateAsUpdate(doc))).toBe(false);
   expect(textOnServer(documentId)).toBe('');
+});
+
+test('turned read-only while catching up, it never reads as saved with edits refused', async () => {
+  const port = await startServer();
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, 'editor');
+  const socket = socketTo(port);
+  const { connection, doc } = connect(socket, documentId, tokenOf(other));
+  connection.start();
+  await until(connection, isSettled);
+  await goOffline(socket, connection);
+  for (let i = 0; i < 20; i += 1) doc.getText('t').insert(i, String.fromCharCode(97 + i));
+
+  // Asking again resets the count, and only then does the server take in five edits, which uses
+  // it up. It applies the new role before it reads the sixth.
+  const ask = vi.spyOn(HocuspocusProvider.prototype, 'forceSync');
+  cleanups.push(() => {
+    ask.mockRestore();
+  });
+  let updates = 0;
+  current!.hocuspocus.configuration.extensions.push({
+    async beforeSync({ type }: { type: number }) {
+      if (type !== SYNC_UPDATE) return;
+      updates += 1;
+      if (updates === 1) {
+        await vi.waitFor(() => {
+          expect(ask).toHaveBeenCalled();
+        });
+      }
+      if (updates !== 6) return;
+      await setGrantRole(documentId, other.id, 'viewer');
+      await vi.waitFor(() => {
+        const served = current!.hocuspocus.documents.get(`doc:${documentId}`)?.getConnections();
+        expect(served?.map(({ readOnly }) => readOnly)).toEqual([true]);
+      });
+    },
+  });
+  const early = recordEarlyReadings(connection, doc, documentId);
+  void socket.connect();
+  const state = await until(connection, isSynced);
+  expect(textOnServer(documentId)).toBe('abcde');
+  expect(state).toMatchObject({ readOnly: true });
+  expect(early).toEqual([]);
+});
+
+test('it still syncs when what the server has can’t be handed on, and logs it', async () => {
+  const port = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  cleanups.push(() => {
+    warn.mockRestore();
+  });
+  const failure = new Error('not handed on');
+  const { connection } = connect(socketTo(port), documentId, tokenOf(owner), {
+    onServerHas: () => {
+      throw failure;
+    },
+  });
+  connection.start();
+  await until(connection, isSettled);
+  expect(warn).toHaveBeenCalledWith(expect.any(String), failure);
+});
+
+// What a listener does with a state is over before the connection goes on.
+test.each([
+  ['connecting', 'close'],
+  ['connecting', 'pause'],
+  ['connecting', 'restart'],
+  ['unavailable', 'close'],
+  ['unavailable', 'pause'],
+  ['unavailable', 'restart'],
+] as const)('told it is %s, a listener may %s the connection', async (kind, action) => {
+  const port = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const socket = socketTo(port);
+  const { connection } = connect(socket, documentId, tokenOf(owner), { retryDelays: [50] });
+  connection.start();
+  await until(connection, isSynced);
+  const attached = () =>
+    [...socket.configuration.providerMap.values()].filter(
+      ({ configuration }) => configuration.name === `doc:${documentId}`,
+    ).length;
+  expect(attached()).toBe(1);
+
+  let acted = false;
+  connection.subscribe(() => {
+    if (acted || connection.getState().kind !== kind) return;
+    acted = true;
+    if (action === 'close') connection.close();
+    else connection.pause();
+    if (action === 'restart') connection.start();
+  });
+  const served = current!.hocuspocus.documents.get(`doc:${documentId}`)!.getConnections();
+  served[0]!.close({ code: 1000, reason: kind === 'connecting' ? 'reconnect' : 'unavailable' });
+  await vi.waitFor(() => {
+    expect(acted).toBe(true);
+  });
+  if (action === 'restart') await until(connection, isSynced);
+  // Longer than the retry delay, which must not have been left running: nothing shows that.
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(attached()).toBe(action === 'restart' ? 1 : 0);
+  if (action === 'pause') expect(connection.getState()).toEqual({ kind: 'paused' });
 });
 
 test('a socket drop is offline, not refused', async () => {

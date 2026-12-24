@@ -100,8 +100,11 @@ type Hold = {
   readonly timer: ReturnType<typeof setTimeout>;
   /** The docs seen connected during the hold: only those can drop. */
   readonly connected: Set<Channel>;
-  /** Both docs are finished, and what the server has is being recorded. */
-  finishing: boolean;
+  /**
+   * `starting`: its connections are being started one by one, so what one says may be stale.
+   * `finishing`: both docs are finished, and what the server has is being recorded.
+   */
+  phase: 'starting' | 'running' | 'finishing';
 };
 
 type Entry = {
@@ -322,7 +325,7 @@ export function createContentManager(options: {
     const timer = setTimeout(() => {
       endHold(entry, { kind: 'interrupted' });
     }, uploadTimeoutMs);
-    return { outcome, resolve, timer, connected: new Set(), finishing: false };
+    return { outcome, resolve, timer, connected: new Set(), phase: 'starting' };
   }
 
   /** Ends the entry's hold, if it has one, and closes the entry unless a lease has it. */
@@ -364,7 +367,7 @@ export function createContentManager(options: {
   /** Ends the entry's hold once there is nothing more it can do. */
   function checkHold(entry: Entry): void {
     const { hold } = entry;
-    if (hold === null || hold.finishing) return;
+    if (hold === null || hold.phase !== 'running') return;
     if (entry.content.load === 'failed') {
       endHold(entry, { kind: 'unreadable' });
       return;
@@ -386,7 +389,7 @@ export function createContentManager(options: {
         ...(comments === 'refused' ? (['comments'] as const) : []),
       ];
     }
-    hold.finishing = true;
+    hold.phase = 'finishing';
     void entry.marked.then(() => {
       // Interrupted meanwhile, the entry may already have another hold.
       if (entry.hold === hold) endHold(entry, { kind: 'finished', refused });
@@ -621,6 +624,7 @@ export function createContentManager(options: {
       entry.hold = hold;
       entry.onServer = true;
       startIfEligible(entry);
+      hold.phase = 'running';
       // Open already, it may have nothing left to wait for.
       checkHold(entry);
       return hold.outcome;

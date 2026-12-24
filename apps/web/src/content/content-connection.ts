@@ -79,8 +79,14 @@ export function createContentConnection(options: {
     for (const listener of listeners) listener();
   }
 
-  function setDisconnected(kind: 'paused' | 'connecting' | 'offline' | 'unavailable'): void {
-    setState({ kind, ...(wasReadOnly ? { wasReadOnly } : {}) });
+  /**
+   * Returns whether the state still stands: a listener may close, pause or start the connection
+   * as it is told, and whatever was to follow is then no longer wanted.
+   */
+  function setDisconnected(kind: 'paused' | 'connecting' | 'offline' | 'unavailable'): boolean {
+    const next: ConnectionState = { kind, ...(wasReadOnly ? { wasReadOnly } : {}) };
+    setState(next);
+    return !closed && state === next;
   }
 
   function setConnected(
@@ -147,16 +153,29 @@ export function createContentConnection(options: {
   /** The server said what it has, and any changes it sent are applied. */
   function onAnswer(from: HocuspocusProvider, answer: ServerAnswer): void {
     if (provider !== from || state.kind !== 'connected') return;
-    onServerHas?.(answer.onServer);
+    // Before `synced`: a document may close on it, and waits for the records started by then.
+    try {
+      onServerHas?.(answer.onServer);
+    } catch (error) {
+      console.warn(`Handing on what the server has of document ${kind} failed`, error);
+    }
     // Once synced it stays so until the connection drops; later edits only raise the count.
     if (provider !== from || state.kind !== 'connected' || state.synced) return;
     // A read-only server never takes this device's edits, so any answer is the last word.
-    if (state.readOnly || answer.hasAllOf(doc)) {
+    const hasAll = answer.hasAllOf(doc);
+    if (state.readOnly || hasAll) {
       clearAskAgain();
-      // The provider replied to this answer, and the server hasn't acknowledged that yet. Asking
-      // reset the count, so earlier acknowledgements may have used it up; then the reply's would
-      // hide the next edit. Count it again.
-      if (!state.readOnly && from.unsyncedChanges === 0) from.incrementUnsyncedChanges();
+      // Asking reset the count, so earlier acknowledgements may have used it up. Count one again
+      // for what is still outstanding:
+      // - writable: the provider's reply to this answer, not acknowledged yet, whose
+      //   acknowledgement would otherwise hide the next edit. It is the only one, except when
+      //   another tab delivered the same changes: this connection's redundant updates may then
+      //   still be unacknowledged for about one round trip.
+      // - read-only and lacking some of the doc: the edits the server refused, which it never
+      //   acknowledges.
+      if (from.unsyncedChanges === 0 && (!state.readOnly || !hasAll)) {
+        from.incrementUnsyncedChanges();
+      }
       setConnected({ synced: true });
     } else {
       askAgainLater();
@@ -197,8 +216,7 @@ export function createContentConnection(options: {
     }
     // `unauthorized` waits for a new token, but also retries on the delays: the server says
     // it when it can't fetch the signing keys, which a refresh wouldn't fix.
-    setDisconnected(reason === 'unauthorized' ? 'paused' : 'unavailable');
-    scheduleRetry();
+    if (setDisconnected(reason === 'unauthorized' ? 'paused' : 'unavailable')) scheduleRetry();
   }
 
   /**
@@ -223,7 +241,8 @@ export function createContentConnection(options: {
   function connect(): void {
     if (closed || provider !== null || state.kind === 'refused') return;
     clearRetry();
-    setDisconnected(socket.status === WebSocketStatus.Disconnected ? 'offline' : 'connecting');
+    if (!setDisconnected(socket.status === WebSocketStatus.Disconnected ? 'offline' : 'connecting'))
+      return;
     const created = new HocuspocusProvider({
       name: documentName(documentId, kind),
       document: doc,
