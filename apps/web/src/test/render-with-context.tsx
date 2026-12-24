@@ -21,7 +21,13 @@ import { fakeSupabase } from './fake-supabase';
 export async function renderWithContext(ui: () => ReactNode, supabase = fakeSupabase()) {
   const sessionStatus = createSessionStatusStore();
   const syncNow = vi.fn();
-  const context = { supabase: supabase.client, sessionStatus, syncNow } as unknown as RouterContext;
+  const uploadNow = vi.fn();
+  const context = {
+    supabase: supabase.client,
+    sessionStatus,
+    syncNow,
+    uploadNow,
+  } as unknown as RouterContext;
   const rootRoute = createRootRouteWithContext<RouterContext>()({ component: ui });
   const router = createRouter({
     routeTree: rootRoute,
@@ -34,5 +40,5 @@ export async function renderWithContext(ui: () => ReactNode, supabase = fakeSupa
     </QueryClientProvider>,
   );
   await router.load();
-  return { ...view, supabase, sessionStatus, router, syncNow };
+  return { ...view, supabase, sessionStatus, router, syncNow, uploadNow };
 }

@@ -21,6 +21,8 @@ export type RouterContext = {
   outdated: OutdatedStore;
   /** Asks for a metadata sync now, after an online RPC changed access on the server. */
   syncNow: () => void;
+  /** Asks for a look now for changes to upload in closed documents. */
+  uploadNow: () => void;
   /** The share link this tab opened, until its document does. */
   waitingLink: WaitingLink;
   /**

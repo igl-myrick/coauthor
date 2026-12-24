@@ -51,6 +51,9 @@ stopOnUpgrade(db, { syncWorker, backgroundUpload, contentAuth });
 const syncNow = () => {
   void syncWorker?.syncNow();
 };
+const uploadNow = () => {
+  backgroundUpload?.uploadNow();
+};
 /** The device's user has a live session: after a sign-in, or once an ended one is back. */
 const onSignedIn = (userId: Uuid) => {
   signInProblems.setState({ problem: null });
@@ -61,7 +64,7 @@ const onSignedIn = (userId: Uuid) => {
   // closes any opened for someone else.
   contentAuth.onSignedIn(userId);
   // After it: uploads are refused until the manager is resumed for this user.
-  backgroundUpload?.uploadNow();
+  uploadNow();
   // Re-run the route guards: the sign-in page sends a now signed-in user home.
   void router.invalidate();
 };
@@ -73,6 +76,7 @@ const router = createAppRouter({
   content,
   outdated,
   syncNow,
+  uploadNow,
   waitingLink: createWaitingLink(tabStorage()),
   onSessionBack: onSignedIn,
 });

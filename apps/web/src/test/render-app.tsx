@@ -50,6 +50,7 @@ export function renderApp(db: LocalDatabase, path: string, supabase = fakeSupaba
   const content = fakeContentManager(db);
   const outdated = createOutdatedStore({ storage: memoryStorage(), window: undefined });
   const syncNow = vi.fn();
+  const uploadNow = vi.fn();
   const waitingLink = createWaitingLink(memoryStorage());
   const onSessionBack = vi.fn<(userId: Uuid) => void>(() => {
     sessionStatus.setState({ hasSession: true });
@@ -63,6 +64,7 @@ export function renderApp(db: LocalDatabase, path: string, supabase = fakeSupaba
       content: content.manager,
       outdated,
       syncNow,
+      uploadNow,
       waitingLink,
       onSessionBack,
     },
@@ -88,6 +90,7 @@ export function renderApp(db: LocalDatabase, path: string, supabase = fakeSupaba
     outdated,
     uiStore,
     syncNow,
+    uploadNow,
     waitingLink,
     onSessionBack,
     onReload,
