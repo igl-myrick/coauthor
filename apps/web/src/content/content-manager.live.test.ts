@@ -1,5 +1,6 @@
 // The app-wide content manager against an in-process collab server and local Supabase.
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider';
+import { waitingContent } from '@coauthor/editor/persistence';
 import { createCollabServer, type CollabServer } from '@coauthor/server';
 import {
   adminSql,
@@ -12,7 +13,7 @@ import {
   supabaseUrl,
 } from '@coauthor/server/testing';
 import { uuidv7 } from '@coauthor/shared';
-import { createLocalDatabase } from '@coauthor/sync';
+import { createLocalDatabase, type LocalDatabase } from '@coauthor/sync';
 import type { Socket } from 'node:net';
 import { afterEach, beforeAll, expect, test, vi } from 'vitest';
 import * as Y from 'yjs';
@@ -66,6 +67,8 @@ type Watched = {
   openSockets: Set<Socket>;
   asked: string[];
   admitted: { documentName: string; userId: string }[];
+  /** Makes the server take `delay` ms over each sync message it is sent, from now on. */
+  slow(delay: number): void;
   stop(): Promise<void>;
 };
 
@@ -81,6 +84,14 @@ async function startServer(port = 0): Promise<Watched> {
     openSockets: new Set(),
     asked: [],
     admitted: [],
+    slow: (delay) => {
+      server.hocuspocus.configuration.extensions.push({
+        async beforeSync() {
+          // The server's own slowness, not a wait for a result.
+          await sleep(delay);
+        },
+      });
+    },
     stop: async () => {
       if (stopped) return;
       stopped = true;
@@ -134,7 +145,12 @@ function memoryStorage(): Storage {
 function managerFor(
   port: number,
   getToken: () => Promise<string | null>,
-  options: { releaseGraceMs?: number; presenceGraceMs?: number; schemaVersion?: number } = {},
+  options: {
+    releaseGraceMs?: number;
+    presenceGraceMs?: number;
+    schemaVersion?: number;
+    locks?: Pick<LockManager, 'request'>;
+  } = {},
   db = createLocalDatabase(`test-${uuidv7()}`),
 ): ContentManager {
   const manager = createContentManager({
@@ -143,6 +159,7 @@ function managerFor(
     getToken,
     outdated: createOutdatedStore({ storage: memoryStorage(), window: undefined }),
     retryDelays: [50, 100],
+    askDelays: { again: [0, 50], afterChange: 50 },
     ...options,
   });
   cleanups.push(async () => {
@@ -1044,4 +1061,253 @@ test('only the content carries presence', async () => {
   b.presence.setLocalStateField('cursor', CURSOR);
   await sleep(300);
   expect([...(provider.awareness?.getStates().keys() ?? [])]).toEqual([doc.clientID]);
+});
+
+// What the server has of each document (background upload design, 5.8).
+
+/** A device's database, for a test that reads it beside the manager using it. */
+const newDatabase = () => createLocalDatabase(`test-${uuidv7()}`);
+
+/** Which of the docs saved in `db` are waiting, in a fixed order. */
+const waitingKinds = async (db: LocalDatabase) =>
+  (await waitingContent(db)).map(({ kind }) => kind).sort();
+
+/** The last saved row the server is known to have, of the content and of the comments. */
+const recorded = async (db: LocalDatabase, documentId: string) =>
+  (await db.contentUploads.bulkGet([documentId, `${documentId}:comments`])).map(
+    (row) => row?.through ?? 0,
+  );
+
+/** Resolves once both records are past `before` with nothing waiting; returns the new ones. */
+function untilRecorded(db: LocalDatabase, documentId: string, before = [0, 0]) {
+  return vi.waitFor(
+    async () => {
+      const now = await recorded(db, documentId);
+      expect(now.map((through, index) => through > (before[index] ?? 0))).toEqual([true, true]);
+      expect(await waitingContent(db)).toEqual([]);
+      return now;
+    },
+    { timeout: 5000 },
+  );
+}
+
+/** Drops every connection to the server, and waits for the document to notice. */
+async function dropSockets(server: Watched, lease: ContentLease): Promise<void> {
+  for (const socket of server.openSockets) socket.destroy();
+  await until(lease, (state) => state.kind === 'offline');
+}
+
+test('an open document stops waiting once the server has it', async () => {
+  const { port } = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const db = newDatabase();
+  const manager = managerFor(port, tokenOf(owner), {}, db);
+  const lease = manager.acquire(documentId, owner.id);
+  await Promise.all([lease.session.loaded, lease.comments.session.loaded]);
+  lease.session.doc.getText('t').insert(0, 'before connecting');
+  comments(lease).insert(0, 'before connecting');
+  await vi.waitFor(async () => {
+    expect(await waitingKinds(db)).toEqual(['comments', 'content']);
+  });
+
+  lease.setOnServer();
+  manager.resume(owner.id);
+  const connected = await untilRecorded(db, documentId);
+
+  lease.session.doc.getText('t').insert(0, 'while open, ');
+  comments(lease).insert(0, 'while open, ');
+  await untilRecorded(db, documentId, connected);
+});
+
+test('changes received from others stop waiting too', async () => {
+  const { port } = await startServer();
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, 'viewer');
+  const db = newDatabase();
+  const writer = await openLive(managerFor(port, tokenOf(owner)), documentId, owner);
+  const viewer = await openLive(managerFor(port, tokenOf(other), {}, db), documentId, other);
+  expect(viewer.getState()).toMatchObject({ readOnly: true });
+
+  writer.session.doc.getText('t').insert(0, 'from the owner');
+  comments(writer).insert(0, 'from the owner');
+  await untilRecorded(db, documentId);
+  expect([text(viewer), comments(viewer).toJSON()]).toEqual(['from the owner', 'from the owner']);
+});
+
+test('edits made offline stay waiting after the document closes', async () => {
+  const server = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const db = newDatabase();
+  const lease = await openLive(managerFor(server.port, tokenOf(owner), {}, db), documentId, owner);
+  lease.session.doc.getText('t').insert(0, 'online');
+  comments(lease).insert(0, 'online');
+  const online = await untilRecorded(db, documentId);
+
+  await server.stop();
+  await until(lease, (state) => state.kind === 'offline');
+  lease.session.doc.getText('t').insert(0, 'offline, ');
+  comments(lease).insert(0, 'offline, ');
+  lease.release();
+  expect(lease.session.doc.isDestroyed).toBe(true);
+  await vi.waitFor(async () => {
+    expect(await waitingKinds(db)).toEqual(['comments', 'content']);
+  });
+  expect(await recorded(db, documentId)).toEqual(online);
+});
+
+test('released before it has caught up, it stays open until the server has everything', async () => {
+  const server = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const db = newDatabase();
+  const lease = await openLive(managerFor(server.port, tokenOf(owner), {}, db), documentId, owner);
+  await until(lease, isSettled);
+
+  await dropSockets(server, lease);
+  for (let i = 0; i < 20; i += 1) {
+    lease.session.doc.getText('t').insert(i, String.fromCharCode(97 + i));
+  }
+  server.slow(20);
+  const unsubscribe = lease.subscribe(() => {
+    if (lease.getState().kind !== 'connected') return;
+    unsubscribe();
+    lease.release();
+  });
+  await vi.waitFor(
+    () => {
+      expect(lease.session.doc.isDestroyed).toBe(true);
+    },
+    { timeout: 10_000 },
+  );
+  expect(await serverText(server.port, documentId)).toBe('abcdefghijklmnopqrst');
+  // The answer that let it close is recorded too.
+  await vi.waitFor(async () => {
+    expect(await waitingContent(db)).toEqual([]);
+  });
+});
+
+test('what the server has failing to be recorded is logged, and the document still syncs', async () => {
+  const { port } = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const db = newDatabase();
+  const manager = managerFor(port, tokenOf(owner), {}, db);
+  const lease = manager.acquire(documentId, owner.id);
+  await Promise.all([lease.session.loaded, lease.comments.session.loaded]);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const failure = new Error('no transaction');
+  const transaction = vi.spyOn(db, 'transaction').mockImplementation(() => {
+    throw failure;
+  });
+  cleanups.push(() => {
+    transaction.mockRestore();
+    warn.mockRestore();
+  });
+
+  lease.setOnServer();
+  manager.resume(owner.id);
+  await until(lease, isSettled);
+  await until(lease.comments, isSettled);
+  expect(warn).toHaveBeenCalledWith(expect.any(String), failure);
+});
+
+test('closing and deleting the database while the record is being written is quiet', async () => {
+  const { port } = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const db = newDatabase();
+  const manager = managerFor(port, tokenOf(owner), {}, db);
+  const lease = manager.acquire(documentId, owner.id);
+  await Promise.all([lease.session.loaded, lease.comments.session.loaded]);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  cleanups.push(() => {
+    warn.mockRestore();
+  });
+  // The answer that makes it synced has just started a record.
+  const deleted = new Promise<void>((resolve, reject) => {
+    const unsubscribe = lease.subscribe(() => {
+      if (!isSynced(lease.getState())) return;
+      unsubscribe();
+      manager.closeAll();
+      db.delete().then(resolve, reject);
+    });
+  });
+  lease.setOnServer();
+  manager.resume(owner.id);
+  await deleted;
+  expect(warn).not.toHaveBeenCalled();
+});
+
+/** Shared locks as `navigator.locks` gives them, granted at once or when `grant` is called. */
+function watchLocks(granted = true) {
+  const requested: { name: string; mode: LockMode | undefined }[] = [];
+  const held: string[] = [];
+  let grant = () => {};
+  const mayGrant = granted ? Promise.resolve() : new Promise<void>((resolve) => (grant = resolve));
+  /** Each request, settled once its lock has been let go. */
+  const requests: Promise<void>[] = [];
+  const request = (name: string, options: LockOptions, callback: () => Promise<void>) => {
+    requested.push({ name, mode: options.mode });
+    const done = mayGrant.then(async () => {
+      held.push(name);
+      await callback();
+      held.splice(held.indexOf(name), 1);
+    });
+    requests.push(done);
+    return done;
+  };
+  const locks = { request } as Pick<LockManager, 'request'>;
+  return { locks, requested, held, requests, grant: () => grant() };
+}
+
+test('a document opened for a screen holds its lock until it closes', async () => {
+  const server = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const db = newDatabase();
+  const { locks, requested, held } = watchLocks();
+  const manager = managerFor(server.port, tokenOf(owner), { locks, releaseGraceMs: 200 }, db);
+  const lease = await openLive(manager, documentId, owner);
+  await until(lease, isSettled);
+  const name = `coauthor-open:${db.name}:${documentId}`;
+  expect(held).toEqual([name]);
+
+  // It lingers, with an edit the server won't take in before the grace period ends.
+  server.slow(1000);
+  lease.session.doc.getText('t').insert(0, 'on its way');
+  lease.release();
+  expect(lease.session.doc.isDestroyed).toBe(false);
+  const again = manager.acquire(documentId, owner.id);
+  again.release();
+  await Promise.resolve();
+  expect(again.session.doc.isDestroyed).toBe(false);
+  expect(held).toEqual([name]);
+
+  await vi.waitFor(() => {
+    expect(held).toEqual([]);
+  });
+  expect(again.session.doc.isDestroyed).toBe(true);
+  expect(requested).toEqual([{ name, mode: 'shared' }]);
+});
+
+test.each([
+  ['released', (_: ContentManager, lease: ContentLease) => lease.release()],
+  ['discarded', (manager: ContentManager, _: ContentLease, id: string) => manager.discard(id)],
+  ['closed with every other', (manager: ContentManager) => manager.closeAll()],
+  ['closed for another user', (manager: ContentManager) => manager.resume(other.id)],
+] as const)('a document %s lets go of its lock, granted or not', async (_, close) => {
+  for (const granted of [true, false]) {
+    const documentId = uuidv7();
+    const { locks, held, requests, grant } = watchLocks(granted);
+    // Never on the server, so nothing connects.
+    const manager = managerFor(1, tokenOf(owner), { locks });
+    const lease = manager.acquire(documentId, owner.id);
+    expect(requests).toHaveLength(1);
+    if (granted) {
+      await vi.waitFor(() => {
+        expect(held).toHaveLength(1);
+      });
+    }
+
+    close(manager, lease, documentId);
+    grant();
+    await Promise.all(requests);
+    expect(held).toEqual([]);
+  }
 });

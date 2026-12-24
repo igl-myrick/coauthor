@@ -4,9 +4,11 @@
 // them. Plain TypeScript; `main.tsx` creates one and wires the session to `pause` and `resume`.
 
 import { CONTENT_SCHEMA_VERSION } from '@coauthor/editor';
+import { markUploaded } from '@coauthor/editor/persistence';
 import type { DocumentKind, Uuid } from '@coauthor/shared';
 import type { LocalDatabase } from '@coauthor/sync';
 import { HocuspocusProviderWebsocket, WebSocketStatus } from '@hocuspocus/provider';
+import type * as Y from 'yjs';
 import { openContentSession, type ContentSession } from '../editor/content-session';
 import type { ConnectionState } from './connection-state';
 import { createContentConnection, type ContentConnection } from './content-connection';
@@ -88,6 +90,10 @@ type Entry = {
   onServer: boolean;
   closed: boolean;
   closeTimer: ReturnType<typeof setTimeout> | null;
+  /** Settles once every `markUploaded` started so far has; never rejects. */
+  marked: Promise<void>;
+  /** Lets go of the open lock; `null` until the entry first has a lease. */
+  releaseOpenLock: (() => void) | null;
 };
 
 // One object, so `getState` stays stable for useSyncExternalStore while paused.
@@ -104,8 +110,14 @@ export function createContentManager(options: {
   releaseGraceMs?: number;
   /** How long people who leave stay shown (tests turn it off). */
   presenceGraceMs?: number;
+  /** Passed on to every connection (tests shorten them). */
+  askDelays?: { again: readonly number[]; afterChange: number };
+  /** Default `navigator.locks`; without either, no open locks are held. */
+  locks?: Pick<LockManager, 'request'>;
 }): ContentManager {
-  const { db, getToken, outdated, retryDelays } = options;
+  const { db, getToken, outdated, retryDelays, askDelays } = options;
+  // `navigator` has no `locks` outside a secure context, whatever its type says.
+  const locks = options.locks ?? ('locks' in navigator ? navigator.locks : undefined);
   const url = `${options.url}?schemaVersion=${options.schemaVersion ?? CONTENT_SCHEMA_VERSION}`;
   const releaseGraceMs = options.releaseGraceMs ?? DEFAULT_RELEASE_GRACE_MS;
   const presenceGraceMs = options.presenceGraceMs ?? PRESENCE_GRACE_MS;
@@ -188,6 +200,38 @@ export function createContentManager(options: {
     if (mayConnect(entry, entry.comments)) entry.comments.connection.start();
   }
 
+  /**
+   * Tells every tab the document is open for a screen, until the entry closes: the uploader
+   * leaves such documents alone (background upload design).
+   */
+  function holdOpenLock(entry: Entry): void {
+    if (locks === undefined || entry.releaseOpenLock !== null) return;
+    // Released before it is granted, the lock is let go as soon as it is.
+    const released = new Promise<void>((resolve) => {
+      entry.releaseOpenLock = resolve;
+    });
+    locks
+      .request(`coauthor-open:${db.name}:${entry.documentId}`, { mode: 'shared' }, () => released)
+      .catch((error: unknown) => {
+        console.warn('Holding the lock of an open document failed', error);
+      });
+  }
+
+  /** Records what the server has of one of the entry's docs. Never throws. */
+  function recordUploaded(entry: Entry, kind: DocumentKind, onServer: Y.Snapshot): void {
+    const key = kind === 'content' ? entry.documentId : `${entry.documentId}:comments`;
+    const mark = async () => {
+      try {
+        await markUploaded(db, key, onServer);
+      } catch (error) {
+        // The changes stay waiting. Expected when the database went away with the entry.
+        if (entry.closed && !db.isOpen()) return;
+        console.warn(`Recording what the server has of document ${kind} failed`, error);
+      }
+    };
+    entry.marked = Promise.all([entry.marked, mark()]).then(() => undefined);
+  }
+
   function closeEntry(entry: Entry): void {
     if (entry.closed) return;
     entry.closed = true;
@@ -200,14 +244,16 @@ export function createContentManager(options: {
     entry.presence.destroy();
     entry.comments.session.close();
     entry.content.session.close();
+    entry.releaseOpenLock?.();
     if (entries.size === 0) disconnectSocket();
   }
 
-  /** Whether a released entry still has edits to hand to the server, in either doc. */
+  /** Whether a connected doc of a released entry still has, or may have, edits to hand over. */
   function hasEditsInFlight(entry: Entry): boolean {
     return [entry.content, entry.comments].some(({ connection }) => {
       const state = connection.getState();
-      return state.kind === 'connected' && !state.readOnly && state.unsyncedChanges > 0;
+      if (state.kind !== 'connected' || state.readOnly) return false;
+      return !(state.synced && state.unsyncedChanges === 0);
     });
   }
 
@@ -229,6 +275,7 @@ export function createContentManager(options: {
     documentId: Uuid,
     kind: DocumentKind,
     session: ContentSession,
+    onServerHas: (onServer: Y.Snapshot) => void,
     presence?: PresenceHandle,
   ): Channel {
     const connection = createContentConnection({
@@ -247,8 +294,10 @@ export function createContentManager(options: {
       onOutdated: (serverVersion) => {
         outdated.report(serverVersion);
       },
+      onServerHas,
       ...(presence === undefined ? {} : { presence }),
       ...(retryDelays === undefined ? {} : { retryDelays }),
+      ...(askDelays === undefined ? {} : { askDelays }),
     });
     return { session, connection, loaded: false };
   }
@@ -256,17 +305,24 @@ export function createContentManager(options: {
   function openEntry(documentId: Uuid, owner: Uuid): Entry {
     const session = openContentSession(db, documentId);
     const presence = createPresenceHandle({ doc: session.doc, graceMs: presenceGraceMs });
+    const commentsSession = openContentSession(db, documentId, 'comments');
+    // Called only once connected, when the entry exists.
+    const onServerHas = (kind: DocumentKind) => (onServer: Y.Snapshot) => {
+      recordUploaded(entry, kind, onServer);
+    };
     const entry: Entry = {
       documentId,
       userId: owner,
-      content: openChannel(documentId, 'content', session, presence),
-      comments: openChannel(documentId, 'comments', openContentSession(db, documentId, 'comments')),
+      content: openChannel(documentId, 'content', session, onServerHas('content'), presence),
+      comments: openChannel(documentId, 'comments', commentsSession, onServerHas('comments')),
       presence,
       listeners: new Set(),
       leases: 0,
       onServer: false,
       closed: false,
       closeTimer: null,
+      marked: Promise.resolve(),
+      releaseOpenLock: null,
     };
     for (const channel of [entry.content, entry.comments]) {
       channel.connection.subscribe(() => {
@@ -319,6 +375,7 @@ export function createContentManager(options: {
       if (entry.closeTimer !== null) clearTimeout(entry.closeTimer);
       entry.closeTimer = null;
       entry.leases += 1;
+      holdOpenLock(entry);
       // Back after a release: present again (the cursor plugin writes nothing over a null state).
       if (entry.presence.getLocalState() === null) entry.presence.setLocalState({});
       let released = false;
