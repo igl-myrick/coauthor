@@ -56,8 +56,12 @@ export type PersistenceHandle = {
   onSaveError(listener: (error: unknown) => void): () => void;
 };
 
-/** A row of `y-dexie`'s updates table: `i` numbers it, `k` is its key, `u` is a V2 update. */
-type UpdateRow = { i: number; k: string; u: Uint8Array };
+/**
+ * A row of `y-dexie`'s updates table: `i` numbers it, `k` is its key, `u` is a V2 update.
+ * `received` is ours: the change came from the server, so it isn't waiting. `y-dexie` drops it when
+ * it merges rows, and the merged row then counts as waiting until the server is asked.
+ */
+type UpdateRow = { i: number; k: string; u: Uint8Array; received?: 1 };
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const DOCUMENT_ID = new RegExp(`^${UUID}$`);
@@ -70,6 +74,24 @@ export function contentKey(documentId: string, kind: DocumentKind): string {
 
 // Marks the bridge's own applications, so neither side sends them back.
 const BRIDGE = Symbol('persistence bridge');
+// The same, for a change the caller's doc got from the server.
+const RECEIVED = Symbol('persistence bridge, received');
+
+/** Updates of `y-dexie`'s docs that came from the server, by the array it saves. */
+const receivedUpdates = new WeakSet<Uint8Array>();
+const markReceived = (update: Uint8Array, origin: unknown) => {
+  if (origin === RECEIVED) receivedUpdates.add(update);
+};
+
+const marksRows = new WeakSet<ContentDatabase>();
+/** Has `db` mark the rows of received updates, in the same write that saves them. */
+function markRows(db: ContentDatabase): void {
+  if (marksRows.has(db)) return;
+  marksRows.add(db);
+  db.table<UpdateRow, number>(UPDATES_TABLE).hook('creating', (_key, row) => {
+    if (receivedUpdates.has(row.u)) row.received = 1;
+  });
+}
 
 /**
  * Saves `doc` under `key` (from `contentKey`) and loads what is stored there into it.
@@ -77,9 +99,18 @@ const BRIDGE = Symbol('persistence bridge');
  * replaced: `y-dexie` destroying its doc never touches the caller's. The handle detaches by
  * itself when the stored row is deleted (here, in another tab or by a committed transaction)
  * and when the caller's doc is destroyed.
+ *
+ * `isFromServer` says whether an update with this origin came from the server, which therefore has
+ * it. Such changes never count as waiting (`waitingContent`).
  */
-export function attachPersistence(db: ContentDatabase, doc: Y.Doc, key: string): PersistenceHandle {
+export function attachPersistence(
+  db: ContentDatabase,
+  doc: Y.Doc,
+  key: string,
+  { isFromServer = () => false }: { isFromServer?: (origin: unknown) => boolean } = {},
+): PersistenceHandle {
   if (!KEY.test(key)) throw new Error(`Not a content key: ${JSON.stringify(key)}`);
+  markRows(db);
 
   let detached = false;
   let loaded = false;
@@ -95,10 +126,11 @@ export function attachPersistence(db: ContentDatabase, doc: Y.Doc, key: string):
   whenSynced.catch(() => undefined);
 
   const toStored = (update: Uint8Array, origin: unknown) => {
-    if (origin !== BRIDGE && stored && !stored.isDestroyed) Y.applyUpdate(stored, update, BRIDGE);
+    if (origin === BRIDGE || !stored || stored.isDestroyed) return;
+    Y.applyUpdate(stored, update, isFromServer(origin) ? RECEIVED : BRIDGE);
   };
   const toCaller = (update: Uint8Array, origin: unknown) => {
-    if (origin !== BRIDGE) Y.applyUpdate(doc, update, BRIDGE);
+    if (origin !== BRIDGE && origin !== RECEIVED) Y.applyUpdate(doc, update, BRIDGE);
   };
 
   const detach = (reason: unknown = new Error('Persistence was detached before it loaded')) => {
@@ -135,6 +167,9 @@ export function attachPersistence(db: ContentDatabase, doc: Y.Doc, key: string):
     if (detached) return;
 
     const current = DexieYProvider.getOrCreateDocument(db, 'contents', 'doc', key);
+    // Before the load: `y-dexie` saves an update from its own listener, which must come second.
+    // Never removed: every attach of this key shares the doc, and so this one listener.
+    current.on('updateV2', markReceived);
     const provider = DexieYProvider.load(current);
     // `y-dexie` reports a failed write of an update here. Before the load, the same errors
     // reject `whenLoaded`, and the handle detaches.
@@ -229,21 +264,35 @@ export async function clearAllPersistence(db: ContentDatabase): Promise<void> {
   });
 }
 
-/** `last` is the key's highest update row number. */
+/** `last` is the number of the key's last row that didn't come from the server. */
 export type WaitingContent = { documentId: string; kind: 'content' | 'comments'; last: number };
 
+/** What `key`'s record says, and the update rows saved since, in order. */
+async function rowsAfterRecord(
+  db: ContentDatabase,
+  key: string,
+): Promise<{ recorded: number; rows: UpdateRow[] }> {
+  const recorded = (await db.contentUploads.get(key))?.through ?? 0;
+  const updates = db.table<UpdateRow, number>(UPDATES_TABLE);
+  const ofKey = updates.where('k').equals(key);
+  const [last = 0] = await ofKey.clone().reverse().limit(1).primaryKeys();
+  // Nearly every document: the one number was enough.
+  if (last <= recorded) return { recorded, rows: [] };
+  const numbers = await ofKey.primaryKeys();
+  const rows = await updates.bulkGet(numbers.filter((i) => i > recorded));
+  return { recorded, rows: rows.filter((row) => row !== undefined) };
+}
+
 /**
- * The content and comments with saved changes the server isn't known to have. Reads row numbers
- * only, never content.
+ * The content and comments with saved changes the server isn't known to have; changes received from
+ * it don't count. Reads only row numbers where nothing was saved since the record.
  */
 export function waitingContent(db: ContentDatabase): Promise<WaitingContent[]> {
   return db.transaction('r', contentTables(db), async () => {
     const waiting: WaitingContent[] = [];
     for (const key of await db.contents.toCollection().primaryKeys()) {
-      const rows = db.table<UpdateRow, number>(UPDATES_TABLE).where('k').equals(key);
-      const [last] = await rows.reverse().limit(1).primaryKeys();
+      const last = (await rowsAfterRecord(db, key)).rows.findLast((row) => !row.received)?.i;
       if (last === undefined) continue;
-      if (last <= ((await db.contentUploads.get(key))?.through ?? 0)) continue;
       const [documentId = key, comments] = key.split(':');
       waiting.push({ documentId, kind: comments ? 'comments' : 'content', last });
     }
@@ -253,27 +302,46 @@ export function waitingContent(db: ContentDatabase): Promise<WaitingContent[]> {
 
 /**
  * Records what the server has of `key`, given `onServer`, a snapshot of the server's doc. The
- * record moves up to the last saved row the snapshot contains, stopping at the first it doesn't,
- * so an edit saved by another tab or after the snapshot stays waiting. It never moves back, and
- * nothing is written once the content is cleared.
+ * record moves up past every saved row that the snapshot contains or that came from the server,
+ * stopping at the first other one, so an edit saved by another tab or after the snapshot stays
+ * waiting. It never moves back, and nothing is written once the content is cleared.
  */
 export function markUploaded(
   db: ContentDatabase,
   key: string,
   onServer: Y.Snapshot,
 ): Promise<void> {
+  return moveRecord(
+    db,
+    key,
+    // Rows are in Yjs's V2 format; the containment check is exported for V1 only.
+    (row) => Y.snapshotContainsUpdate(onServer, Y.convertUpdateFormatV2ToV1(row.u)),
+  ).then(() => undefined);
+}
+
+/**
+ * Moves `key`'s record up past the changes received from the server, without asking it anything.
+ * Resolves whether something after them is still waiting.
+ */
+export function settleReceived(db: ContentDatabase, key: string): Promise<boolean> {
+  return moveRecord(db, key, () => false);
+}
+
+/**
+ * Moves `key`'s record up past the rows the server has: received ones, and those `onServer` says
+ * so of. Stops at the first other one, and resolves whether there is one.
+ */
+function moveRecord(
+  db: ContentDatabase,
+  key: string,
+  onServer: (row: UpdateRow) => boolean,
+): Promise<boolean> {
   return db.transaction('rw', contentTables(db), async () => {
-    if (!(await db.contents.get(key))) return;
-    const recorded = (await db.contentUploads.get(key))?.through ?? 0;
-    const updates = db.table<UpdateRow, number>(UPDATES_TABLE);
-    const numbers = await updates.where('k').equals(key).primaryKeys();
-    const rows = await updates.bulkGet(numbers.filter((i) => i > recorded));
-    let through = recorded;
-    for (const row of rows) {
-      // Rows are in Yjs's V2 format; the containment check is exported for V1 only.
-      if (!row || !Y.snapshotContainsUpdate(onServer, Y.convertUpdateFormatV2ToV1(row.u))) break;
-      through = row.i;
-    }
+    if (!(await db.contents.get(key))) return false;
+    const { recorded, rows } = await rowsAfterRecord(db, key);
+    const firstLeft = rows.findIndex((row) => !row.received && !onServer(row));
+    const through = (firstLeft === -1 ? rows : rows.slice(0, firstLeft)).at(-1)?.i ?? recorded;
     if (through > recorded) await db.contentUploads.put({ key, through });
+    return firstLeft !== -1;
   });
 }
