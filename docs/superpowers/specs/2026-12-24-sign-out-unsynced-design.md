@@ -84,6 +84,13 @@ Syncing carries on during the wait and while the dialog is open; only step 4 pau
 
 `uploadNow` joins `syncNow` in the router context. Both places that sign out, the account menu and "Sign out and use another account" on the share page, get all of this from `useSignOut`.
 
+### Known limits (from the branch review, 2026-12-24)
+
+- **Someone else typing without a 3-second pause** in a document open here keeps it at risk: received changes count until the server is asked again, and each one puts that off. Signing out then waits the full 10 seconds and names the document, though this user may have changed nothing.
+- **An edit that failed to save on the device** (storage full) is only in the open document, so it isn't counted. The document's banner has warned about it by then.
+
+Both need changes to the content connection or manager, outside this task.
+
 ## On screen
 
 **While waiting:** the Sign out control is disabled and a `role="status"` line says "Signing out…". It shows only once the wait has started, so an instant sign-out doesn't flash it.

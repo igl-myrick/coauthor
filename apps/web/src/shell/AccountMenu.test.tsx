@@ -280,6 +280,28 @@ test('another tab switched accounts: the new account shows, and nothing of their
   expect(await screen.findByRole('alertdialog')).toBeDefined();
 });
 
+// The new account's sign-in reaches this tab too, and re-runs the guards.
+test('an open dialog goes when another account takes over the tab', async () => {
+  goOffline();
+  await createDocument(db, { title: 'Draft' });
+  const { supabase, router } = renderApp(db, '/');
+  await pressSignOut();
+  await screen.findByRole('alertdialog');
+  const next = uuidv7();
+  await act(async () => {
+    await Promise.all(db.tables.map((table) => table.clear()));
+    await bindUser(db, next);
+    await db.profiles.put(profile({ id: next, displayName: 'Cy' }));
+    await router.invalidate();
+  });
+
+  expect(await screen.findByRole('button', { name: 'Cy, Account' })).toBeDefined();
+  // Confirming it would sign the new account out, over the old one's titles.
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  expect(await signedInUserId(db)).toBe(next);
+  expect(supabase.auth.signOut).not.toHaveBeenCalled();
+});
+
 test('another tab signed out while the dialog was open: confirming lands on sign-in', async () => {
   goOffline();
   await createDocument(db, { title: 'Draft' });
