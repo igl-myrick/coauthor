@@ -1,0 +1,12 @@
+.sign-out-dialog-titles {
+  margin: 0 0 var(--ply-space-md);
+  padding-inline-start: var(--ply-space-lg);
+  /* Marks where each title starts when a long one wraps. */
+  list-style: disc;
+  color: var(--ply-color-headings);
+}
+
+.sign-out-dialog-titles li {
+  /* A long title without spaces. */
+  overflow-wrap: anywhere;
+}

@@ -3,7 +3,9 @@ import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js';
 import {
   bindUser,
   clearLocalData,
+  signedInUserId,
   UnsyncedChangesError,
+  UserChangedError,
   type BindResult,
   type LocalDatabase,
 } from '@coauthor/sync';
@@ -15,8 +17,8 @@ export type AuthSessionEvents = {
   onSignedIn: (userId: Uuid) => void;
   /**
    * A session arrived but the app could not open for it; the user must be told. When a
-   * different account signed in while the previous one's changes were unsynced, the new
-   * sign-in was undone, so nothing was lost (spec §5); the count-and-confirm is task 5.4.
+   * different account signed in while the previous one had documents at risk, the new sign-in
+   * was undone, so nothing was lost; signing out of the previous one asks (sign-out design).
    */
   onSignInFailed: (problem: SignInProblem, cause: unknown) => void;
   /**
@@ -77,7 +79,7 @@ export function startAuthSession(
     } catch (error) {
       if (error instanceof UnsyncedChangesError) {
         await supabase.auth.signOut({ scope: 'local' });
-        events.onSignInFailed({ kind: 'unsynced-changes', count: error.count }, error);
+        events.onSignInFailed({ kind: 'unsynced-changes', count: error.documents.length }, error);
       } else {
         events.onSignInFailed({ kind: 'failed' }, error);
       }
@@ -106,11 +108,14 @@ export function startAuthSession(
 }
 
 /**
- * Signs this device out: clears the user's local data (metadata, outbox and every
- * document's content, spec §5), then ends the Supabase session on this device. Throws
- * `UnsyncedChangesError` and changes nothing while changes are unsynced; asking the user
- * to discard them is task 5.4. Works offline: the local session is removed before the
- * server is told.
+ * Signs this device out: clears `userId`'s local data (metadata, outbox and every document's
+ * content, spec §5), then ends the Supabase session on this device. Works offline: the local
+ * session is removed before the server is told. It changes nothing, and throws:
+ *
+ * - `UnsyncedChangesError`, while a document at risk isn't in `discard`, the documents the user
+ *   agreed to lose changes to;
+ * - `UserChangedError`, when another tab has switched accounts: the Supabase session is then the
+ *   new account's.
  *
  * Open documents stop syncing before the clear starts (`pause`), so none sends to the
  * server while the device empties. If the clear stops, the session is still there and they
@@ -121,13 +126,15 @@ export async function signOut(
   db: LocalDatabase,
   content: Pick<ContentManager, 'pause' | 'resume' | 'closeAll'>,
   userId: Uuid,
+  discard: readonly Uuid[] = [],
 ): Promise<void> {
   content.pause();
   try {
-    await clearLocalData(db);
+    await clearLocalData(db, userId, { discard });
   } catch (error) {
-    // Nothing was cleared (unsynced changes, or the database failed): carry on syncing.
-    content.resume(userId);
+    // Nothing was cleared: carry on syncing, for whoever the device belongs to now.
+    const current = error instanceof UserChangedError ? await signedInUserId(db) : userId;
+    if (current !== undefined) content.resume(current);
     throw error;
   }
   content.closeAll();

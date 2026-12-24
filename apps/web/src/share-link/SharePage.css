@@ -2,3 +2,8 @@
 .share-page-note {
   margin-block: var(--ply-space) 0;
 }
+
+.share-page-sign-out[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.6;
+}

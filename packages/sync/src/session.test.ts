@@ -1,14 +1,21 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { attachPersistence } from '@coauthor/editor/persistence';
 import { uuidv7 } from '@coauthor/shared';
 import { createLocalDatabase, type LocalDatabase } from './database';
-import { createDocument } from './documents';
-import { UnsyncedChangesError } from './errors';
+import { createDocument, renameDocument } from './documents';
+import { UnsyncedChangesError, UserChangedError } from './errors';
 import { signedInUserId } from './context';
 import { bindUser, clearLocalData } from './session';
-import { seedDocument, seedGrant, seedRejectedChange, seedUserState, signIn } from './testing';
-import { recordOpened, setStarred } from './userState';
+import {
+  seedDocument,
+  seedGrant,
+  seedRejectedChange,
+  seedUserState,
+  signIn,
+  writeContent,
+  markAllUploaded,
+} from './testing';
+import { recordOpened } from './userState';
 
 let db: LocalDatabase;
 
@@ -19,28 +26,6 @@ beforeEach(() => {
 afterEach(async () => {
   await db.delete();
 });
-
-type YDoc = Parameters<typeof attachPersistence>[1];
-
-// `yjs` is not a dependency of this package, so a new Y.Doc comes from the class of the one
-// `y-dexie` puts on a content row (as in `removal.test.ts`).
-const newYDoc = async (): Promise<YDoc> => {
-  const key = uuidv7();
-  await db.contents.add({ key });
-  const row = (await db.contents.get(key)) as unknown as { doc: YDoc };
-  const YDocClass = row.doc.constructor as new () => YDoc;
-  await db.contents.delete(key);
-  return new YDocClass();
-};
-
-const writeContent = async (key: string) => {
-  const doc = await newYDoc();
-  const handle = attachPersistence(db, doc, key);
-  await handle.whenSynced;
-  doc.getText('t').insert(0, 'secret');
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  await handle.detach();
-};
 
 const updateRows = () => db.table('$contents.doc_updates').count();
 
@@ -61,12 +46,10 @@ const seedUserData = async (userId: string) => {
   });
   await seedRejectedChange(db, doc.id);
   await db.syncMeta.put({ key: 'cursor', value: 42 });
-  await writeContent(doc.id);
-  await writeContent(`${doc.id}:comments`);
-  await db.contentUploads.bulkPut([
-    { key: doc.id, through: 1 },
-    { key: `${doc.id}:comments`, through: 1 },
-  ]);
+  await writeContent(db, doc.id);
+  await writeContent(db, `${doc.id}:comments`);
+  await markAllUploaded(db, doc.id);
+  await markAllUploaded(db, `${doc.id}:comments`);
   return doc;
 };
 
@@ -89,7 +72,7 @@ describe('clearLocalData', () => {
     await seedUserData(userId);
     expect(await updateRows()).toBeGreaterThan(0);
 
-    await clearLocalData(db);
+    await clearLocalData(db, userId);
 
     await expectEmpty();
     expect(await signedInUserId(db)).toBeUndefined();
@@ -100,11 +83,11 @@ describe('clearLocalData', () => {
   it('leaves every table in the database empty', async () => {
     const userId = await signIn(db);
     await seedUserData(userId);
-    await createDocument(db, { title: 'Draft' });
+    const id = await createDocument(db, { title: 'Draft' });
     const filled = await Promise.all(db.tables.map((table) => table.count()));
     expect(filled.every((count) => count > 0)).toBe(true);
 
-    await clearLocalData(db, { discardUnsynced: true });
+    await clearLocalData(db, userId, { discard: [id] });
 
     const left = await Promise.all(
       db.tables.map(async (table) => [table.name, await table.count()] as const),
@@ -112,50 +95,89 @@ describe('clearLocalData', () => {
     expect(left.filter(([, count]) => count > 0)).toEqual([]);
   });
 
-  it('refuses while changes are unsynced, and clears nothing', async () => {
+  it('refuses a document missing from `discard`, naming all of them, and clears nothing', async () => {
     const userId = await signIn(db);
     await seedUserData(userId);
-    await createDocument(db, { title: 'Draft' });
-    await createDocument(db, { title: 'Draft 2' });
+    const first = await createDocument(db, { title: 'Draft' });
+    const second = await createDocument(db, { title: 'Draft 2' });
 
-    const error = await clearLocalData(db).catch((caught: unknown) => caught);
+    const error = await clearLocalData(db, userId, { discard: [first] }).catch(
+      (caught: unknown) => caught,
+    );
 
     expect(error).toBeInstanceOf(UnsyncedChangesError);
-    expect((error as UnsyncedChangesError).count).toBe(2);
+    expect((error as UnsyncedChangesError).documents.map(({ documentId }) => documentId)).toEqual([
+      first,
+      second,
+    ]);
     expect(await signedInUserId(db)).toBe(userId);
     expect(await db.documents.count()).toBe(3);
     expect(await db.contents.count()).toBe(2);
   });
 
+  it('refuses for content alone that may not have uploaded', async () => {
+    const userId = await signIn(db);
+    const doc = await seedUserData(userId);
+    await writeContent(db, doc.id);
+
+    await expect(clearLocalData(db, userId)).rejects.toBeInstanceOf(UnsyncedChangesError);
+
+    expect(await updateRows()).toBeGreaterThan(0);
+  });
+
+  it('clears a rejected create only once confirmed', async () => {
+    const userId = await signIn(db);
+    const { id } = await seedDocument(db, {
+      version: 0,
+      changeSeq: null,
+      syncState: 'conflict',
+    });
+
+    await expect(clearLocalData(db, userId)).rejects.toBeInstanceOf(UnsyncedChangesError);
+    await clearLocalData(db, userId, { discard: [id] });
+
+    await expectEmpty();
+  });
+
+  it("doesn't refuse for a new edit to a confirmed document", async () => {
+    const userId = await signIn(db);
+    const doc = await seedUserData(userId);
+    await renameDocument(db, doc.id, 'Confirmed');
+    await writeContent(db, doc.id);
+
+    await clearLocalData(db, userId, { discard: [doc.id] });
+
+    await expectEmpty();
+  });
+
   it('clears when only opens wait', async () => {
-    const doc = await seedUserData(await signIn(db));
+    const userId = await signIn(db);
+    const doc = await seedUserData(userId);
     await recordOpened(db, doc.id);
 
-    await clearLocalData(db);
+    await clearLocalData(db, userId);
 
     await expectEmpty();
   });
 
-  it('leaves opens out of the count', async () => {
-    const doc = await seedUserData(await signIn(db));
-    await recordOpened(db, doc.id);
-    await setStarred(db, doc.id, true);
+  it("leaves another account's data alone, whatever is confirmed", async () => {
+    const previous = uuidv7();
+    const current = await signIn(db);
+    const doc = await seedUserData(current);
+    const draft = await createDocument(db, { title: 'Draft' });
 
-    const error = await clearLocalData(db).catch((caught: unknown) => caught);
+    await expect(clearLocalData(db, previous)).rejects.toBeInstanceOf(UserChangedError);
+    await expect(clearLocalData(db, previous, { discard: [draft] })).rejects.toBeInstanceOf(
+      UserChangedError,
+    );
 
-    expect(error).toBeInstanceOf(UnsyncedChangesError);
-    expect((error as UnsyncedChangesError).count).toBe(1);
-    expect(await db.outbox.count()).toBe(2);
+    expect(await signedInUserId(db)).toBe(current);
+    expect(await db.documents.get(doc.id)).toBeDefined();
+    expect(await db.documents.get(draft)).toBeDefined();
   });
 
-  it('clears unsynced changes when told to discard them', async () => {
-    await signIn(db);
-    await createDocument(db, { title: 'Draft' });
-
-    await clearLocalData(db, { discardUnsynced: true });
-
-    await expectEmpty();
-    expect(await signedInUserId(db)).toBeUndefined();
+  it('goes ahead when another tab already signed out', async () => {
+    await expect(clearLocalData(db, uuidv7())).resolves.toBeUndefined();
   });
 });
 
@@ -209,14 +231,14 @@ describe('bindUser', () => {
     await expectEmpty();
   });
 
-  it('switches and discards when told to', async () => {
-    await signIn(db);
-    await createDocument(db, { title: 'Draft' });
-    const next = uuidv7();
+  it('refuses to switch for content alone that may not have uploaded', async () => {
+    const previous = await signIn(db);
+    const doc = await seedUserData(previous);
+    await writeContent(db, doc.id);
 
-    expect(await bindUser(db, next, { discardUnsynced: true })).toBe('switched');
+    await expect(bindUser(db, uuidv7())).rejects.toBeInstanceOf(UnsyncedChangesError);
 
-    await expectEmpty();
-    expect(await signedInUserId(db)).toBe(next);
+    expect(await signedInUserId(db)).toBe(previous);
+    expect(await db.documents.get(doc.id)).toBeDefined();
   });
 });

@@ -4,16 +4,17 @@
 
 import { clearAllPersistence, contentTables } from '@coauthor/editor/persistence';
 import type { Uuid } from '@coauthor/shared';
+import { documentsAtRisk } from './at-risk';
 import { signedInUserId } from './context';
 import type { LocalDatabase } from './database';
-import { UnsyncedChangesError } from './errors';
+import { UnsyncedChangesError, UserChangedError } from './errors';
 
 export type ClearOptions = {
   /**
-   * Clear even though the outbox still holds changes, losing them. Only after the user has
-   * confirmed it (spec §5; task 5.4). Without it, unsynced changes refuse the clear.
+   * Documents the user was shown and agreed to lose changes to (sign-out design). Without them,
+   * a document at risk refuses the clear.
    */
-  discardUnsynced?: boolean;
+  discard?: readonly Uuid[];
 };
 
 /**
@@ -25,26 +26,36 @@ function metadataTables(db: LocalDatabase) {
   return db.tables.filter((table) => !content.has(table.name));
 }
 
-/** Clears every table. Content goes through `clearAllPersistence` (`CLAUDE.md`). */
-async function clearAll(db: LocalDatabase, options: ClearOptions): Promise<void> {
-  // A waiting open doesn't count: losing it loses only when a document was last opened, and
-  // opening one offline would otherwise block signing out (lists design).
-  const unsynced = await db.outbox.filter((entry) => entry.op !== 'userState.touch').count();
-  if (unsynced > 0 && options.discardUnsynced !== true) {
-    throw new UnsyncedChangesError(unsynced);
+/**
+ * Clears every table, unless a document at risk isn't in `discard`. Content goes through
+ * `clearAllPersistence` (`CLAUDE.md`).
+ */
+async function clearAll(db: LocalDatabase, discard: readonly Uuid[]): Promise<void> {
+  const atRisk = await documentsAtRisk(db);
+  if (atRisk.some(({ documentId }) => !discard.includes(documentId))) {
+    throw new UnsyncedChangesError(atRisk);
   }
   await Promise.all(metadataTables(db).map((table) => table.clear()));
   await clearAllPersistence(db);
 }
 
 /**
- * Removes the signed-in user's local data (metadata, outbox, sync cursor and every
- * document's content) in one transaction, so the device keeps nothing of theirs. Throws
- * `UnsyncedChangesError`, writing nothing, while changes wait in the outbox unless
- * `discardUnsynced` is set.
+ * Removes `userId`'s local data (metadata, outbox, sync cursor and every document's content) in
+ * one transaction, so the device keeps nothing of theirs. Writes nothing and throws
+ * `UserChangedError` if the device now belongs to someone else (another tab switched accounts),
+ * or `UnsyncedChangesError` if a document at risk isn't in `discard`. With no user, another tab
+ * already signed out, and it goes ahead.
  */
-export async function clearLocalData(db: LocalDatabase, options: ClearOptions = {}): Promise<void> {
-  await db.transaction('rw', db.tables, () => clearAll(db, options));
+export async function clearLocalData(
+  db: LocalDatabase,
+  userId: Uuid,
+  { discard = [] }: ClearOptions = {},
+): Promise<void> {
+  await db.transaction('rw', db.tables, async () => {
+    const current = await signedInUserId(db);
+    if (current !== undefined && current !== userId) throw new UserChangedError();
+    await clearAll(db, discard);
+  });
 }
 
 export type BindResult =
@@ -57,21 +68,17 @@ export type BindResult =
 
 /**
  * Makes `userId` the database's signed-in user, after a successful sign-in. If another
- * user's data is here, clears it first, in the same transaction, under the same rule as
- * `clearLocalData`: unsynced changes refuse it unless `discardUnsynced` is set.
+ * user's data is here, clears it first, in the same transaction; throws `UnsyncedChangesError`,
+ * writing nothing, while any of their documents is at risk.
  */
-export async function bindUser(
-  db: LocalDatabase,
-  userId: Uuid,
-  options: ClearOptions = {},
-): Promise<BindResult> {
+export async function bindUser(db: LocalDatabase, userId: Uuid): Promise<BindResult> {
   return db.transaction('rw', db.tables, async () => {
     const current = await signedInUserId(db);
     if (current === userId) return 'unchanged';
 
     let result: BindResult = 'bound';
     if (current !== undefined) {
-      await clearAll(db, options);
+      await clearAll(db, []);
       result = 'switched';
     }
     await db.syncMeta.put({ key: 'userId', value: userId });

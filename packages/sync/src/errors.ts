@@ -1,5 +1,7 @@
 // Errors the repository functions throw. Each one means nothing was written.
 
+import type { DocumentAtRisk } from './at-risk';
+
 /** No user is signed in on this database (`syncMeta.userId` is missing). */
 export class NotSignedInError extends Error {
   constructor() {
@@ -9,16 +11,16 @@ export class NotSignedInError extends Error {
 }
 
 /**
- * Clearing the local data would lose changes still waiting in the outbox. Nothing was
- * cleared. `count` is how many, for the "changes would be lost" confirmation (spec §5).
+ * Clearing the local data would lose changes the server may not have. Nothing was cleared.
+ * `documents` is every document at risk, for the confirmation (sign-out design).
  */
 export class UnsyncedChangesError extends Error {
-  readonly count: number;
+  readonly documents: readonly DocumentAtRisk[];
 
-  constructor(count: number) {
-    super(`${count} change(s) on this device have not synced yet`);
+  constructor(documents: readonly DocumentAtRisk[]) {
+    super(`${documents.length} document(s) on this device may have changes that haven't uploaded`);
     this.name = 'UnsyncedChangesError';
-    this.count = count;
+    this.documents = documents;
   }
 }
 
@@ -37,12 +39,12 @@ export class DocumentNotFoundError extends Error {
 }
 
 /**
- * `syncMeta.userId` differs from the user a sync run belongs to. Internal: the worker
- * stops the run, and nothing is written.
+ * `syncMeta.userId` differs from the user a sync run, or a sign-out, is for. Nothing was written.
+ * The worker stops the run and never reports it.
  */
 export class UserChangedError extends Error {
   constructor() {
-    super('The signed-in user changed during the sync run');
+    super('The signed-in user on this device changed');
     this.name = 'UserChangedError';
   }
 }

@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { uuidv7, type Uuid } from '@coauthor/shared';
 import { bindUser, renameDocument, signedInUserId, type LocalDatabase } from '@coauthor/sync';
 import { AuthRetryableFetchError, type Session } from '@supabase/supabase-js';
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { fakeSupabase } from '../test/fake-supabase';
 import { renderApp, testDatabase } from '../test/render-app';
@@ -369,7 +369,38 @@ test('Sign out and use another account keeps the link and asks for an account', 
   expect(waitingLink.asksForAccount()).toBe(true);
 });
 
-test("signing out is refused while changes haven't synced", async () => {
+test('signing out names what it would lose, and asks', async () => {
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  await bindUser(db, userId);
+  const { id } = await putDocument(db);
+  await putGrant(db, id, userId, 'owner');
+  await renameDocument(db, id, 'Renamed');
+  const { path, waitingLink } = await open();
+  await openButton();
+  const signOut = () =>
+    screen.getByRole<HTMLButtonElement>('button', { name: 'Sign out and use another account' });
+  signOut().focus();
+  fireEvent.click(signOut());
+  const dialog = await screen.findByRole('alertdialog', { name: 'Sign out?' });
+  expect(within(dialog).getByRole('listitem').textContent).toBe('Renamed');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  expect(path()).toBe('/share');
+  expect(document.activeElement).toBe(signOut());
+  expect(signOut().getAttribute('aria-disabled')).toBe('false');
+  expect(await signedInUserId(db)).toBe(userId);
+
+  fireEvent.click(signOut());
+  await screen.findByRole('alertdialog');
+  fireEvent.click(screen.getByRole('button', { name: 'Sign out anyway' }));
+  await waitFor(() => {
+    expect(path()).toBe('/sign-in');
+  });
+  expect(waitingLink.read()).toBe(TOKEN);
+});
+
+test('signing out says so while changes upload', async () => {
   await bindUser(db, userId);
   const { id } = await putDocument(db);
   await putGrant(db, id, userId, 'owner');
@@ -377,11 +408,17 @@ test("signing out is refused while changes haven't synced", async () => {
   const { path } = await open();
   await openButton();
   fireEvent.click(screen.getByRole('button', { name: 'Sign out and use another account' }));
-  expect((await screen.findByRole('alert')).textContent).toBe(
-    "1 change hasn't synced yet. You can sign out once it has.",
-  );
-  expect(path()).toBe('/share');
-  expect(await signedInUserId(db)).toBe(userId);
+  expect((await screen.findByText('Signing out…')).closest('[role="status"]')).not.toBeNull();
+  // Not `disabled`, which would drop the focus the dialog gives back.
+  const button = screen.getByRole<HTMLButtonElement>('button', {
+    name: 'Sign out and use another account',
+  });
+  expect(button.getAttribute('aria-disabled')).toBe('true');
+  expect(button.disabled).toBe(false);
+  await act(() => db.outbox.clear());
+  await waitFor(() => {
+    expect(path()).toBe('/sign-in');
+  });
 });
 
 // Opening -----------------------------------------------------------------------------------

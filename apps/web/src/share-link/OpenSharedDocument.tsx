@@ -2,6 +2,7 @@ import type { Uuid } from '@coauthor/shared';
 import { useRouteContext, useRouter } from '@tanstack/react-router';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useHasSession } from '../auth/session-status';
+import { SignOutDialog } from '../auth/SignOutDialog';
 import { useSignOut } from '../auth/use-sign-out';
 import { useOnline } from '../net/use-online';
 import { Arriving } from './Arriving';
@@ -35,7 +36,13 @@ export function OpenSharedDocument({
   const online = useOnline();
   const hasSession = useHasSession();
   const account = useLinkAccount(userId);
-  const { signOut, pending: signingOut, message: signOutMessage } = useSignOut(userId);
+  const {
+    signOut,
+    pending: signingOut,
+    waiting,
+    message: signOutMessage,
+    asking,
+  } = useSignOut(userId);
   const [opening, setOpening] = useState(false);
   const [documentId, setDocumentId] = useState<Uuid | null>(null);
   const [failure, setFailure] = useState<keyof typeof FAILURES | null>(null);
@@ -152,11 +159,13 @@ export function OpenSharedDocument({
         >
           Open document
         </button>
+        {/* Not `disabled` while signing out: it keeps focus, which the dialog gives back. */}
         <button
           type="button"
-          className="btn btn-secondary width-100"
-          disabled={signingOut}
+          className="btn btn-secondary width-100 share-page-sign-out"
+          aria-disabled={signingOut}
           onClick={() => {
+            if (signingOut) return;
             setFailure(null);
             waitingLink.askForAccount();
             void signOut();
@@ -174,9 +183,17 @@ export function OpenSharedDocument({
         </p>
       )}
       <div role="status">
+        {waiting && <p className="share-page-note">Signing out…</p>}
         {opening && <p className="share-page-note">Opening the document…</p>}
         {documentId !== null && <Arriving documentId={documentId} userId={userId} />}
       </div>
+      {asking !== null && (
+        <SignOutDialog
+          documents={asking.documents}
+          onConfirm={asking.confirm}
+          onCancel={asking.cancel}
+        />
+      )}
     </>
   );
 }

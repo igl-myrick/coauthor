@@ -4,6 +4,7 @@ import {
   createDocument,
   signedInUserId,
   UnsyncedChangesError,
+  UserChangedError,
   type LocalDatabase,
 } from '@coauthor/sync';
 import { uuidv7 } from '@coauthor/shared';
@@ -250,6 +251,43 @@ describe('signOut', () => {
     expect(await db.documents.count()).toBe(1);
     expect(supabase.auth.signOut).not.toHaveBeenCalled();
     expect(calls).toEqual(['pause', `resume:${userId}`]);
+  });
+
+  test('clears the documents the user confirmed', async () => {
+    const userId = uuidv7();
+    await bindUser(db, userId);
+    const id = await createDocument(db, { title: 'Draft' });
+    const { content, calls } = recordingContent();
+
+    await signOut(supabase.client, db, content, userId, [id]);
+
+    expect(await db.documents.count()).toBe(0);
+    expect(supabase.auth.signOut).toHaveBeenCalledWith({ scope: 'local' });
+    expect(calls).toEqual(['pause', 'closeAll']);
+  });
+
+  test("another tab switched accounts: the new one's data and session are left alone", async () => {
+    const current = uuidv7();
+    await bindUser(db, current);
+    const id = await createDocument(db, { title: 'Theirs' });
+    const { content, calls } = recordingContent();
+
+    await expect(signOut(supabase.client, db, content, uuidv7(), [id])).rejects.toBeInstanceOf(
+      UserChangedError,
+    );
+
+    expect(await signedInUserId(db)).toBe(current);
+    expect(await db.documents.count()).toBe(1);
+    expect(supabase.auth.signOut).not.toHaveBeenCalled();
+    expect(calls).toEqual(['pause', `resume:${current}`]);
+  });
+
+  test('another tab already signed out: this one finishes signing out', async () => {
+    const { content, calls } = recordingContent();
+
+    await signOut(supabase.client, db, content, uuidv7(), [uuidv7()]);
+
+    expect(calls).toEqual(['pause', 'closeAll']);
   });
 
   test('a clear that fails for another reason resumes the connections too', async () => {
