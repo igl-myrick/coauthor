@@ -1,19 +1,13 @@
 // Task 4.10c: comments on screen, between two people, in Chromium, Firefox and WebKit, and at a
 // phone's size. Ana owns the document; Ben comments on it.
 import { randomBytes } from 'node:crypto';
-import {
-  expect,
-  test,
-  type Browser,
-  type BrowserContext,
-  type Locator,
-  type Page,
-} from '@playwright/test';
+import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import {
   comment,
   createDocument,
   editorOf,
   highestScrollDuring,
+  offlineSwitch,
   pageScroll,
   selectText,
   shareWith,
@@ -28,9 +22,11 @@ const ONE_SYNC = 45_000;
 // Each test signs in two people and waits for a sync or two.
 test.setTimeout(180_000);
 
+type Network = Awaited<ReturnType<typeof offlineSwitch>>;
+
 type Scene = {
-  contextA: BrowserContext;
-  contextB: BrowserContext;
+  networkA: Network;
+  networkB: Network;
   pageA: Page;
   pageB: Page;
   editorA: Locator;
@@ -64,6 +60,8 @@ async function withBen(
     await showAllThreads(contextB);
   }
   try {
+    const networkA = await offlineSwitch(contextA);
+    const networkB = await offlineSwitch(contextB);
     const pageA = await contextA.newPage();
     const pageB = await contextB.newPage();
     await signIn(pageA, ana);
@@ -83,7 +81,7 @@ async function withBen(
       .click({ timeout: ONE_SYNC });
     const editorB = editorOf(pageB, title);
     await expect(editorB).toContainText('Second line', { timeout: ONE_SYNC });
-    await run({ contextA, contextB, pageA, pageB, editorA, editorB, title });
+    await run({ networkA, networkB, pageA, pageB, editorA, editorB, title });
   } finally {
     await contextA.close();
     await contextB.close();
@@ -217,10 +215,11 @@ test.describe('on a computer', () => {
   test('a comment made offline arrives; deleted or typed-over text leaves its thread detached', async ({
     browser,
   }) => {
-    await withBen(browser, 'commenter', async ({ contextB, pageA, pageB, editorA, editorB }) => {
-      await contextB.setOffline(true);
+    await withBen(browser, 'commenter', async ({ networkB, pageA, pageB, editorA, editorB }) => {
+      await networkB.goOffline(pageB);
       await comment(pageB, editorB, 'Second', 'Made offline');
-      await contextB.setOffline(false);
+      expect(await highlighted(editorA)).toBe('');
+      await networkB.goOnline();
       await expect.poll(() => highlighted(editorA), { timeout: ONE_SYNC }).toBe('Second');
 
       // Ana deletes that text: the thread stays, under its heading, with its quote.
@@ -246,13 +245,16 @@ test.describe('on a computer', () => {
   test('a comment and an offline edit before its text: both see the highlight on the same words', async ({
     browser,
   }) => {
-    await withBen(browser, 'commenter', async ({ contextA, pageA, pageB, editorA, editorB }) => {
-      await contextA.setOffline(true);
+    await withBen(browser, 'commenter', async ({ networkA, pageA, pageB, editorA, editorB }) => {
+      await networkA.goOffline(pageA);
       await selectText(pageA, editorA, 'brave');
       await pageA.keyboard.press('ArrowLeft');
       await pageA.keyboard.press('Enter');
       await comment(pageB, editorB, 'brave new', 'Same words?');
-      await contextA.setOffline(false);
+      // Neither has the other's change yet.
+      await expect(editorB).toContainText('Hello brave new world');
+      expect(await highlighted(editorA)).toBe('');
+      await networkA.goOnline();
       // Ana's caret label may sit in the text.
       await expect(editorB.locator('p').nth(1)).toContainText('brave new world', {
         timeout: ONE_SYNC,

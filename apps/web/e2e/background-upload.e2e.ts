@@ -10,7 +10,7 @@ import {
   type Locator,
   type Page,
 } from '@playwright/test';
-import { collabConnection, comment, createDocument, editorOf, shareWith, signIn } from './app';
+import { comment, createDocument, editorOf, offlineSwitch, shareWith, signIn } from './app';
 import { readUsers } from './users';
 
 // One metadata sync: the worker pulls on start, on focus and every 30 seconds.
@@ -50,7 +50,7 @@ async function withBen(browser: Browser, run: (scene: Scene) => Promise<void>): 
   const contextA = await browser.newContext({ viewport: { width: 1600, height: 900 } });
   const contextB = await browser.newContext({ viewport: { width: 1600, height: 900 } });
   try {
-    const collabB = await collabConnection(contextB);
+    const networkB = await offlineSwitch(contextB);
     const pageA = await contextA.newPage();
     const pageB = await contextB.newPage();
     await signIn(pageA, ana);
@@ -75,15 +75,8 @@ async function withBen(browser: Browser, run: (scene: Scene) => Promise<void>): 
       editorA,
       editorB,
       title,
-      goOffline: async () => {
-        await contextB.setOffline(true);
-        await collabB.cut();
-        await expect(pageB.getByText('Offline · changes saved on this device')).toBeVisible();
-      },
-      goOnline: async () => {
-        collabB.restore();
-        await contextB.setOffline(false);
-      },
+      goOffline: () => networkB.goOffline(pageB),
+      goOnline: networkB.goOnline,
     });
   } finally {
     await contextA.close();
