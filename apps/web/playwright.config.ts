@@ -54,6 +54,7 @@ export default defineConfig({
         'import-export.e2e.ts',
         'sync-tabs.e2e.ts',
         'old-tabs.e2e.ts',
+        'background-upload.e2e.ts',
       ],
     },
     {
@@ -67,6 +68,7 @@ export default defineConfig({
         'comments.e2e.ts',
         'sync-tabs.e2e.ts',
         'old-tabs.e2e.ts',
+        'background-upload.e2e.ts',
       ],
     },
     // Compatibility with Safari's engine (maintainer, 2026-12-17). Playwright's WebKit is not
@@ -79,6 +81,7 @@ export default defineConfig({
         'read-only-focus.e2e.ts',
         'sync-tabs.e2e.ts',
         'old-tabs.e2e.ts',
+        'background-upload.e2e.ts',
       ],
     },
     {

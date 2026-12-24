@@ -10,10 +10,12 @@ import {
   type Page,
 } from '@playwright/test';
 import {
+  comment,
   createDocument,
   editorOf,
   highestScrollDuring,
   pageScroll,
+  selectText,
   shareWith,
   showAllThreads,
   signIn,
@@ -88,54 +90,6 @@ async function withBen(
   }
 }
 
-/** Selects the first `phrase` in the page, as a drag would, and lets the editor see it. */
-async function selectText(page: Page, editor: Locator, phrase: string) {
-  await editor.evaluate((element, wanted) => {
-    // The page's text, across the nodes highlights and formatting split it into; carets'
-    // labels are not text.
-    const nodes: { node: Text; start: number }[] = [];
-    let text = '';
-    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-      // A read-only page is itself contenteditable="false"; only widgets inside it count.
-      const widget = node.parentElement?.closest('[contenteditable="false"]');
-      if (widget != null && widget !== element) continue;
-      nodes.push({ node: node as Text, start: text.length });
-      text += node.textContent ?? '';
-    }
-    const at = text.indexOf(wanted);
-    if (at === -1) throw new Error(`no "${wanted}" in the page`);
-    const place = (offset: number) => {
-      const found = nodes.findLast(({ start }) => start <= offset);
-      if (found === undefined) throw new Error('no text');
-      return [found.node, offset - found.start] as const;
-    };
-    (element as HTMLElement).focus();
-    const range = document.createRange();
-    range.setStart(...place(at));
-    range.setEnd(...place(at + wanted.length));
-    const selection = document.getSelection();
-    selection?.removeAllRanges();
-    selection?.addRange(range);
-  }, phrase);
-  // ProseMirror reads the browser's selection a moment later; WebKit under load takes longer.
-  await expect(page.getByRole('button', { name: 'Comment', exact: true })).toHaveAttribute(
-    'aria-disabled',
-    'false',
-    { timeout: 15_000 },
-  );
-}
-
-/** Starts a thread on `phrase` with `body`, from the toolbar. */
-async function comment(page: Page, editor: Locator, phrase: string, body: string) {
-  await selectText(page, editor, phrase);
-  await page.getByRole('button', { name: 'Comment', exact: true }).click();
-  const field = page.getByRole('textbox', { name: 'Comment', exact: true });
-  await field.fill(body);
-  await field.press('Control+Enter');
-  await expect(page.getByRole('article').filter({ hasText: body })).toBeVisible();
-}
-
 /** The comments region, opening the panel when there is no margin. */
 async function threads(page: Page): Promise<Locator> {
   const region = page.getByRole('complementary', { name: 'Comments' });
@@ -144,6 +98,16 @@ async function threads(page: Page): Promise<Locator> {
   }
   await expect(region).toBeVisible();
   return region;
+}
+
+/**
+ * Closes the thread's card with Escape, and waits until focus is back in the text. That puts the
+ * editor's own selection back on the page, so text selected sooner could lose its selection.
+ */
+async function closeCard(page: Page, editor: Locator): Promise<void> {
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.thread-card')).toBeHidden();
+  await expect(editor).toBeFocused();
 }
 
 /** The highlighted text on the page, all of it. */
@@ -383,7 +347,7 @@ test.describe('one thread at a time (4.10f)', () => {
     await page.keyboard.type('Hello brave new world');
     // Another thread, listed but not on screen while the card shows this one.
     await comment(page, editor, 'Hello', 'Another');
-    await page.keyboard.press('Escape');
+    await closeCard(page, editor);
     await comment(page, editor, 'brave new', 'Which words?');
     const card = page.locator('.thread-card');
     const more = card.getByRole('button', { name: 'More for this comment' });
@@ -497,7 +461,7 @@ test.describe('one thread at a time (4.10f)', () => {
     await editor.click();
     await page.keyboard.type('Hello brave new world');
     await comment(page, editor, 'brave new', 'About to go');
-    await page.keyboard.press('Escape');
+    await closeCard(page, editor);
     // Yjs makes edits less than half a second apart one undo step; a person is never this quick.
     await page.waitForTimeout(600);
 
@@ -552,7 +516,10 @@ test.describe('one thread at a time (4.10f)', () => {
     await expect(editor).toContainText('Hello brave new world');
     await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 45_000 });
     await page.reload();
-    await expect(editorOf(page, title)).toContainText('Hello brave new world');
+    // A page's first load, as in signIn: the development build loads its files one by one.
+    await expect(editorOf(page, title)).toContainText('Hello brave new world', {
+      timeout: 20_000,
+    });
     await expect(region.getByRole('article')).toContainText('In the margin');
   });
 
@@ -565,7 +532,7 @@ test.describe('one thread at a time (4.10f)', () => {
       'commenter',
       async ({ pageA, pageB, editorA, editorB }) => {
         await comment(pageA, editorA, 'brave new', 'From Ana');
-        await pageA.keyboard.press('Escape');
+        await closeCard(pageA, editorA);
         await comment(pageA, editorA, 'Second', 'Another');
         // In the page's order: "brave new", then "Second".
         await expect(editorB.locator('.comment-highlight')).toHaveCount(2, { timeout: ONE_SYNC });

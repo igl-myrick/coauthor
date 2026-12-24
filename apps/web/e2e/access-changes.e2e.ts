@@ -2,42 +2,14 @@
 // at once, through the server (spec §7.2), not on the next metadata pull.
 import { randomBytes } from 'node:crypto';
 import { ADMIN_DATABASE_URL, setLocalGrant } from '@coauthor/server/local-stack';
-import { expect, test, type BrowserContext, type WebSocketRoute } from '@playwright/test';
-import { createDocument, editorOf, shareWith, signIn } from './app';
-import { E2E_COLLAB_PORT } from './ports';
+import { expect, test } from '@playwright/test';
+import { collabConnection, createDocument, editorOf, shareWith, signIn } from './app';
 import { readUsers } from './users';
 
 // One metadata sync: the worker pulls on start, on focus and every 30 seconds.
 const ONE_SYNC = 45_000;
 // Well under a pull, so only the server's answer can explain the change.
 const AT_ONCE = 5000;
-
-/**
- * Lets a test cut the context's connection to the collab server and keep it cut. `setOffline`
- * leaves an open socket up until its keep-alive gives up, about 30 seconds later.
- */
-async function collabConnection(context: BrowserContext) {
-  let cut = false;
-  const open = new Set<WebSocketRoute>();
-  await context.routeWebSocket(new RegExp(`:${E2E_COLLAB_PORT}`), async (socket) => {
-    if (cut) {
-      await socket.close();
-      return;
-    }
-    socket.connectToServer();
-    open.add(socket);
-  });
-  return {
-    cut: async () => {
-      cut = true;
-      for (const socket of open) await socket.close();
-      open.clear();
-    },
-    restore: () => {
-      cut = false;
-    },
-  };
-}
 
 test("Ben's access changes while he has the document open", async ({ browser }) => {
   const { ana, ben } = readUsers();
