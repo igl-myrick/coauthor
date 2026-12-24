@@ -1,6 +1,6 @@
 # Open documents at risk when signing out
 
-Status: waiting for the maintainer's approval · 2026-12-24
+Status: approved by the maintainer · 2026-12-24
 
 **(call)** marks a decision the author made, not the maintainer. Follows the known limits of the [sign-out design](2026-12-24-sign-out-unsynced-design.md) (5.4), and changes parts of the [background upload design](2026-12-23-background-upload-design.md) (5.8).
 
