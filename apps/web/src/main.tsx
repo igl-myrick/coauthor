@@ -10,6 +10,7 @@ import { App } from './App';
 import { startAuthSession } from './auth/session';
 import { createSessionStatusStore } from './auth/session-status';
 import { createSignInProblemStore } from './auth/sign-in-problem';
+import { startBackgroundUpload } from './content/background-upload';
 import { readCollabUrl } from './content/collab-url';
 import { wireContentAuth } from './content/content-auth';
 import { createContentManager } from './content/content-manager';
@@ -43,7 +44,10 @@ const { content } = contentAuth;
 // Pushes the outbox and pulls changes while a user is signed in; null where Web Locks are
 // missing (plain-HTTP LAN testing), so the app runs there without syncing.
 const syncWorker = startSync(db, supabase);
-stopOnUpgrade(db, { syncWorker, contentAuth });
+// Uploads what was left in documents closed before the server had it, one tab at a time; null
+// where Web Locks are missing.
+const backgroundUpload = startBackgroundUpload({ db, content });
+stopOnUpgrade(db, { syncWorker, backgroundUpload, contentAuth });
 const syncNow = () => {
   void syncWorker?.syncNow();
 };
@@ -56,6 +60,8 @@ const onSignedIn = (userId: Uuid) => {
   // Connects this user's open documents, including any paused for want of a token, and
   // closes any opened for someone else.
   contentAuth.onSignedIn(userId);
+  // After it: uploads are refused until the manager is resumed for this user.
+  backgroundUpload?.uploadNow();
   // Re-run the route guards: the sign-in page sends a now signed-in user home.
   void router.invalidate();
 };

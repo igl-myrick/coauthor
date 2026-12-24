@@ -23,24 +23,32 @@ afterEach(async () => {
 function parts() {
   return {
     syncWorker: { stop: vi.fn(() => Promise.resolve()) },
+    backgroundUpload: { stop: vi.fn(() => Promise.resolve()) },
     contentAuth: { stop: vi.fn<() => void>(), content: { closeAll: vi.fn<() => void>() } },
   };
 }
 
-test('an upgrade stops syncing and closes every document', async () => {
-  const { syncWorker, contentAuth } = parts();
-  stopOnUpgrade(db, { syncWorker, contentAuth });
-  const stops = [syncWorker.stop, contentAuth.stop, contentAuth.content.closeAll];
+test('an upgrade stops syncing and uploading, and closes every document', async () => {
+  const { syncWorker, backgroundUpload, contentAuth } = parts();
+  stopOnUpgrade(db, { syncWorker, backgroundUpload, contentAuth });
+  const stops = [
+    syncWorker.stop,
+    backgroundUpload.stop,
+    contentAuth.stop,
+    contentAuth.content.closeAll,
+  ];
   for (const stop of stops) expect(stop).not.toHaveBeenCalled();
 
   newer = await openNative(db.name, nextVersion(db));
 
   for (const stop of stops) expect(stop).toHaveBeenCalledTimes(1);
+  // Stopped first, or it could start an upload as the documents close.
+  expect(backgroundUpload.stop).toHaveBeenCalledBefore(contentAuth.content.closeAll);
 });
 
-test('it works without a sync worker', async () => {
+test('it works without a sync worker or background upload', async () => {
   const { contentAuth } = parts();
-  stopOnUpgrade(db, { syncWorker: null, contentAuth });
+  stopOnUpgrade(db, { syncWorker: null, backgroundUpload: null, contentAuth });
 
   newer = await openNative(db.name, nextVersion(db));
 
