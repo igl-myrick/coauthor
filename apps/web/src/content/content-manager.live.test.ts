@@ -1405,6 +1405,7 @@ test.each([
     'the document closes',
     (_server: Watched, lease: ContentLease) => {
       lease.release();
+      return Promise.resolve();
     },
   ],
   ['the connection drops', (server: Watched) => server.stop()],
