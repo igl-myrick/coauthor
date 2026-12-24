@@ -13,11 +13,15 @@ import {
   trashDocument,
 } from '@coauthor/server/testing';
 import { uuidv7 } from '@coauthor/shared';
-import { HocuspocusProviderWebsocket } from '@hocuspocus/provider';
-import { afterEach, beforeAll, expect, test, vi } from 'vitest';
+import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider';
+import { afterEach, beforeAll, expect, test, vi, type MockInstance } from 'vitest';
 import * as Y from 'yjs';
 import type { ConnectionState } from './connection-state';
-import { createContentConnection, type ContentConnection } from './content-connection';
+import {
+  createContentConnection,
+  DEFAULT_ASK_DELAYS,
+  type ContentConnection,
+} from './content-connection';
 import { createPresenceHandle } from './presence-handle';
 
 type User = { id: string; token: string };
@@ -73,6 +77,8 @@ function connect(
     doc?: Y.Doc;
     onOutdated?: (version: number) => void;
     retryDelays?: readonly number[];
+    onServerHas?: (onServer: Y.Snapshot) => void;
+    askDelays?: { again: readonly number[]; afterChange: number };
   } = {},
 ): { connection: ContentConnection; doc: Y.Doc } {
   const doc = options.doc ?? new Y.Doc();
@@ -85,6 +91,8 @@ function connect(
     onOutdated: options.onOutdated ?? (() => {}),
     presence: createPresenceHandle({ doc }),
     retryDelays: options.retryDelays ?? [50, 100],
+    ...(options.onServerHas === undefined ? {} : { onServerHas: options.onServerHas }),
+    ...(options.askDelays === undefined ? {} : { askDelays: options.askDelays }),
   });
   cleanups.push(() => {
     connection.close();
@@ -450,6 +458,354 @@ test('an unknown server close retries as unavailable', async () => {
   served[0]!.close({ code: 1000, reason: 'Server closed the connection' });
   await vi.waitFor(() => expect(states.map((s) => s.kind)).toContain('unavailable'));
   await until(connection, isSynced);
+});
+
+/** Makes the server take `delay` ms over each sync message it is sent, so what is on its way shows. */
+function slowServer(delay: number): void {
+  current!.hocuspocus.configuration.extensions.push({
+    async beforeSync() {
+      // The server's own slowness, not a wait for a result.
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    },
+  });
+}
+
+/** The document's text on the server now, without connecting to it. */
+function textOnServer(documentId: string): string | undefined {
+  return current!.hocuspocus.documents.get(`doc:${documentId}`)?.getText('t').toJSON();
+}
+
+const isSettled = (state: ConnectionState) =>
+  state.kind === 'connected' && state.synced && state.unsyncedChanges === 0;
+
+/** Every time, from now on, that the connection reads as saved while the server lacks some of `doc`. */
+function recordEarlyReadings(connection: ContentConnection, doc: Y.Doc, documentId: string) {
+  const early: { server: string | undefined; local: string }[] = [];
+  const unsubscribe = connection.subscribe(() => {
+    if (!isSettled(connection.getState())) return;
+    const server = textOnServer(documentId);
+    const local = doc.getText('t').toJSON();
+    if (server !== local) early.push({ server, local });
+  });
+  cleanups.push(unsubscribe);
+  return early;
+}
+
+/** The sync protocol's message type for one edit. */
+const SYNC_UPDATE = 2;
+
+/** Drops the socket, and waits for the connection to notice. */
+async function goOffline(
+  socket: HocuspocusProviderWebsocket,
+  connection: ContentConnection,
+): Promise<void> {
+  socket.disconnect();
+  await until(connection, (s) => s.kind === 'offline');
+}
+
+test('after offline edits, it never reads synced with nothing unsynced before the server has them all', async () => {
+  const port = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const socket = socketTo(port);
+  const { connection, doc } = connect(socket, documentId, tokenOf(owner));
+  connection.start();
+  await until(connection, isSettled);
+
+  await goOffline(socket, connection);
+  for (let i = 0; i < 20; i += 1) doc.getText('t').insert(i, String.fromCharCode(97 + i));
+  slowServer(20);
+  const early = recordEarlyReadings(connection, doc, documentId);
+  void socket.connect();
+  await vi.waitFor(
+    () => {
+      expect(textOnServer(documentId)).toBe('abcdefghijklmnopqrst');
+    },
+    { timeout: 5000 },
+  );
+  await until(connection, isSettled);
+  expect(early).toEqual([]);
+});
+
+test('an edit whose predecessor the server never got leaves nobody else syncing for good', async () => {
+  const port = await startServer();
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, 'editor');
+  const held = () => current!.hocuspocus.documents.get(`doc:${documentId}`)?.store.pendingStructs;
+  // Ben keeps the document open on the server throughout.
+  const ben = connect(socketTo(port), documentId, tokenOf(other));
+  ben.connection.start();
+  await until(ben.connection, isSettled);
+
+  // Ana reopens the document with an edit made offline, and types before the server has asked
+  // for that one. Everything she sends after that is lost.
+  const socket = socketTo(port);
+  const ana = connect(socket, documentId, tokenOf(owner));
+  ana.doc.getText('t').insert(0, 'offline');
+  let lost: MockInstance | undefined;
+  const unsubscribe = ana.connection.subscribe(() => {
+    if (!isConnected(ana.connection.getState())) return;
+    unsubscribe();
+    ana.doc.getText('t').insert(7, ' typed');
+    lost = vi.spyOn(socket, 'send').mockImplementation(() => {});
+  });
+  ana.connection.start();
+  await vi.waitFor(() => {
+    expect(held()).toBeTruthy();
+  });
+  expect(textOnServer(documentId)).toBe('');
+  await goOffline(socket, ana.connection);
+
+  ben.doc.getText('t').insert(0, 'from ben');
+  await until(ben.connection, isSettled);
+  const opened = connect(socketTo(port), documentId, tokenOf(other));
+  opened.connection.start();
+  await until(opened.connection, isSettled);
+  expect(opened.doc.getText('t').toJSON()).toBe('from ben');
+  // It was passed what the server can't use yet, and still settled.
+  expect(opened.doc.store.pendingStructs).not.toBeNull();
+
+  lost!.mockRestore();
+  void socket.connect();
+  await until(ana.connection, isSettled);
+  const everyone = [ana, ben, opened];
+  await vi.waitFor(() => {
+    const texts = everyone.map(({ doc }) => doc.getText('t').toJSON());
+    expect(texts[0]).toContain('offline typed');
+    expect(texts[0]).toContain('from ben');
+    expect(new Set([...texts, textOnServer(documentId)]).size).toBe(1);
+  });
+  for (const { connection } of everyone) await until(connection, isSettled);
+  expect(held()).toBeNull();
+});
+
+test('edits keep coming after a reconnect: it still settles', async () => {
+  const port = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const socket = socketTo(port);
+  const { connection, doc } = connect(socket, documentId, tokenOf(owner));
+  connection.start();
+  await until(connection, isSettled);
+  await goOffline(socket, connection);
+  doc.getText('t').insert(0, 'offline.');
+  slowServer(5);
+  const early = recordEarlyReadings(connection, doc, documentId);
+
+  void socket.connect();
+  await until(connection, isConnected);
+  for (let i = 0; i < 50; i += 1) {
+    doc.getText('t').insert(doc.getText('t').length, 'x');
+    // The pace of the typing itself, for a second.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  await until(connection, isSettled);
+  expect(textOnServer(documentId)).toBe(`offline.${'x'.repeat(50)}`);
+  expect(early).toEqual([]);
+});
+
+test("the server's answer is passed on after a pause in typing", async () => {
+  const port = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const onServerHas = vi.fn<(onServer: Y.Snapshot) => void>();
+  const { connection, doc } = connect(socketTo(port), documentId, tokenOf(owner), {
+    onServerHas,
+    askDelays: { ...DEFAULT_ASK_DELAYS, afterChange: 50 },
+  });
+  connection.start();
+  await until(connection, isSettled);
+  onServerHas.mockClear();
+
+  const states = recordStates(connection);
+  doc.getText('t').insert(0, 'typed');
+  await vi.waitFor(() => {
+    const onServer = onServerHas.mock.lastCall?.[0];
+    expect(onServer).toBeDefined();
+    expect(Y.snapshotContainsUpdate(onServer!, Y.encodeStateAsUpdate(doc))).toBe(true);
+  });
+  // Asking again never takes `synced` back.
+  expect(states.every(isSynced)).toBe(true);
+  await until(connection, isSettled);
+});
+
+test('asking after a change never hides edits still on their way', async () => {
+  const port = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const onServerHas = vi.fn<(onServer: Y.Snapshot) => void>();
+  const { connection, doc } = connect(socketTo(port), documentId, tokenOf(owner), {
+    onServerHas,
+    askDelays: { ...DEFAULT_ASK_DELAYS, afterChange: 50 },
+  });
+  connection.start();
+  await until(connection, isSettled);
+  onServerHas.mockClear();
+
+  // The server is still taking these in long after the pause that asks it.
+  slowServer(20);
+  const early = recordEarlyReadings(connection, doc, documentId);
+  for (let i = 0; i < 20; i += 1) doc.getText('t').insert(i, 'x');
+  await vi.waitFor(
+    () => {
+      expect(textOnServer(documentId)).toBe('x'.repeat(20));
+      expect(onServerHas).toHaveBeenCalled();
+    },
+    { timeout: 5000 },
+  );
+  await until(connection, isSettled);
+  expect(early).toEqual([]);
+});
+
+test('an edit made just as it reads synced is not hidden by earlier acknowledgements', async () => {
+  const port = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const socket = socketTo(port);
+  const { connection, doc } = connect(socket, documentId, tokenOf(owner));
+  connection.start();
+  await until(connection, isSettled);
+  await goOffline(socket, connection);
+  for (let i = 0; i < 5; i += 1) doc.getText('t').insert(i, 'x');
+  slowServer(20);
+  const early = recordEarlyReadings(connection, doc, documentId);
+  const unsubscribe = connection.subscribe(() => {
+    if (!isSynced(connection.getState())) return;
+    unsubscribe();
+    doc.getText('t').insert(5, '!');
+  });
+
+  void socket.connect();
+  await vi.waitFor(
+    () => {
+      expect(textOnServer(documentId)).toBe('xxxxx!');
+    },
+    { timeout: 5000 },
+  );
+  await until(connection, isSettled);
+  expect(early).toEqual([]);
+});
+
+test('a read-only connection is synced once the server answers', async () => {
+  const port = await startServer();
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, 'viewer');
+  const onServerHas = vi.fn<(onServer: Y.Snapshot) => void>();
+  const { connection, doc } = connect(socketTo(port), documentId, tokenOf(other), {
+    onServerHas,
+    askDelays: { again: [0], afterChange: 50 },
+  });
+  doc.getText('t').insert(0, 'refused');
+  connection.start();
+  expect(await until(connection, isSynced)).toMatchObject({ readOnly: true });
+  expect(onServerHas).toHaveBeenCalledTimes(1);
+
+  // Only a change asks again: the server will never have the refused edit.
+  doc.getText('t').insert(0, 'also ');
+  await vi.waitFor(() => {
+    expect(onServerHas.mock.calls.length).toBeGreaterThan(1);
+  });
+  expect(onServerHas).toHaveBeenCalledTimes(2);
+  const onServer = onServerHas.mock.lastCall![0];
+  expect(Y.snapshotContainsUpdate(onServer, Y.encodeStateAsUpdate(doc))).toBe(false);
+  expect(textOnServer(documentId)).toBe('');
+});
+
+test('turned read-only while catching up, it never reads as saved with edits refused', async () => {
+  const port = await startServer();
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, 'editor');
+  const socket = socketTo(port);
+  const { connection, doc } = connect(socket, documentId, tokenOf(other));
+  connection.start();
+  await until(connection, isSettled);
+  await goOffline(socket, connection);
+  for (let i = 0; i < 20; i += 1) doc.getText('t').insert(i, String.fromCharCode(97 + i));
+
+  // Asking again resets the count, and only then does the server take in five edits, which uses
+  // it up. It applies the new role before it reads the sixth.
+  const ask = vi.spyOn(HocuspocusProvider.prototype, 'forceSync');
+  cleanups.push(() => {
+    ask.mockRestore();
+  });
+  let updates = 0;
+  current!.hocuspocus.configuration.extensions.push({
+    async beforeSync({ type }: { type: number }) {
+      if (type !== SYNC_UPDATE) return;
+      updates += 1;
+      if (updates === 1) {
+        await vi.waitFor(() => {
+          expect(ask).toHaveBeenCalled();
+        });
+      }
+      if (updates !== 6) return;
+      await setGrantRole(documentId, other.id, 'viewer');
+      await vi.waitFor(() => {
+        const served = current!.hocuspocus.documents.get(`doc:${documentId}`)?.getConnections();
+        expect(served?.map(({ readOnly }) => readOnly)).toEqual([true]);
+      });
+    },
+  });
+  const early = recordEarlyReadings(connection, doc, documentId);
+  void socket.connect();
+  const state = await until(connection, isSynced);
+  expect(textOnServer(documentId)).toBe('abcde');
+  expect(state).toMatchObject({ readOnly: true });
+  expect(early).toEqual([]);
+});
+
+test('it still syncs when what the server has can’t be handed on, and logs it', async () => {
+  const port = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  cleanups.push(() => {
+    warn.mockRestore();
+  });
+  const failure = new Error('not handed on');
+  const { connection } = connect(socketTo(port), documentId, tokenOf(owner), {
+    onServerHas: () => {
+      throw failure;
+    },
+  });
+  connection.start();
+  await until(connection, isSettled);
+  expect(warn).toHaveBeenCalledWith(expect.any(String), failure);
+});
+
+// What a listener does with a state is over before the connection goes on.
+test.each([
+  ['connecting', 'close'],
+  ['connecting', 'pause'],
+  ['connecting', 'restart'],
+  ['unavailable', 'close'],
+  ['unavailable', 'pause'],
+  ['unavailable', 'restart'],
+] as const)('told it is %s, a listener may %s the connection', async (kind, action) => {
+  const port = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const socket = socketTo(port);
+  const { connection } = connect(socket, documentId, tokenOf(owner), { retryDelays: [50] });
+  connection.start();
+  await until(connection, isSynced);
+  const attached = () =>
+    [...socket.configuration.providerMap.values()].filter(
+      ({ configuration }) => configuration.name === `doc:${documentId}`,
+    ).length;
+  expect(attached()).toBe(1);
+
+  let acted = false;
+  connection.subscribe(() => {
+    if (acted || connection.getState().kind !== kind) return;
+    acted = true;
+    if (action === 'close') connection.close();
+    else connection.pause();
+    if (action === 'restart') connection.start();
+  });
+  const served = current!.hocuspocus.documents.get(`doc:${documentId}`)!.getConnections();
+  served[0]!.close({ code: 1000, reason: kind === 'connecting' ? 'reconnect' : 'unavailable' });
+  await vi.waitFor(() => {
+    expect(acted).toBe(true);
+  });
+  if (action === 'restart') await until(connection, isSynced);
+  // Longer than the retry delay, which must not have been left running: nothing shows that.
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(attached()).toBe(action === 'restart' ? 1 : 0);
+  if (action === 'pause') expect(connection.getState()).toEqual({ kind: 'paused' });
 });
 
 test('a socket drop is offline, not refused', async () => {

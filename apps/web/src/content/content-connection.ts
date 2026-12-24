@@ -14,6 +14,7 @@ import { parseAccessChangedMessage } from './access-changed';
 import type { ConnectionState } from './connection-state';
 import { parseOutdatedMessage } from './outdated-store';
 import type { PresenceHandle } from './presence-handle';
+import { createAnswerReader, type ServerAnswer } from './server-answer';
 
 export type ContentConnection = {
   getState(): ConnectionState;
@@ -28,6 +29,12 @@ export type ContentConnection = {
 };
 
 export const DEFAULT_RETRY_DELAYS: readonly number[] = [5000, 10_000, 20_000, 40_000, 60_000];
+
+/**
+ * Waits before asking the server again what it has: while it lacks some of the doc (the last
+ * repeats), and after the doc's last change (background upload design).
+ */
+export const DEFAULT_ASK_DELAYS = { again: [0, 300, 600, 1200, 2400, 5000], afterChange: 3000 };
 
 export function createContentConnection(options: {
   documentId: Uuid;
@@ -44,14 +51,23 @@ export function createContentConnection(options: {
    */
   presence?: PresenceHandle;
   retryDelays?: readonly number[];
+  /** Called with what the server has, each time it answers; changes it sent are already applied. */
+  onServerHas?: (onServer: Y.Snapshot) => void;
+  /** Tests: waits before asking again, and after the last change. */
+  askDelays?: { again: readonly number[]; afterChange: number };
 }): ContentConnection {
-  const { documentId, kind, doc, socket, getToken, onOutdated, presence } = options;
+  const { documentId, kind, doc, socket, getToken, onOutdated, presence, onServerHas } = options;
   const retryDelays = options.retryDelays ?? DEFAULT_RETRY_DELAYS;
+  const askDelays = options.askDelays ?? DEFAULT_ASK_DELAYS;
+  const answers = createAnswerReader();
   const listeners = new Set<() => void>();
   let state: ConnectionState = { kind: 'waiting' };
   let provider: HocuspocusProvider | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let retryIndex = 0;
+  let askAgainTimer: ReturnType<typeof setTimeout> | null = null;
+  let askAgainIndex = 0;
+  let afterChangeTimer: ReturnType<typeof setTimeout> | null = null;
   let closed = false;
   /** The server's last answer was read-only; every disconnected state carries it on. */
   let wasReadOnly = false;
@@ -63,8 +79,14 @@ export function createContentConnection(options: {
     for (const listener of listeners) listener();
   }
 
-  function setDisconnected(kind: 'paused' | 'connecting' | 'offline' | 'unavailable'): void {
-    setState({ kind, ...(wasReadOnly ? { wasReadOnly } : {}) });
+  /**
+   * Returns whether the state still stands: a listener may close, pause or start the connection
+   * as it is told, and whatever was to follow is then no longer wanted.
+   */
+  function setDisconnected(kind: 'paused' | 'connecting' | 'offline' | 'unavailable'): boolean {
+    const next: ConnectionState = { kind, ...(wasReadOnly ? { wasReadOnly } : {}) };
+    setState(next);
+    return !closed && state === next;
   }
 
   function setConnected(
@@ -78,6 +100,88 @@ export function createContentConnection(options: {
     retryTimer = null;
   }
 
+  function clearAskAgain(): void {
+    if (askAgainTimer !== null) clearTimeout(askAgainTimer);
+    askAgainTimer = null;
+  }
+
+  function clearAfterChange(): void {
+    if (afterChangeTimer !== null) clearTimeout(afterChangeTimer);
+    afterChangeTimer = null;
+  }
+
+  /** The connection dropped: the next one asks from the start. */
+  function resetAsking(): void {
+    clearAskAgain();
+    clearAfterChange();
+    askAgainIndex = 0;
+    answers.reset();
+  }
+
+  function askServer(): void {
+    if (state.kind === 'connected') provider?.forceSync();
+  }
+
+  function askAgainLater(): void {
+    clearAskAgain();
+    const delay = askDelays.again[Math.min(askAgainIndex, askDelays.again.length - 1)] ?? 5000;
+    askAgainIndex += 1;
+    askAgainTimer = setTimeout(() => {
+      askAgainTimer = null;
+      askServer();
+    }, delay);
+  }
+
+  function askAfterChange(): void {
+    clearAfterChange();
+    afterChangeTimer = setTimeout(() => {
+      afterChangeTimer = null;
+      // Asking resets the provider's count, which would hide edits still on their way: wait for
+      // them first. On a read-only connection they are never acknowledged, so there it asks.
+      if (
+        state.kind === 'connected' &&
+        !state.readOnly &&
+        (!state.synced || state.unsyncedChanges > 0)
+      ) {
+        askAfterChange();
+      } else {
+        askServer();
+      }
+    }, askDelays.afterChange);
+  }
+
+  /** The server said what it has, and any changes it sent are applied. */
+  function onAnswer(from: HocuspocusProvider, answer: ServerAnswer): void {
+    if (provider !== from || state.kind !== 'connected') return;
+    // Before `synced`: a document may close on it, and waits for the records started by then.
+    try {
+      onServerHas?.(answer.onServer);
+    } catch (error) {
+      console.warn(`Handing on what the server has of document ${kind} failed`, error);
+    }
+    // Once synced it stays so until the connection drops; later edits only raise the count.
+    if (provider !== from || state.kind !== 'connected' || state.synced) return;
+    // A read-only server never takes this device's edits, so any answer is the last word.
+    const hasAll = answer.hasAllOf(doc);
+    if (state.readOnly || hasAll) {
+      clearAskAgain();
+      // Asking reset the count, so earlier acknowledgements may have used it up. Count one again
+      // for what is still outstanding:
+      // - writable: the provider's reply to this answer, not acknowledged yet, whose
+      //   acknowledgement would otherwise hide the next edit. It is the only one, except when
+      //   another tab delivered the same changes: this connection's redundant updates may then
+      //   still be unacknowledged for about one round trip.
+      // - read-only and lacking some of the doc: the edits the server refused, which it never
+      //   acknowledges.
+      if (from.unsyncedChanges === 0 && (!state.readOnly || !hasAll)) {
+        from.incrementUnsyncedChanges();
+      }
+      setConnected({ synced: true });
+    } else {
+      askAgainLater();
+    }
+  }
+
   /**
    * Destroying detaches the provider from the shared socket. Each provider has its own
    * routing key (`sessionAwareness`), so a later one for this document never inherits what
@@ -86,6 +190,7 @@ export function createContentConnection(options: {
   function dropProvider(): void {
     const current = provider;
     provider = null;
+    resetAsking();
     if (current !== null) presence?.detach();
     current?.destroy();
   }
@@ -111,8 +216,7 @@ export function createContentConnection(options: {
     }
     // `unauthorized` waits for a new token, but also retries on the delays: the server says
     // it when it can't fetch the signing keys, which a refresh wouldn't fix.
-    setDisconnected(reason === 'unauthorized' ? 'paused' : 'unavailable');
-    scheduleRetry();
+    if (setDisconnected(reason === 'unauthorized' ? 'paused' : 'unavailable')) scheduleRetry();
   }
 
   /**
@@ -137,7 +241,8 @@ export function createContentConnection(options: {
   function connect(): void {
     if (closed || provider !== null || state.kind === 'refused') return;
     clearRetry();
-    setDisconnected(socket.status === WebSocketStatus.Disconnected ? 'offline' : 'connecting');
+    if (!setDisconnected(socket.status === WebSocketStatus.Disconnected ? 'offline' : 'connecting'))
+      return;
     const created = new HocuspocusProvider({
       name: documentName(documentId, kind),
       document: doc,
@@ -165,8 +270,15 @@ export function createContentConnection(options: {
         if (provider !== created || socket.status === WebSocketStatus.Disconnected) return;
         onServerClose(event.reason);
       },
-      onSynced: ({ state: synced }) => {
-        setConnected({ synced });
+      onMessage: ({ message }) => {
+        if (provider !== created) return;
+        const answer = answers.read(message);
+        // The provider applies the message right after this event.
+        if (answer !== null) {
+          queueMicrotask(() => {
+            onAnswer(created, answer);
+          });
+        }
       },
       onUnsyncedChanges: ({ number }) => {
         setConnected({ unsyncedChanges: number });
@@ -174,6 +286,7 @@ export function createContentConnection(options: {
       onStatus: ({ status }) => {
         if (status === WebSocketStatus.Disconnected) {
           presence?.setLive(false);
+          resetAsking();
           setDisconnected('offline');
         }
         // A reconnect stays "offline" until the provider authenticates again.
@@ -196,6 +309,8 @@ export function createContentConnection(options: {
     // With a shared socket the provider doesn't attach itself.
     created.attach();
   }
+
+  doc.on('update', askAfterChange);
 
   return {
     getState: () => state,
@@ -220,6 +335,7 @@ export function createContentConnection(options: {
       if (closed) return;
       // First, so nothing the teardown triggers can change the state.
       closed = true;
+      doc.off('update', askAfterChange);
       clearRetry();
       dropProvider();
       listeners.clear();

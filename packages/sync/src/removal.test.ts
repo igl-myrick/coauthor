@@ -6,8 +6,10 @@ import { createLocalDatabase, type LocalDatabase } from './database';
 import { purgeDocument } from './documents';
 import { DocumentNotFoundError } from './errors';
 import { leaveDocument } from './grants';
+import { applyPage } from './pull';
 import {
   outboxEntries,
+  page,
   seedDocument,
   seedGrant,
   seedRejectedChange,
@@ -65,6 +67,10 @@ const seedFull = async () => {
   await seedUserState(db, { userId, documentId: doc.id, starred: true });
   await writeContent(doc.id);
   await writeContent(`${doc.id}:comments`);
+  await db.contentUploads.bulkPut([
+    { key: doc.id, through: 1 },
+    { key: `${doc.id}:comments`, through: 1 },
+  ]);
   return doc;
 };
 
@@ -77,6 +83,7 @@ const expectPresent = async (id: string) => {
   for (const key of [id, `${id}:comments`]) {
     expect(await db.contents.get(key)).toBeDefined();
     expect(await updateRows(key)).toBeGreaterThan(0);
+    expect(await db.contentUploads.get(key)).toBeDefined();
   }
 };
 
@@ -89,6 +96,7 @@ const expectRemoved = async (id: string) => {
   for (const key of [id, `${id}:comments`]) {
     expect(await db.contents.get(key)).toBeUndefined();
     expect(await updateRows(key)).toBe(0);
+    expect(await db.contentUploads.get(key)).toBeUndefined();
   }
 };
 
@@ -133,6 +141,10 @@ describe('purge and leave', () => {
   it.each([
     ['purgeDocument', (id: string) => purgeDocument(db, id)],
     ['leaveDocument', (id: string) => leaveDocument(db, id)],
+    [
+      'a pulled removal',
+      (id: string) => applyPage(db, userId, page({ removed: [id] }), { advanceCursor: true }),
+    ],
   ])('%s leaves other documents alone', async (_, call) => {
     const doc = await seedFull();
     const other = await seedFull();

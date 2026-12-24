@@ -1,5 +1,12 @@
 // Steps a person takes in the app, found by role and accessible name.
-import { expect, type BrowserContext, type Locator, type Page } from '@playwright/test';
+import {
+  expect,
+  type BrowserContext,
+  type Locator,
+  type Page,
+  type WebSocketRoute,
+} from '@playwright/test';
+import { E2E_COLLAB_PORT } from './ports';
 import type { TestUser } from './users';
 
 /** Signs in through the local-only email form and waits for the document list. */
@@ -74,6 +81,78 @@ export function editorOf(page: Page, title: string) {
   return page.getByRole('textbox', { name: title, exact: true });
 }
 
+/** Selects the first `phrase` in the page, as a drag would, and lets the editor see it. */
+export async function selectText(page: Page, editor: Locator, phrase: string): Promise<void> {
+  await editor.evaluate((element, wanted) => {
+    // The page's text, across the nodes highlights and formatting split it into; carets'
+    // labels are not text.
+    const nodes: { node: Text; start: number }[] = [];
+    let text = '';
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      // A read-only page is itself contenteditable="false"; only widgets inside it count.
+      const widget = node.parentElement?.closest('[contenteditable="false"]');
+      if (widget != null && widget !== element) continue;
+      nodes.push({ node: node as Text, start: text.length });
+      text += node.textContent ?? '';
+    }
+    const at = text.indexOf(wanted);
+    if (at === -1) throw new Error(`no "${wanted}" in the page`);
+    const place = (offset: number) => {
+      const found = nodes.findLast(({ start }) => start <= offset);
+      if (found === undefined) throw new Error('no text');
+      return [found.node, offset - found.start] as const;
+    };
+    (element as HTMLElement).focus();
+    const range = document.createRange();
+    range.setStart(...place(at));
+    range.setEnd(...place(at + wanted.length));
+    const selection = document.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  }, phrase);
+  // ProseMirror reads the browser's selection a moment later; WebKit under load takes longer. The
+  // Comment button alone doesn't show that: an earlier selection may have enabled it already, and
+  // the next step would then act on that text.
+  await expect
+    .poll(
+      () =>
+        editor.evaluate((element) => {
+          type PageEditor = {
+            state: {
+              selection: { from: number; to: number };
+              doc: { textBetween: (from: number, to: number) => string };
+            };
+          };
+          const { state } = (element as HTMLElement & { editor?: PageEditor }).editor ?? {};
+          if (state === undefined) throw new Error('no editor');
+          return state.doc.textBetween(state.selection.from, state.selection.to);
+        }),
+      { timeout: 15_000 },
+    )
+    .toBe(phrase);
+  await expect(page.getByRole('button', { name: 'Comment', exact: true })).toHaveAttribute(
+    'aria-disabled',
+    'false',
+    { timeout: 15_000 },
+  );
+}
+
+/** Starts a thread on `phrase` with `body`, from the toolbar. */
+export async function comment(
+  page: Page,
+  editor: Locator,
+  phrase: string,
+  body: string,
+): Promise<void> {
+  await selectText(page, editor, phrase);
+  await page.getByRole('button', { name: 'Comment', exact: true }).click();
+  const field = page.getByRole('textbox', { name: 'Comment', exact: true });
+  await field.fill(body);
+  await field.press('Control+Enter');
+  await expect(page.getByRole('article').filter({ hasText: body })).toBeVisible();
+}
+
 /** How far the document page is scrolled: the window scrolls it. */
 export async function pageScroll(page: Page): Promise<number> {
   return page.evaluate(() => window.scrollY);
@@ -118,4 +197,32 @@ export async function showAllThreads(context: BrowserContext): Promise<void> {
       JSON.stringify({ ...stored, state: { ...stored.state, showAllThreads: true } }),
     );
   });
+}
+
+/**
+ * Lets a test cut the context's connection to the collab server and keep it cut. `setOffline`
+ * leaves an open socket up until its keep-alive gives up: 39 seconds later in Chromium, and over a
+ * minute in Firefox and WebKit (measured 2026-12-23).
+ */
+export async function collabConnection(context: BrowserContext) {
+  let cut = false;
+  const open = new Set<WebSocketRoute>();
+  await context.routeWebSocket(new RegExp(`:${E2E_COLLAB_PORT}`), async (socket) => {
+    if (cut) {
+      await socket.close();
+      return;
+    }
+    socket.connectToServer();
+    open.add(socket);
+  });
+  return {
+    cut: async () => {
+      cut = true;
+      for (const socket of open) await socket.close();
+      open.clear();
+    },
+    restore: () => {
+      cut = false;
+    },
+  };
 }

@@ -37,3 +37,13 @@ test('the fake observes and discards held documents', () => {
   expect(seen.at(-1)).toBeNull();
   expect(content.calls).toContain(`discard:${documentId}`);
 });
+
+test('the fake records an upload and finishes it', async () => {
+  const content = fakeContentManager(db);
+  const documentId = uuidv7();
+  expect(await content.manager.uploadInBackground(documentId, uuidv7())).toEqual({
+    kind: 'finished',
+    refused: [],
+  });
+  expect(content.calls).toEqual([`upload:${documentId}`]);
+});

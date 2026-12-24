@@ -1,25 +1,31 @@
 import 'fake-indexeddb/auto';
 import { Dexie, type Table } from 'dexie';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { compressYDocs } from 'y-dexie';
 import * as Y from 'yjs';
 import {
   attachPersistence,
   clearAllPersistence,
   clearPersistence,
   CONTENT_STORES,
+  CONTENT_UPLOAD_STORES,
   contentAddon,
   contentTables,
+  markUploaded,
   saveContent,
+  waitingContent,
   type ContentRow,
+  type ContentUploadRow,
 } from './persistence';
 
 class TestDatabase extends Dexie {
   declare readonly contents: Table<ContentRow, string>;
+  declare readonly contentUploads: Table<ContentUploadRow, string>;
   declare readonly meta: Table<{ id: string }, string>;
 
   constructor(name: string) {
     super(name, { addons: [contentAddon] });
-    this.version(1).stores({ ...CONTENT_STORES, meta: 'id' });
+    this.version(1).stores({ ...CONTENT_STORES, ...CONTENT_UPLOAD_STORES, meta: 'id' });
   }
 }
 
@@ -428,5 +434,287 @@ describe('saveContent', () => {
   it('rejects keys that are not a document’s', async () => {
     await expect(saveContent(db, 'not-a-uuid', docHolding('x'))).rejects.toThrow(/key/);
     expect(await db.contents.count()).toBe(0);
+  });
+});
+
+describe('upload records', () => {
+  /** A doc saving under `key`, left attached. */
+  const open = async (key: string) => {
+    const doc = new Y.Doc();
+    const handle = attachPersistence(db, doc, key);
+    await handle.whenSynced;
+    return { doc, handle };
+  };
+
+  /** Makes `edit` and waits for the row it saves under `key`. */
+  const saved = async (key: string, edit: () => void) => {
+    const before = await updateRowsFor(key);
+    edit();
+    await vi.waitFor(async () => expect(await updateRowsFor(key)).toBeGreaterThan(before));
+  };
+
+  const insert = (key: string, doc: Y.Doc, value: string) =>
+    saved(key, () => doc.getText('t').insert(0, value));
+
+  /** The snapshot of a server that has everything stored under `key`. */
+  const everything = async (key: string) => {
+    const { doc, handle } = await open(key);
+    const snapshot = Y.snapshot(doc);
+    await handle.detach();
+    return snapshot;
+  };
+
+  const rowNumbers = async (key: string) =>
+    (await updates().where('k').equals(key).primaryKeys()).sort((a, b) => a - b);
+
+  const entry = (documentId: string, kind: 'content' | 'comments' = 'content') => ({
+    documentId,
+    kind,
+    last: expect.any(Number) as number,
+  });
+
+  it('content is waiting until the server has it', async () => {
+    const id = crypto.randomUUID();
+    await write(id, 'hello');
+    expect(await waitingContent(db)).toEqual([entry(id)]);
+    expect((await waitingContent(db))[0]?.last).toBe((await rowNumbers(id)).at(-1));
+
+    await markUploaded(db, id, await everything(id));
+
+    expect(await waitingContent(db)).toEqual([]);
+  });
+
+  it('comments are their own entry', async () => {
+    const id = crypto.randomUUID();
+    await write(id, 'content');
+    await write(`${id}:comments`, 'comments');
+    expect(await waitingContent(db)).toEqual([entry(id), entry(id, 'comments')]);
+
+    await markUploaded(db, id, await everything(id));
+    expect(await waitingContent(db)).toEqual([entry(id, 'comments')]);
+
+    await markUploaded(db, `${id}:comments`, await everything(`${id}:comments`));
+    expect(await waitingContent(db)).toEqual([]);
+  });
+
+  it('an edit the snapshot lacks stays waiting', async () => {
+    const id = crypto.randomUUID();
+    const { doc } = await open(id);
+    await insert(id, doc, 'sent');
+    const onServer = Y.snapshot(doc);
+    await insert(id, doc, 'not sent');
+
+    await markUploaded(db, id, onServer);
+    expect(await waitingContent(db)).toEqual([entry(id)]);
+
+    await markUploaded(db, id, Y.snapshot(doc));
+    expect(await waitingContent(db)).toEqual([]);
+  });
+
+  it('a deletion counts as a change', async () => {
+    const id = crypto.randomUUID();
+    const { doc } = await open(id);
+    await insert(id, doc, 'sent');
+    const onServer = Y.snapshot(doc);
+    await saved(id, () => doc.getText('t').delete(0, 1));
+
+    await markUploaded(db, id, onServer);
+    expect(await waitingContent(db)).toEqual([entry(id)]);
+
+    await markUploaded(db, id, Y.snapshot(doc));
+    expect(await waitingContent(db)).toEqual([]);
+  });
+
+  it('an edit saved by another tab stays waiting', async () => {
+    const id = crypto.randomUUID();
+    const { doc } = await open(id);
+    await insert(id, doc, 'mine');
+    const onServer = Y.snapshot(doc);
+
+    const otherTab = new TestDatabase(name);
+    try {
+      const other = new Y.Doc();
+      const handle = attachPersistence(otherTab, other, id);
+      await handle.whenSynced;
+      await saved(id, () => other.getText('other').insert(0, 'theirs'));
+      await handle.detach();
+    } finally {
+      otherTab.close();
+    }
+
+    await markUploaded(db, id, onServer);
+
+    expect(await waitingContent(db)).toEqual([entry(id)]);
+  });
+
+  it('it stops at the first row the server lacks', async () => {
+    const id = crypto.randomUUID();
+    const { doc } = await open(id);
+    const sent: Uint8Array[] = [];
+    doc.on('update', (update: Uint8Array) => sent.push(update));
+    await insert(id, doc, 'first');
+    // An edit from another client, in its own type so that 'third' doesn't depend on it.
+    const other = new Y.Doc();
+    other.getText('other').insert(0, 'second');
+    await saved(id, () => Y.applyUpdate(doc, Y.encodeStateAsUpdate(other)));
+    await insert(id, doc, 'third');
+    const rows = await rowNumbers(id);
+    expect(rows).toHaveLength(3);
+
+    const server = new Y.Doc();
+    for (const update of [sent[0], sent[2]]) Y.applyUpdate(server, update ?? new Uint8Array());
+    expect(text(server)).toBe('thirdfirst');
+    await markUploaded(db, id, Y.snapshot(server));
+
+    expect(await db.contentUploads.get(id)).toEqual({ key: id, through: rows[0] });
+    expect(await waitingContent(db)).toEqual([entry(id)]);
+  });
+
+  it('an older answer never moves the record back', async () => {
+    const id = crypto.randomUUID();
+    const { doc } = await open(id);
+    await insert(id, doc, 'first');
+    const older = Y.snapshot(doc);
+    await insert(id, doc, 'second');
+    await markUploaded(db, id, Y.snapshot(doc));
+    const record = await db.contentUploads.get(id);
+    expect(record).toBeDefined();
+
+    await markUploaded(db, id, older);
+    await markUploaded(db, id, Y.snapshot(new Y.Doc()));
+
+    expect(await db.contentUploads.get(id)).toEqual(record);
+    expect(await waitingContent(db)).toEqual([]);
+  });
+
+  describe('compression keeps what is waiting', () => {
+    /** Three saved edits, with the snapshots after the first and after all of them. */
+    const threeEdits = async () => {
+      const id = crypto.randomUUID();
+      const { doc, handle } = await open(id);
+      await insert(id, doc, 'first');
+      const afterFirst = Y.snapshot(doc);
+      await insert(id, doc, 'second');
+      await insert(id, doc, 'third');
+      await handle.detach();
+      return { id, afterFirst, all: Y.snapshot(doc) };
+    };
+
+    const compress = async (id: string) => {
+      expect(await updateRowsFor(id)).toBe(3);
+      await compressYDocs(db);
+      expect(await updateRowsFor(id)).toBe(1);
+    };
+
+    it('with everything uploaded', async () => {
+      const { id, all } = await threeEdits();
+      await markUploaded(db, id, all);
+
+      await compress(id);
+
+      expect(await waitingContent(db)).toEqual([]);
+    });
+
+    it('with some uploaded', async () => {
+      const { id, afterFirst, all } = await threeEdits();
+      await markUploaded(db, id, afterFirst);
+
+      await compress(id);
+
+      expect(await waitingContent(db)).toEqual([entry(id)]);
+      // The merged row holds more than the server has.
+      await markUploaded(db, id, afterFirst);
+      expect(await waitingContent(db)).toEqual([entry(id)]);
+      await markUploaded(db, id, all);
+      expect(await waitingContent(db)).toEqual([]);
+    });
+
+    it('with none uploaded', async () => {
+      const { id, all } = await threeEdits();
+
+      await compress(id);
+
+      expect(await waitingContent(db)).toEqual([entry(id)]);
+      await markUploaded(db, id, all);
+      expect(await waitingContent(db)).toEqual([]);
+    });
+  });
+
+  it('a copy is waiting', async () => {
+    const id = crypto.randomUUID();
+    const doc = new Y.Doc();
+    doc.getText('t').insert(0, 'copied');
+
+    await saveContent(db, id, doc);
+
+    expect(await waitingContent(db)).toEqual([entry(id)]);
+  });
+
+  it('an empty document is not waiting', async () => {
+    const id = crypto.randomUUID();
+    await open(id);
+    // Nothing to wait for: the point is that no row appears, so give a wrong one time to.
+    await wait();
+
+    expect(await db.contents.get(id)).toBeDefined();
+    expect(await waitingContent(db)).toEqual([]);
+  });
+
+  describe.each([
+    ['clearPersistence', (id: string) => clearPersistence(db, id)],
+    ['clearAllPersistence', () => clearAllPersistence(db)],
+  ])('%s', (_, clear) => {
+    const uploaded = async () => {
+      const id = crypto.randomUUID();
+      for (const key of [id, `${id}:comments`]) {
+        await write(key, 'sent');
+        await markUploaded(db, key, await everything(key));
+      }
+      expect(await db.contentUploads.count()).toBe(2);
+      return id;
+    };
+
+    it('removes the upload records', async () => {
+      const id = await uploaded();
+      await clear(id);
+      expect(await db.contentUploads.count()).toBe(0);
+    });
+
+    it('keeps them when a surrounding transaction aborts', async () => {
+      const id = await uploaded();
+
+      await expect(
+        db.transaction('rw', contentTables(db), async () => {
+          await clear(id);
+          throw new Error('abort');
+        }),
+      ).rejects.toThrow('abort');
+
+      expect(await db.contentUploads.count()).toBe(2);
+    });
+  });
+
+  it('marking writes nothing for rows left without their content', async () => {
+    const id = crypto.randomUUID();
+    const doc = new Y.Doc();
+    doc.getText('t').insert(0, 'left over');
+    // As an edit saved just after a clear leaves it, until it is removed.
+    await db.table('$contents.doc_updates').add({ k: id, u: Y.encodeStateAsUpdateV2(doc) });
+
+    await markUploaded(db, id, Y.snapshot(doc));
+
+    expect(await updateRowsFor(id)).toBe(1);
+    expect(await db.contentUploads.count()).toBe(0);
+  });
+
+  it('marking after a clear writes nothing', async () => {
+    const id = crypto.randomUUID();
+    await write(id, 'gone');
+    const onServer = await everything(id);
+    await clearPersistence(db, id);
+
+    await markUploaded(db, id, onServer);
+
+    expect(await db.contentUploads.count()).toBe(0);
   });
 });

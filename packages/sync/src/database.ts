@@ -2,7 +2,13 @@
 // is `syncMeta.userId`. The app creates its one instance; there is none here.
 
 import { Dexie, type Table, type Transaction } from 'dexie';
-import { CONTENT_STORES, contentAddon, type ContentRow } from '@coauthor/editor/persistence';
+import {
+  CONTENT_STORES,
+  CONTENT_UPLOAD_STORES,
+  contentAddon,
+  type ContentRow,
+  type ContentUploadRow,
+} from '@coauthor/editor/persistence';
 import type { Uuid } from '@coauthor/shared';
 import {
   isRejectedCreate,
@@ -29,6 +35,8 @@ export class LocalDatabase extends Dexie {
   declare readonly rejectedChanges: Table<RejectedChange, Uuid>;
   /** Document content, managed through `@coauthor/editor/persistence` only. */
   declare readonly contents: Table<ContentRow, string>;
+  /** What the server has of each content doc, managed through `@coauthor/editor/persistence`. */
+  declare readonly contentUploads: Table<ContentUploadRow, string>;
 
   #upgradedElsewhere = false;
   readonly #upgradeListeners = new Set<() => void>();
@@ -56,6 +64,8 @@ export class LocalDatabase extends Dexie {
     this.version(2)
       .stores({ rejectedChanges: 'mutationId, documentId' })
       .upgrade(clearOldConflicts);
+    // No upgrade: without a record, content already on the device counts as not uploaded.
+    this.version(3).stores({ ...CONTENT_UPLOAD_STORES });
 
     // Once a newer app has upgraded the database, this one must not use it (old tabs design).
     // Dexie would: it reopens a closed database on the next query, and opens a newer one.
