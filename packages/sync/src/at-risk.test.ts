@@ -1,5 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { countRequests } from '@coauthor/editor/testing';
 import { uuidv7, type Uuid } from '@coauthor/shared';
 import { documentsAtRisk, watchDocumentsAtRisk, type DocumentAtRisk } from './at-risk';
 import { createLocalDatabase, type LocalDatabase } from './database';
@@ -56,6 +57,15 @@ describe('documentsAtRisk', () => {
     await markAllUploaded(db, doc.id);
 
     expect(await documentsAtRisk(db)).toEqual([]);
+  });
+
+  it('takes no more requests with more documents', async () => {
+    const requests = [];
+    for (const upTo of [3, 30]) {
+      while ((await db.documents.count()) < upTo) await recordOpened(db, (await seedOwned()).id);
+      requests.push(await countRequests(() => documentsAtRisk(db)));
+    }
+    expect(requests[1]).toBe(requests[0]);
   });
 
   it('lists a document with a waiting rename, by its new title', async () => {
@@ -223,7 +233,7 @@ describe('watchDocumentsAtRisk', () => {
   // Not a closed database: Dexie's live queries go quiet then.
   it('reports a read that fails', async () => {
     const onError = vi.fn();
-    vi.spyOn(db.outbox, 'filter').mockImplementation(() => {
+    vi.spyOn(db.outbox, 'toArray').mockImplementation(() => {
       throw new Error('broken');
     });
 

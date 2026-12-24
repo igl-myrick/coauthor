@@ -284,13 +284,53 @@ async function rowsAfterRecord(
 }
 
 /**
+ * The keys that may have rows after their record, in order: every one that has, and a few that
+ * don't. Three requests, however many documents there are, as one or two for each key took WebKit
+ * seconds (sign-out design, "What is at risk").
+ *
+ * The index lists the row numbers by key, but not the keys. A number that is some record's
+ * `through` is that key's row, since `y-dexie` never reuses a number, and shows how far the list
+ * has got. Any other row may be one the server lacks, and belongs to a key from the last one known
+ * to the next.
+ */
+async function keysToCheck(db: ContentDatabase): Promise<string[]> {
+  const keys = await db.contents.toCollection().primaryKeys();
+  const recordOf = new Map(
+    (await db.contentUploads.toArray()).map(({ key, through }) => [through, key]),
+  );
+  const numbers = await db.table<UpdateRow, number>(UPDATES_TABLE).orderBy('k').primaryKeys();
+
+  const check: string[] = [];
+  /** Where the last known key is in `keys`. */
+  let at = 0;
+  let unknownRows = false;
+  /** Goes on to `key`, adding every key up to it if there were unknown rows on the way. */
+  const goTo = (key: string) => {
+    for (let next = keys[at]; next !== undefined && next <= key; next = keys[at]) {
+      if (unknownRows && check.at(-1) !== next) check.push(next);
+      // Rows after its record may follow.
+      if (next === key) break;
+      at += 1;
+    }
+    unknownRows = false;
+  };
+  for (const number of numbers) {
+    const key = recordOf.get(number);
+    if (key === undefined) unknownRows = true;
+    else goTo(key);
+  }
+  if (unknownRows) check.push(...keys.slice(at).filter((key) => key !== check.at(-1)));
+  return check;
+}
+
+/**
  * The content and comments with saved changes the server isn't known to have; changes received from
- * it don't count. Reads only row numbers where nothing was saved since the record.
+ * it don't count. Reads whole rows only where some were saved since the record.
  */
 export function waitingContent(db: ContentDatabase): Promise<WaitingContent[]> {
   return db.transaction('r', contentTables(db), async () => {
     const waiting: WaitingContent[] = [];
-    for (const key of await db.contents.toCollection().primaryKeys()) {
+    for (const key of await keysToCheck(db)) {
       const last = (await rowsAfterRecord(db, key)).rows.findLast((row) => !row.received)?.i;
       if (last === undefined) continue;
       const [documentId = key, comments] = key.split(':');

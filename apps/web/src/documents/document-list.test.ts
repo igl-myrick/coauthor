@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { countRequests } from '@coauthor/editor/testing';
 import {
   bindUser,
   createDocument,
@@ -386,4 +387,13 @@ test('notSaved: a rejected create, rejected changes, or nothing', async () => {
     'New, changed': 'create',
     Old: null,
   });
+});
+
+test('reading a list takes no more requests with more documents and people', async () => {
+  const requests = [];
+  for (const upTo of [3, 30]) {
+    while ((await db.documents.count()) < upTo) await ownerGrant(await pulledDocument(), uuidv7());
+    requests.push(await countRequests(() => readDocumentList(db, me, 'all')));
+  }
+  expect(requests[1]).toBe(requests[0]);
 });

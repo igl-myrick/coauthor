@@ -42,7 +42,12 @@ export type DocumentListResult = {
   hasArchived: boolean;
 };
 
-/** The documents a list holds, in its order, with what their rows show. */
+/**
+ * The documents a list holds, in its order, with what their rows show.
+ *
+ * Tables are read whole and filtered here: Dexie's `filter` and `bulkGet` make a request for every
+ * row, and WebKit can take about 15 ms for each.
+ */
 export async function readDocumentList(
   db: LocalDatabase,
   userId: Uuid,
@@ -58,18 +63,11 @@ export async function readDocumentList(
     .sort((a, b) => b.key - a.key || compareIds(b.candidate.document.id, a.candidate.document.id))
     .map(({ candidate }) => candidate);
 
-  const changed = new Set(
-    (
-      await db.rejectedChanges
-        .where('documentId')
-        .anyOf(held.map(({ document }) => document.id))
-        .toArray()
-    ).map((change) => change.documentId),
+  const changed = new Set((await db.rejectedChanges.toArray()).map((change) => change.documentId));
+  const heldIds = new Set(held.map(({ document }) => document.id));
+  const grants = (await db.accessGrants.toArray()).filter(
+    (grant) => grant.resourceType === 'document' && heldIds.has(grant.resourceId),
   );
-  const grants = await db.accessGrants
-    .where('[resourceType+resourceId]')
-    .anyOf(held.map(({ document }) => ['document', document.id]))
-    .toArray();
   const ownerOf = new Map<Uuid, Uuid>();
   const othersOf = new Map<Uuid, AccessGrantRecord[]>();
   for (const grant of grants) {
@@ -83,7 +81,7 @@ export async function readDocumentList(
   const named = new Set<Uuid>([...ownerOf.values()]);
   for (const list of othersOf.values()) for (const grant of list) named.add(grant.principalId);
   named.delete(userId);
-  const profiles = await db.profiles.bulkGet([...named]);
+  const profiles = (await db.profiles.toArray()).filter((profile) => named.has(profile.id));
   const people = new Map<Uuid, AvatarPerson>();
   for (const profile of profiles) {
     const person = personFor(profile);
@@ -125,7 +123,7 @@ export async function readDocumentList(
 /** Every document on the device that isn't purged, with the user's own marks and role. */
 async function readCandidates(db: LocalDatabase, userId: Uuid): Promise<ListCandidate[]> {
   // `null` can't be indexed, so these are found in memory.
-  const documents = await db.documents.filter((document) => document.purgedAt === null).toArray();
+  const documents = (await db.documents.toArray()).filter((document) => document.purgedAt === null);
   const states = await db.documentUserState.where('userId').equals(userId).toArray();
   const stateOf = new Map(states.map((state) => [state.documentId, state]));
   const grants = await db.accessGrants.where('principalId').equals(userId).toArray();

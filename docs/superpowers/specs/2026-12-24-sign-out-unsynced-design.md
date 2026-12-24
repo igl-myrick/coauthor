@@ -57,6 +57,8 @@ Two cases with no row on the device don't count **(call, from planning)**: a doc
 
 Entries in `rejectedChanges` don't count **(call)**: the server already refused those changes, so signing out loses only the notice.
 
+**Reading it takes a fixed number of database requests** when nothing is waiting, however many documents are on the device (2026-12-24). In Playwright's WebKit on Windows every request, and every step of a cursor, takes about 15 ms, so reading row by row made the dialog take 6 seconds with 200 documents, and 18 once all had been opened there. Real Safari hasn't been measured. So tables are read whole and filtered in memory, and `waitingContent` looks closer only at documents that may have newer changes than their upload record. The document list reads the same way, since sign-out can queue behind it. Tests count the requests rather than the time.
+
 ## Clearing
 
 - `clearLocalData(db, userId, { discard })` replaces `discardUnsynced`. `discard` is the list of document IDs the user was shown and confirmed.
