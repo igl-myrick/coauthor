@@ -90,7 +90,7 @@ Syncing carries on during the wait and while the dialog is open; only step 4 pau
 
 **The dialog** is the existing `ConfirmDialog`, tone `danger`, with focus on Cancel:
 
-> **Sign out and lose documents?**
+> **Sign out?**
 >
 > **These documents are only on this device. Signing out deletes them for good:**
 >
@@ -106,7 +106,7 @@ Syncing carries on during the wait and while the dialog is open; only step 4 pau
 > [Cancel] [Sign out anyway]
 
 - One dialog with up to three parts, each shown only when it applies. Whole documents come first and in their own part, since losing one is worse than losing its latest changes (maintainer asked for this to be clearer, 2026-12-24).
-- The title is "Sign out and lose documents?" when the first part shows, "Sign out and lose changes?" when only the second does or the second and third do, and "Sign out before this syncs?" when only the third does **(call)**.
+- The title is always "Sign out?" (maintainer, 2026-12-24, from the screenshots): the parts say what would be lost, and the button says "Sign out anyway".
 - The first part lists the documents with `onlyHere`: new ones that haven't synced, and ones whose create the server rejected.
 - The second says "may not have uploaded" because it can include documents in Trash that were never checked, and changes the server refused.
 - Titles go through `displayTitle` and are sorted by title. In each part, after five the rest become "and 3 more" **(call)**.
@@ -119,7 +119,7 @@ Syncing carries on during the wait and while the dialog is open; only step 4 pau
 
 - **`packages/sync`:** each kind of risk alone (outbox entry, content, comments, rejected create with and without content); one document at risk in several ways is listed once; opens and `rejectedChanges` don't count; a left and a purged document have no title; `onlyHere`. Clearing refuses a document missing from `discard`, accepts a full list, and clears nothing on either error. Another account's data survives; a device with no user clears. `bindUser` refuses for waiting content.
 - **`apps/web`, session and hook:** nothing at risk signs out with no wait; changes that upload during the wait sign out without asking; offline and without a session ask at once; the wait ends at the limit, and early when only rejected creates remain; a document that becomes at risk after confirming asks again; another account's session isn't ended; leaving the screen stops it. Timers are faked, not waited for.
-- **`apps/web`, components:** each part alone and all three together, with the matching title; the wording for one, several and more than five; Cancel keeps everything and returns focus; the account menu and the share page both show the dialog. Existing tests that expect "You can sign out once it has" change.
+- **`apps/web`, components:** each part alone and all three together; the wording for one, several and more than five; Cancel keeps everything and returns focus; the account menu and the share page both show the dialog. Existing tests that expect "You can sign out once it has" change.
 - **Playwright (`sign-out.e2e.ts`):** edit offline, sign out, see the document named, cancel and find the text still there, then confirm and land on sign-in. Edit online and sign out at once: no dialog, and the text is there after signing in again. Run at least 10 times alongside others.
 
 ## Changes to other documents

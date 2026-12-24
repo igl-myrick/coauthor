@@ -319,7 +319,7 @@ Each is built in the first task that needs it, as its own file with its own CSS 
 | 4         | Import beside New document (rail, phone drawer, empty state); Export and Print in the "⋯" menu | 4.12    |
 | 5         | Sync status in the rail and header                                                             | 5.2     |
 | 5         | Lost-access state and copy offer                                                               | 5.3     |
-| 5         | Sign-out with unsynced changes dialog                                                          | 5.4     |
+| 5         | Sign-out with unsynced changes dialog (`2026-12-24-sign-out-unsynced-design.md`)               | 5.4     |
 | 5         | Update-available toast                                                                         | 5.5     |
 | 6         | Desktop: the same screens; sign-in waiting state                                               | 6.1–6.3 |
 | 7         | Account settings page; account deletion flow                                                   | 7.2     |

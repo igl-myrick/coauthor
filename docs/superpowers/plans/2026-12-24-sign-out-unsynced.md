@@ -240,7 +240,7 @@ export function useSignOut(userId: Uuid): {
 | 2    | has a title, not `onlyHere` | `Changes to this document may not have uploaded. Signing out loses those changes:` / `Changes to these documents may not have uploaded. Signing out loses those changes:`            |
 | 3    | `title` is `null`           | `1 document you left or deleted forever will come back, because that hasn't synced yet.` / `2 documents you left or deleted forever will come back, because that hasn't synced yet.` |
 
-Title: `Sign out and lose documents?` with part 1; else `Sign out and lose changes?` with part 2; else `Sign out before this syncs?`. Confirm: `Sign out anyway`, tone `danger`. After five titles: `and 3 more`. While waiting: `Signing out…`.
+Title: `Sign out?` (changed by the maintainer during the build, 2026-12-24). Confirm: `Sign out anyway`, tone `danger`. After five titles: `and 3 more`. While waiting: `Signing out…`.
 
 - [ ] **Step 1: Write the failing dialog tests:** each part alone and all three together, with title and exact text; singular and plural; titles sorted with `localeCompare`; six documents show five titles and `and 1 more`, separately per part; a blank title reads `Untitled document`; the dialog's description includes the lists; Cancel has focus.
 - [ ] **Step 2: Run** `pnpm --filter @coauthor/web exec vitest run src/auth/SignOutDialog.test.tsx`. Expected: FAIL, module not found.
@@ -279,8 +279,8 @@ Title: `Sign out and lose documents?` with part 1; else `Sign out and lose chang
 **Interfaces:** Consumes the helpers in `apps/web/e2e/app.ts` (`signIn`, `createDocument`, `editorOf`, `offlineSwitch`).
 
 - [ ] **Step 1: Write the tests,** each with a random title and its own context:
-  - "offline, sign-out names the document and asks": create, type, wait for `Saved`, go offline, type `Written offline`, sign out. The `alertdialog` `Sign out and lose changes?` lists the title. Cancel, check it closed, and the editor still has the text. Sign out again and confirm: the sign-in page shows.
-  - "a document made offline is listed as only on this device": from an open, saved document, go offline, create a second one, sign out. The dialog is `Sign out and lose documents?` and lists the second title.
+  - "offline, sign-out names the document and asks": create, type, wait for `Saved`, go offline, type `Written offline`, sign out. The `alertdialog` `Sign out?` lists the title. Cancel, check it closed, and the editor still has the text. Sign out again and confirm: the sign-in page shows.
+  - "a document made offline is listed as only on this device": from an open, saved document, go offline, create a second one, sign out. The dialog is `Sign out?` and lists the second title.
   - "online, sign-out waits for the last words": type `Last words` and sign out at once. The sign-in page shows with no dialog. Sign in again, open the document from the list, and it contains `Last words`.
 - [ ] **Step 2: Run** `pnpm --filter @coauthor/web exec playwright test sign-out.e2e.ts --repeat-each=10`. Expected: PASS every time in Chromium, Firefox and WebKit. A single failure is investigated, not rerun.
 - [ ] **Step 3: Run the browser tests that sign out or upload:** `pnpm --filter @coauthor/web exec playwright test account-menu.e2e.ts share-links.e2e.ts background-upload.e2e.ts sign-out.e2e.ts`. Expected: PASS.

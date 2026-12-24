@@ -381,7 +381,7 @@ test('signing out names what it would lose, and asks', async () => {
     screen.getByRole<HTMLButtonElement>('button', { name: 'Sign out and use another account' });
   signOut().focus();
   fireEvent.click(signOut());
-  const dialog = await screen.findByRole('alertdialog', { name: 'Sign out and lose changes?' });
+  const dialog = await screen.findByRole('alertdialog', { name: 'Sign out?' });
   expect(within(dialog).getByRole('listitem').textContent).toBe('Renamed');
 
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));

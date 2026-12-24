@@ -164,7 +164,7 @@ test('sign-out names a document that is only here; Cancel keeps everything', asy
 
   await pressSignOut();
 
-  const dialog = await screen.findByRole('alertdialog', { name: 'Sign out and lose documents?' });
+  const dialog = await screen.findByRole('alertdialog', { name: 'Sign out?' });
   expect(within(dialog).getByRole('listitem').textContent).toBe('Draft');
   expect(screen.queryByRole('menu')).toBeNull();
   press('Cancel');

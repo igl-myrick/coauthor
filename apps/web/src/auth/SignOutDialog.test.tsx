@@ -31,7 +31,7 @@ const CHANGED =
 
 test('one document that is only here', () => {
   open([onlyHere('Budget')]);
-  expect(screen.getByRole('alertdialog', { name: 'Sign out and lose documents?' })).toBeDefined();
+  expect(screen.getByRole('alertdialog', { name: 'Sign out?' })).toBeDefined();
   expect(itemsOf('This document is only on this device. Signing out deletes it for good:')).toEqual(
     ['Budget'],
   );
@@ -40,7 +40,7 @@ test('one document that is only here', () => {
 
 test('one document with changes', () => {
   open([changed('Trip plan')]);
-  expect(screen.getByRole('alertdialog', { name: 'Sign out and lose changes?' })).toBeDefined();
+  expect(screen.getByRole('alertdialog', { name: 'Sign out?' })).toBeDefined();
   expect(
     itemsOf('Changes to this document may not have uploaded. Signing out loses those changes:'),
   ).toEqual(['Trip plan']);
@@ -52,7 +52,7 @@ test.each([
   [2, "2 documents you left or deleted forever will come back, because that hasn't synced yet."],
 ])('%i left or deleted', (count, text) => {
   open(Array.from({ length: count }, gone));
-  expect(screen.getByRole('alertdialog', { name: 'Sign out before this syncs?' })).toBeDefined();
+  expect(screen.getByRole('alertdialog', { name: 'Sign out?' })).toBeDefined();
   expect(screen.getByText(text)).toBeDefined();
   expect(screen.queryByRole('list')).toBeNull();
 });
@@ -65,7 +65,7 @@ test('every part together, each list in order, all of it in the description', ()
     changed('apple'),
     onlyHere('Budget'),
   ]);
-  expect(screen.getByRole('alertdialog', { name: 'Sign out and lose documents?' })).toBe(dialog);
+  expect(screen.getByRole('alertdialog', { name: 'Sign out?' })).toBe(dialog);
   expect(itemsOf(ONLY_HERE)).toEqual(['Budget', 'Meeting notes']);
   expect(itemsOf(CHANGED)).toEqual(['apple', 'Zebra']);
   const description = document.getElementById(dialog.getAttribute('aria-describedby') ?? '');
@@ -75,9 +75,10 @@ test('every part together, each list in order, all of it in the description', ()
   expect(order).toEqual([...order].sort((a, b) => a - b));
 });
 
-test('changes and a left document: the title is about the changes', () => {
+test('changes and a left document', () => {
   open([gone(), changed('Trip plan')]);
-  expect(screen.getByRole('alertdialog', { name: 'Sign out and lose changes?' })).toBeDefined();
+  expect(screen.getByRole('listitem').textContent).toBe('Trip plan');
+  expect(screen.getByText(/^1 document you left or deleted forever/)).toBeDefined();
 });
 
 test('each part names five, then counts the rest', () => {

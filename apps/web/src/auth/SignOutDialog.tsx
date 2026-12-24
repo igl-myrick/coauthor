@@ -30,13 +30,9 @@ export function SignOutDialog({
     else (onlyHere ? lost : changed).push(displayTitle(title));
   }
 
-  let title = 'Sign out before this syncs?';
-  if (lost.length > 0) title = 'Sign out and lose documents?';
-  else if (changed.length > 0) title = 'Sign out and lose changes?';
-
   return (
     <ConfirmDialog
-      title={title}
+      title="Sign out?"
       body={
         <>
           {lost.length > 0 && (
@@ -77,7 +73,9 @@ function Titles({ intro, titles }: { intro: string; titles: string[] }) {
   const more = sorted.length - NAMED;
   return (
     <>
-      <p id={introId}>{intro}</p>
+      <p id={introId}>
+        <strong>{intro}</strong>
+      </p>
       <ul className="sign-out-dialog-titles" aria-labelledby={introId}>
         {sorted.slice(0, NAMED).map((title, index) => (
           // Titles can repeat, and the list is only ever shown whole.
