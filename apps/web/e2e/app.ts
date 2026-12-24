@@ -226,3 +226,23 @@ export async function collabConnection(context: BrowserContext) {
     },
   };
 }
+
+/**
+ * Lets a test take the context offline and back. `setOffline` alone isn't enough: in Firefox and
+ * WebKit an open document goes on sending its changes. Call it before the context opens a page.
+ */
+export async function offlineSwitch(context: BrowserContext) {
+  const collab = await collabConnection(context);
+  return {
+    /** Goes offline, and waits until the document open in `page` says so. */
+    goOffline: async (page: Page) => {
+      await context.setOffline(true);
+      await collab.cut();
+      await expect(page.getByText('Offline · changes saved on this device')).toBeVisible();
+    },
+    goOnline: async () => {
+      collab.restore();
+      await context.setOffline(false);
+    },
+  };
+}
