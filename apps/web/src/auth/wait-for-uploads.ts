@@ -12,8 +12,9 @@ import type { ContentManager } from '../content/content-manager';
 import type { SessionStatusStore } from './session-status';
 
 /**
- * How long it waits at most. An open document asks the server what it has 3 seconds after its
- * last change, so this leaves time for that and the sync.
+ * How long it waits at most. An open document asks the server what it has 3 seconds after the
+ * user's last change, and looks at received ones within 5, so this leaves time for that and the
+ * sync.
  */
 export const UPLOAD_WAIT_MS = 10_000;
 

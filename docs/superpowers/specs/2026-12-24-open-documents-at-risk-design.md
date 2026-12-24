@@ -55,7 +55,7 @@ The missed loss has one sensible fix: ask the open documents.
 **Asking the server (`content-connection.ts`).** Own and received changes get separate timers:
 
 - **The user's own change:** 3 seconds after their last one. Received changes no longer restart it.
-- **A received change:** within 5 seconds **(call)**, the app checks the device, not the server: it moves `through` past the marked rows and looks for anything left. Only if something is left does it ask the server. It checks again every 5 seconds while changes keep arriving.
+- **A received change:** within 5 seconds **(call)**, the app checks the device, not the server: it moves `through` past the marked rows and looks for anything left. Only if something is left does it ask the server. It checks again every 5 seconds while changes keep arriving. If the document closes or the connection drops first, it checks the device at once.
 
 So nonstop typing by someone else normally asks the server nothing. After `y-dexie` merges rows, one ask clears the merged row, in whichever tab has the document open. That fits inside sign-out's 10-second wait, so nobody is warned (maintainer asked for this case to be covered, 2026-12-24). Each ask shows "Syncing…" for one round trip to anyone who can edit, which is why it doesn't ask every time.
 
@@ -71,6 +71,7 @@ Nothing new on screen: the dialog's "may not have uploaded" part names these doc
 ## Known limits
 
 - **A failed save in another tab** isn't counted. That tab shows its own banner. Covering it needs messaging between tabs, which 5.4 ruled out.
+- **Another account signing in without the page reloading** clears the first account's documents without counting their unsaved edits. Signing in on the web always reloads the page. Desktop sign-in, which returns by deep link, will need to pass the list to `bindUser`.
 - **Rows merged in the instant between sign-out's last check and the clear** would still bring up the dialog. That is a gap of milliseconds, once every 5 minutes, and nothing is lost.
 
 ## Tests (each written first, and seen to fail)

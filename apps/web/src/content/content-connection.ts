@@ -145,16 +145,33 @@ export function createContentConnection(options: {
     afterChangeTimer = null;
   }
 
-  function clearAfterReceived(): void {
-    if (afterReceivedTimer !== null) clearTimeout(afterReceivedTimer);
+  /** Runs `stillWaiting`, which also records what was received as uploaded. Never rejects. */
+  async function checkWaiting(): Promise<boolean> {
+    try {
+      return (await stillWaiting?.()) ?? false;
+    } catch (error) {
+      // Expected when the database goes away with the document.
+      if (!closed) console.warn(`Checking what of document ${kind} is waiting failed`, error);
+      return false;
+    }
+  }
+
+  /**
+   * Checks now instead, without asking the server: left until later, received changes could lose
+   * their marks first, and wait for no reason.
+   */
+  function endAfterReceived(): void {
+    if (afterReceivedTimer === null) return;
+    clearTimeout(afterReceivedTimer);
     afterReceivedTimer = null;
+    void checkWaiting();
   }
 
   /** The connection dropped: the next one asks from the start. */
   function resetAsking(): void {
     clearAskAgain();
     clearAfterChange();
-    clearAfterReceived();
+    endAfterReceived();
     askAgainIndex = 0;
     answers.reset();
   }
@@ -206,15 +223,10 @@ export function createContentConnection(options: {
     afterReceivedTimer = setTimeout(() => {
       afterReceivedTimer = null;
       const asking = provider;
-      stillWaiting().then(
-        (waiting) => {
-          // After an own change it asks anyway; a new connection has asked already.
-          if (waiting && afterChangeTimer === null && provider === asking) askOnceSent();
-        },
-        (error: unknown) => {
-          if (!closed) console.warn(`Checking what of document ${kind} is waiting failed`, error);
-        },
-      );
+      void checkWaiting().then((waiting) => {
+        // After an own change it asks anyway; a new connection has asked already.
+        if (waiting && afterChangeTimer === null && provider === asking) askOnceSent();
+      });
     }, askDelays.afterReceived);
   }
 

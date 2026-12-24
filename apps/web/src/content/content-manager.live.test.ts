@@ -18,6 +18,7 @@ import type { Socket } from 'node:net';
 import { afterEach, beforeAll, expect, test, vi } from 'vitest';
 import * as Y from 'yjs';
 import type { ConnectionState } from './connection-state';
+import type { AskDelays } from './content-connection';
 import { createContentManager, type ContentLease, type ContentManager } from './content-manager';
 import { createOutdatedStore } from './outdated-store';
 import type { PresenceAwareness } from './presence-handle';
@@ -185,6 +186,7 @@ function managerFor(
     uploadTimeoutMs?: number;
     presenceGraceMs?: number;
     schemaVersion?: number;
+    askDelays?: AskDelays;
     locks?: Pick<LockManager, 'request'>;
   } = {},
   db = createLocalDatabase(`test-${uuidv7()}`),
@@ -1397,6 +1399,43 @@ test('an edit saved on the device is never listed as unsaved', async () => {
 
   expect(manager.unsavedDocuments()).toEqual([]);
 });
+
+test.each([
+  [
+    'the document closes',
+    (_server: Watched, lease: ContentLease) => {
+      lease.release();
+    },
+  ],
+  ['the connection drops', (server: Watched) => server.stop()],
+])(
+  'received changes are settled on this device when %s before they are checked',
+  async (_, end) => {
+    const server = await startServer();
+    const documentId = await seedDocument(owner.id);
+    await seedGrant(documentId, other.id, 'viewer');
+    const db = newDatabase();
+    const writer = await openLive(managerFor(server.port, tokenOf(owner)), documentId, owner);
+    // The check after a received change is still a long way off.
+    const askDelays = { again: [0, 50], afterChange: 50, afterReceived: 60_000 };
+    const manager = managerFor(server.port, tokenOf(other), { askDelays }, db);
+    const viewer = await openLive(manager, documentId, other);
+    writer.session.doc.getText('t').insert(0, 'theirs');
+    await vi.waitFor(() => {
+      expect(text(viewer)).toBe('theirs');
+    });
+
+    await end(server, viewer);
+
+    // Past the received rows: merging them, which drops their marks, can't make them wait.
+    await vi.waitFor(async () => {
+      const rows = db.table<{ i: number }, number>('$contents.doc_updates');
+      const last = (await rows.where('k').equals(documentId).primaryKeys()).at(-1);
+      expect(last).toBeDefined();
+      expect((await recorded(db, documentId))[0]).toBe(last);
+    });
+  },
+);
 
 test('edits made offline stay waiting after the document closes', async () => {
   const server = await startServer();
