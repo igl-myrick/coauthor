@@ -15,6 +15,11 @@ export type ClearOptions = {
    * a document at risk refuses the clear.
    */
   discard?: readonly Uuid[];
+  /**
+   * The open documents with edits that failed to save (`documentsAtRisk`), read inside the
+   * transaction.
+   */
+  unsaved?: () => readonly Uuid[];
 };
 
 /**
@@ -30,8 +35,11 @@ function metadataTables(db: LocalDatabase) {
  * Clears every table, unless a document at risk isn't in `discard`. Content goes through
  * `clearAllPersistence` (`CLAUDE.md`).
  */
-async function clearAll(db: LocalDatabase, discard: readonly Uuid[]): Promise<void> {
-  const atRisk = await documentsAtRisk(db);
+async function clearAll(
+  db: LocalDatabase,
+  { discard = [], unsaved = () => [] }: ClearOptions,
+): Promise<void> {
+  const atRisk = await documentsAtRisk(db, unsaved());
   if (atRisk.some(({ documentId }) => !discard.includes(documentId))) {
     throw new UnsyncedChangesError(atRisk);
   }
@@ -49,12 +57,12 @@ async function clearAll(db: LocalDatabase, discard: readonly Uuid[]): Promise<vo
 export async function clearLocalData(
   db: LocalDatabase,
   userId: Uuid,
-  { discard = [] }: ClearOptions = {},
+  options: ClearOptions = {},
 ): Promise<void> {
   await db.transaction('rw', db.tables, async () => {
     const current = await signedInUserId(db);
     if (current !== undefined && current !== userId) throw new UserChangedError();
-    await clearAll(db, discard);
+    await clearAll(db, options);
   });
 }
 
@@ -78,7 +86,7 @@ export async function bindUser(db: LocalDatabase, userId: Uuid): Promise<BindRes
 
     let result: BindResult = 'bound';
     if (current !== undefined) {
-      await clearAll(db, []);
+      await clearAll(db, {});
       result = 'switched';
     }
     await db.syncMeta.put({ key: 'userId', value: userId });

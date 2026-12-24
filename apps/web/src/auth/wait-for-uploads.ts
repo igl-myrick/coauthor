@@ -8,11 +8,13 @@ import {
   type DocumentAtRisk,
   type LocalDatabase,
 } from '@coauthor/sync';
+import type { ContentManager } from '../content/content-manager';
 import type { SessionStatusStore } from './session-status';
 
 /**
- * How long it waits at most. An open document asks the server what it has 3 seconds after its
- * last change, so this leaves time for that and the sync.
+ * How long it waits at most. An open document asks the server what it has 3 seconds after the
+ * user's last change, and looks at received ones within 5, so this leaves time for that and the
+ * sync.
  */
 export const UPLOAD_WAIT_MS = 10_000;
 
@@ -23,6 +25,7 @@ export const UPLOAD_WAIT_MS = 10_000;
  */
 export async function waitForUploads({
   db,
+  content,
   syncNow,
   uploadNow,
   sessionStatus,
@@ -30,6 +33,7 @@ export async function waitForUploads({
   signal,
 }: {
   db: LocalDatabase;
+  content: Pick<ContentManager, 'unsavedDocuments' | 'onUnsavedChange'>;
   syncNow: () => void;
   uploadNow: () => void;
   sessionStatus: SessionStatusStore;
@@ -43,7 +47,8 @@ export async function waitForUploads({
     sessionStatus.getState().hasSession === true &&
     documents.some(({ rejected }) => !rejected);
 
-  const first = await documentsAtRisk(db);
+  const unsaved = () => content.unsavedDocuments();
+  const first = await documentsAtRisk(db, unsaved());
   signal.throwIfAborted();
   if (!canHelp(first)) return first;
 
@@ -77,23 +82,25 @@ export async function waitForUploads({
       // The uploader skips a document the server doesn't have yet, so it is asked again once
       // one gets there.
       let onlyHere = idsOnlyHere(first);
+      const onDocuments = (documents: readonly DocumentAtRisk[]) => {
+        if (!canHelp(documents)) {
+          resolve();
+          return;
+        }
+        const now = idsOnlyHere(documents);
+        const arrived = documents.some(
+          ({ documentId }) => onlyHere.has(documentId) && !now.has(documentId),
+        );
+        onlyHere = now;
+        if (arrived) uploadNow();
+      };
+      stops.push(watchDocumentsAtRisk(db, onDocuments, reject, unsaved));
       stops.push(
-        watchDocumentsAtRisk(
-          db,
-          (documents) => {
-            if (!canHelp(documents)) {
-              resolve();
-              return;
-            }
-            const now = idsOnlyHere(documents);
-            const arrived = documents.some(
-              ({ documentId }) => onlyHere.has(documentId) && !now.has(documentId),
-            );
-            onlyHere = now;
-            if (arrived) uploadNow();
-          },
-          reject,
-        ),
+        content.onUnsavedChange(() => {
+          documentsAtRisk(db, unsaved()).then((documents) => {
+            if (!canHelp(documents)) resolve();
+          }, reject);
+        }),
       );
 
       onWaiting();
@@ -104,7 +111,7 @@ export async function waitForUploads({
     for (const stop of stops) stop();
   }
   // Read again: a database that closed meanwhile only went quiet, and rejects here.
-  const left = await documentsAtRisk(db);
+  const left = await documentsAtRisk(db, unsaved());
   signal.throwIfAborted();
   return left;
 }

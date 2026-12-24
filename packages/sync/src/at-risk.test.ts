@@ -72,6 +72,22 @@ describe('documentsAtRisk', () => {
     expect(await documentsAtRisk(db)).toEqual([known(doc)]);
   });
 
+  it('lists an open document with unsaved edits, once', async () => {
+    const [unsaved, both] = [await seedOwned(), await seedOwned()];
+    await renameDocument(db, both.id, 'New');
+
+    const atRisk = await documentsAtRisk(db, [unsaved.id, both.id]);
+
+    expect(atRisk).toHaveLength(2);
+    expect(atRisk).toEqual(
+      expect.arrayContaining([known(unsaved), { ...known(both), title: 'New' }]),
+    );
+  });
+
+  it('leaves out unsaved edits of a document that is gone', async () => {
+    expect(await documentsAtRisk(db, [uuidv7()])).toEqual([]);
+  });
+
   it('leaves out a document that was only opened', async () => {
     const doc = await seedOwned();
     await recordOpened(db, doc.id);

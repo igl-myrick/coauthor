@@ -7,11 +7,12 @@ import {
   UserChangedError,
   type LocalDatabase,
 } from '@coauthor/sync';
-import { uuidv7 } from '@coauthor/shared';
+import { uuidv7, type Uuid } from '@coauthor/shared';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { ContentManager } from '../content/content-manager';
 import { fakeSupabase } from '../test/fake-supabase';
 import { testDatabase } from '../test/render-app';
+import { putDocument } from '../test/seed';
 import { signOut, startAuthSession, type AuthSessionEvents } from './session';
 
 let db: LocalDatabase;
@@ -208,9 +209,10 @@ describe('startAuthSession', () => {
 });
 
 /** Stands in for the content manager; `calls` records what `signOut` asked of it, in order. */
-function recordingContent() {
+function recordingContent(unsaved: () => Uuid[] = () => []) {
   const calls: string[] = [];
-  const content: Pick<ContentManager, 'pause' | 'resume' | 'closeAll'> = {
+  const content: Pick<ContentManager, 'pause' | 'resume' | 'closeAll' | 'unsavedDocuments'> = {
+    unsavedDocuments: unsaved,
     pause: () => {
       calls.push('pause');
     },
@@ -251,6 +253,22 @@ describe('signOut', () => {
     expect(await db.documents.count()).toBe(1);
     expect(supabase.auth.signOut).not.toHaveBeenCalled();
     expect(calls).toEqual(['pause', `resume:${userId}`]);
+  });
+
+  test('refuses while an open document has edits that failed to save', async () => {
+    const userId = uuidv7();
+    await bindUser(db, userId);
+    const { id } = await putDocument(db);
+    const { content, calls } = recordingContent(() => [id]);
+
+    await expect(signOut(supabase.client, db, content, userId)).rejects.toBeInstanceOf(
+      UnsyncedChangesError,
+    );
+    expect(await db.documents.count()).toBe(1);
+    expect(calls).toEqual(['pause', `resume:${userId}`]);
+
+    await signOut(supabase.client, db, content, userId, [id]);
+    expect(await db.documents.count()).toBe(0);
   });
 
   test('clears the documents the user confirmed', async () => {

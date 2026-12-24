@@ -83,6 +83,7 @@ export function useSignOut(userId: Uuid): SignOut {
     try {
       left = await waitForUploads({
         db,
+        content,
         syncNow,
         uploadNow,
         sessionStatus,

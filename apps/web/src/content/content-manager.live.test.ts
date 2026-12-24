@@ -18,6 +18,7 @@ import type { Socket } from 'node:net';
 import { afterEach, beforeAll, expect, test, vi } from 'vitest';
 import * as Y from 'yjs';
 import type { ConnectionState } from './connection-state';
+import type { AskDelays } from './content-connection';
 import { createContentManager, type ContentLease, type ContentManager } from './content-manager';
 import { createOutdatedStore } from './outdated-store';
 import type { PresenceAwareness } from './presence-handle';
@@ -185,6 +186,7 @@ function managerFor(
     uploadTimeoutMs?: number;
     presenceGraceMs?: number;
     schemaVersion?: number;
+    askDelays?: AskDelays;
     locks?: Pick<LockManager, 'request'>;
   } = {},
   db = createLocalDatabase(`test-${uuidv7()}`),
@@ -195,7 +197,7 @@ function managerFor(
     getToken,
     outdated: createOutdatedStore({ storage: memoryStorage(), window: undefined }),
     retryDelays: [50, 100],
-    askDelays: { again: [0, 50], afterChange: 50 },
+    askDelays: { again: [0, 50], afterChange: 50, afterReceived: 50 },
     ...options,
   });
   cleanups.push(async () => {
@@ -1169,6 +1171,272 @@ test('changes received from others stop waiting too', async () => {
   await untilRecorded(db, documentId);
   expect([text(viewer), comments(viewer).toJSON()]).toEqual(['from the owner', 'from the owner']);
 });
+
+/** Types into `lease` without ever pausing for as long as the server is asked after, until stopped. */
+function typeSteadily(lease: ContentLease): () => void {
+  // Someone else's typing, not a wait for a result.
+  const timer = setInterval(() => {
+    lease.session.doc.getText('t').insert(0, 'x');
+  }, 20);
+  const stop = () => {
+    clearInterval(timer);
+  };
+  cleanups.push(stop);
+  return stop;
+}
+
+/** Resolves once `count` more characters have reached `lease`. */
+function untilReceived(lease: ContentLease, count: number): Promise<void> {
+  const enough = text(lease).length + count;
+  return vi.waitFor(
+    () => {
+      expect(text(lease).length).toBeGreaterThanOrEqual(enough);
+    },
+    { timeout: 10_000 },
+  );
+}
+
+test("while someone types without pausing, a viewer's document never waits", async () => {
+  const { port } = await startServer();
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, 'viewer');
+  const db = newDatabase();
+  const writer = await openLive(managerFor(port, tokenOf(owner)), documentId, owner);
+  const viewer = await openLive(managerFor(port, tokenOf(other), {}, db), documentId, other);
+
+  typeSteadily(writer);
+  await untilReceived(viewer, 1);
+  const seen: string[][] = [];
+  const until40 = untilReceived(viewer, 40);
+  let done = false;
+  void until40.finally(() => (done = true));
+  while (!done) seen.push(await waitingKinds(db));
+  await until40;
+
+  expect(seen.length).toBeGreaterThan(0);
+  expect(seen.filter((kinds) => kinds.length > 0)).toEqual([]);
+});
+
+test("an editor's own edit stops waiting while someone else keeps typing", async () => {
+  const { port } = await startServer();
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, 'editor');
+  const db = newDatabase();
+  const writer = await openLive(managerFor(port, tokenOf(owner)), documentId, owner);
+  const editor = await openLive(managerFor(port, tokenOf(other), {}, db), documentId, other);
+
+  typeSteadily(writer);
+  await untilReceived(editor, 5);
+  editor.session.doc.getText('own').insert(0, 'mine');
+  await vi.waitFor(async () => {
+    expect(await waitingKinds(db)).toEqual(['content']);
+  });
+  await vi.waitFor(
+    async () => {
+      expect(await waitingContent(db)).toEqual([]);
+    },
+    { timeout: 5000 },
+  );
+  // The typing went on throughout.
+  await untilReceived(editor, 5);
+});
+
+test('changes that lost their mark stop waiting while someone else keeps typing', async () => {
+  const { port } = await startServer();
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, 'editor');
+  const db = newDatabase();
+  const writer = await openLive(managerFor(port, tokenOf(owner)), documentId, owner);
+  const editor = await openLive(managerFor(port, tokenOf(other), {}, db), documentId, other);
+  // As when `y-dexie` merges rows: the merged one has no mark.
+  let losesMark = true;
+  db.table<{ received?: 1 }>('$contents.doc_updates').hook('creating', (_key, row) => {
+    if (losesMark) delete row.received;
+  });
+
+  typeSteadily(writer);
+  await vi.waitFor(async () => {
+    expect(await waitingKinds(db)).toEqual(['content']);
+  });
+  losesMark = false;
+
+  await vi.waitFor(
+    async () => {
+      expect(await waitingContent(db)).toEqual([]);
+    },
+    { timeout: 5000 },
+  );
+  await untilReceived(editor, 5);
+});
+
+/** From now on, nothing more can be saved in `db`'s documents: the device is full. */
+function fillDevice(db: LocalDatabase): void {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const add = vi
+    .spyOn(db.table('$contents.doc_updates'), 'add')
+    .mockRejectedValue(new DOMException('The quota has been exceeded.', 'QuotaExceededError'));
+  cleanups.push(() => {
+    add.mockRestore();
+    warn.mockRestore();
+  });
+}
+
+test('an edit that failed to save is listed until the server has it', async () => {
+  const server = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const db = newDatabase();
+  const manager = managerFor(server.port, tokenOf(owner), {}, db);
+  const lease = await openLive(manager, documentId, owner);
+  await until(lease, isSettled);
+  const changed = vi.fn<() => void>();
+  manager.onUnsavedChange(changed);
+  await server.stop();
+  await until(lease, (state) => state.kind === 'offline');
+
+  fillDevice(db);
+  expect(manager.unsavedDocuments()).toEqual([]);
+  lease.session.doc.getText('t').insert(0, 'only in the open document');
+  await vi.waitFor(() => {
+    expect(manager.unsavedDocuments()).toEqual([documentId]);
+  });
+  expect(changed).toHaveBeenCalled();
+  // As sign-out does before it clears, and again if it is cancelled.
+  manager.pause();
+  expect(manager.unsavedDocuments()).toEqual([documentId]);
+  manager.resume(owner.id);
+  expect(manager.unsavedDocuments()).toEqual([documentId]);
+
+  const listed: string[][] = [];
+  const stop = manager.onUnsavedChange(() => listed.push(manager.unsavedDocuments()));
+  await startServer(server.port);
+  await vi.waitFor(
+    () => {
+      expect(listed.at(-1)).toEqual([]);
+    },
+    { timeout: 10_000 },
+  );
+  stop();
+  expect(await serverText(server.port, documentId)).toBe('only in the open document');
+});
+
+test('an edit that failed to save stays listed where the server refuses it', async () => {
+  const { port } = await startServer();
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, 'viewer');
+  const db = newDatabase();
+  const manager = managerFor(port, tokenOf(other), {}, db);
+  const lease = await openLive(manager, documentId, other);
+
+  fillDevice(db);
+  lease.session.doc.getText('t').insert(0, 'refused');
+  await vi.waitFor(() => {
+    expect(manager.unsavedDocuments()).toEqual([documentId]);
+  });
+  // Once the server has been asked again, and has answered without it.
+  manager.pause();
+  manager.resume(other.id);
+  await until(lease, isSynced);
+  expect(manager.unsavedDocuments()).toEqual([documentId]);
+});
+
+test('a comment that failed to save counts, beside read-only content', async () => {
+  const server = await startServer();
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, 'commenter');
+  const db = newDatabase();
+  const manager = managerFor(server.port, tokenOf(other), {}, db);
+  const lease = await openLive(manager, documentId, other);
+  const letGo = server.holdBack(`doc:${documentId}:comments`);
+
+  fillDevice(db);
+  comments(lease).insert(0, 'only in the open document');
+  await vi.waitFor(() => {
+    expect(manager.unsavedDocuments()).toEqual([documentId]);
+  });
+
+  letGo();
+  await vi.waitFor(() => {
+    expect(manager.unsavedDocuments()).toEqual([]);
+  });
+});
+
+test("someone else's change that failed to save isn't listed", async () => {
+  const { port } = await startServer();
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, 'viewer');
+  const db = newDatabase();
+  const writer = await openLive(managerFor(port, tokenOf(owner)), documentId, owner);
+  const manager = managerFor(port, tokenOf(other), {}, db);
+  const viewer = await openLive(manager, documentId, other);
+
+  fillDevice(db);
+  const seen: string[][] = [];
+  manager.onUnsavedChange(() => seen.push(manager.unsavedDocuments()));
+  writer.session.doc.getText('t').insert(0, 'theirs');
+  await vi.waitFor(() => {
+    expect(viewer.session.saveFailed).toBe(true);
+    expect(seen.length).toBeGreaterThan(0);
+  });
+
+  expect(text(viewer)).toBe('theirs');
+  expect(seen.flat()).toEqual([]);
+  expect(manager.unsavedDocuments()).toEqual([]);
+});
+
+test('an edit saved on the device is never listed as unsaved', async () => {
+  const server = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const db = newDatabase();
+  const manager = managerFor(server.port, tokenOf(owner), {}, db);
+  const lease = await openLive(manager, documentId, owner);
+  await server.stop();
+  await until(lease, (state) => state.kind === 'offline');
+
+  lease.session.doc.getText('t').insert(0, 'saved');
+  await vi.waitFor(async () => {
+    expect(await waitingKinds(db)).toEqual(['content']);
+  });
+
+  expect(manager.unsavedDocuments()).toEqual([]);
+});
+
+test.each([
+  [
+    'the document closes',
+    (_server: Watched, lease: ContentLease) => {
+      lease.release();
+      return Promise.resolve();
+    },
+  ],
+  ['the connection drops', (server: Watched) => server.stop()],
+])(
+  'received changes are settled on this device when %s before they are checked',
+  async (_, end) => {
+    const server = await startServer();
+    const documentId = await seedDocument(owner.id);
+    await seedGrant(documentId, other.id, 'viewer');
+    const db = newDatabase();
+    const writer = await openLive(managerFor(server.port, tokenOf(owner)), documentId, owner);
+    // The check after a received change is still a long way off.
+    const askDelays = { again: [0, 50], afterChange: 50, afterReceived: 60_000 };
+    const manager = managerFor(server.port, tokenOf(other), { askDelays }, db);
+    const viewer = await openLive(manager, documentId, other);
+    writer.session.doc.getText('t').insert(0, 'theirs');
+    await vi.waitFor(() => {
+      expect(text(viewer)).toBe('theirs');
+    });
+
+    await end(server, viewer);
+
+    // Past the received rows: merging them, which drops their marks, can't make them wait.
+    await vi.waitFor(async () => {
+      const rows = db.table<{ i: number }, number>('$contents.doc_updates');
+      const last = (await rows.where('k').equals(documentId).primaryKeys()).at(-1);
+      expect(last).toBeDefined();
+      expect((await recorded(db, documentId))[0]).toBe(last);
+    });
+  },
+);
 
 test('edits made offline stay waiting after the document closes', async () => {
   const server = await startServer();

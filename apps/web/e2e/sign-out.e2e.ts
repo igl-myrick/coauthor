@@ -3,7 +3,7 @@
 // database, connection and dialogs.
 import { randomBytes } from 'node:crypto';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { createDocument, editorOf, offlineSwitch, signIn } from './app';
+import { createDocument, editorOf, offlineSwitch, shareWith, signIn } from './app';
 import { readUsers } from './users';
 
 // One metadata sync: the worker pulls on start, on focus and every 30 seconds.
@@ -29,6 +29,32 @@ async function signOut(page: Page): Promise<void> {
     .getByRole('button', { name: /Account$/ })
     .click();
   await page.getByRole('menuitem', { name: 'Sign out' }).click();
+}
+
+/** Records every dialog that asks something, even one that shows for a moment. */
+async function recordDialogs(page: Page): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    const seen: string[] = [];
+    Object.assign(window, { dialogsSeen: seen });
+    new MutationObserver(() => {
+      for (const dialog of document.querySelectorAll('[role="alertdialog"]')) {
+        seen.push(dialog.textContent);
+      }
+    }).observe(document.body, { subtree: true, childList: true });
+  });
+  return () => page.evaluate(() => (window as unknown as { dialogsSeen: string[] }).dialogsSeen);
+}
+
+/** Types in the focused editor without a pause until the result is called. */
+function typeWithoutPausing(page: Page): () => Promise<void> {
+  let typing = true;
+  const typed = (async () => {
+    while (typing) await page.keyboard.type('on and on ', { delay: 50 });
+  })();
+  return async () => {
+    typing = false;
+    await typed;
+  };
 }
 
 const signInButton = (page: Page) => page.getByRole('button', { name: 'Continue with Google' });
@@ -85,24 +111,13 @@ test('online, signing out waits for the last words instead of asking', async ({ 
   await signIn(page, ana);
   const title = newTitle();
   await savedDocument(page, title);
-  // Records a dialog that shows even for a moment.
-  await page.evaluate(() => {
-    const seen: string[] = [];
-    Object.assign(window, { dialogsSeen: seen });
-    new MutationObserver(() => {
-      for (const dialog of document.querySelectorAll('[role="alertdialog"]')) {
-        seen.push(dialog.textContent);
-      }
-    }).observe(document.body, { subtree: true, childList: true });
-  });
+  const dialogsSeen = await recordDialogs(page);
 
   await page.keyboard.type(' and last words');
   await signOut(page);
 
   await expect(signInButton(page)).toBeVisible({ timeout: 20_000 });
-  expect(
-    await page.evaluate(() => (window as unknown as { dialogsSeen: string[] }).dialogsSeen),
-  ).toEqual([]);
+  expect(await dialogsSeen()).toEqual([]);
 
   await signIn(page, ana);
   await page
@@ -112,4 +127,37 @@ test('online, signing out waits for the last words instead of asking', async ({ 
   await expect(editorOf(page, title)).toContainText('First words and last words', {
     timeout: ONE_SYNC,
   });
+});
+
+test('signing out while someone else types asks nothing', async ({ page, browser }) => {
+  const { ana, ben } = readUsers();
+  await signIn(page, ana);
+  const title = newTitle();
+  const editor = await savedDocument(page, title);
+  await shareWith(page, title, ben, 'editor');
+  const contextB = await browser.newContext();
+  let stopTyping = () => Promise.resolve();
+  try {
+    const pageB = await contextB.newPage();
+    await signIn(pageB, ben);
+    await pageB
+      .getByRole('list', { name: 'All documents' })
+      .getByRole('link', { name: title })
+      .click({ timeout: ONE_SYNC });
+    const editorB = editorOf(pageB, title);
+    await expect(editorB).toContainText('First words', { timeout: ONE_SYNC });
+    await expect(pageB.getByText('Saved', { exact: true })).toBeVisible({ timeout: ONE_SYNC });
+    await editorB.click();
+    const dialogsSeen = await recordDialogs(page);
+
+    stopTyping = typeWithoutPausing(pageB);
+    await expect(editor).toContainText('on and on', { timeout: 15_000 });
+    await signOut(page);
+
+    await expect(signInButton(page)).toBeVisible({ timeout: 20_000 });
+    expect(await dialogsSeen()).toEqual([]);
+  } finally {
+    await stopTyping();
+    await contextB.close();
+  }
 });

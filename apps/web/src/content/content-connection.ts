@@ -18,8 +18,13 @@ import { createAnswerReader, type ServerAnswer } from './server-answer';
 
 export type ContentConnection = {
   getState(): ConnectionState;
-  /** Called after every state change; returns the unsubscribe function. */
+  /** Called after every state change, and as `serverHasAll` says; returns the unsubscribe function. */
   subscribe(listener: () => void): () => void;
+  /**
+   * Whether the server has said it has everything now in the doc. Listeners are also called when
+   * this becomes true.
+   */
+  serverHasAll(): boolean;
   /** Connects, unless already connecting or refused; ends a wait for a retry. */
   start(): void;
   /** Stops the connection and any retry; the state is `paused` until `start`. */
@@ -30,11 +35,23 @@ export type ContentConnection = {
 
 export const DEFAULT_RETRY_DELAYS: readonly number[] = [5000, 10_000, 20_000, 40_000, 60_000];
 
+export type AskDelays = { again: readonly number[]; afterChange: number; afterReceived: number };
+
 /**
  * Waits before asking the server again what it has: while it lacks some of the doc (the last
- * repeats), and after the doc's last change (background upload design).
+ * repeats), and after the user's own last change (background upload design). A received change is
+ * looked at on this device first, `afterReceived` later (open documents at risk design).
  */
-export const DEFAULT_ASK_DELAYS = { again: [0, 300, 600, 1200, 2400, 5000], afterChange: 3000 };
+export const DEFAULT_ASK_DELAYS: AskDelays = {
+  again: [0, 300, 600, 1200, 2400, 5000],
+  afterChange: 3000,
+  afterReceived: 5000,
+};
+
+/** Whether an update with this origin came from the server: a provider applied it. */
+export function isFromServer(origin: unknown): boolean {
+  return origin instanceof HocuspocusProvider;
+}
 
 export function createContentConnection(options: {
   documentId: Uuid;
@@ -53,10 +70,25 @@ export function createContentConnection(options: {
   retryDelays?: readonly number[];
   /** Called with what the server has, each time it answers; changes it sent are already applied. */
   onServerHas?: (onServer: Y.Snapshot) => void;
-  /** Tests: waits before asking again, and after the last change. */
-  askDelays?: { again: readonly number[]; afterChange: number };
+  /**
+   * Whether saved changes still wait for the server. Asked a while after a received change, so that
+   * someone else's typing asks the server nothing unless it has to. Without it, nothing waits.
+   */
+  stillWaiting?: () => Promise<boolean>;
+  /** Tests shorten these. */
+  askDelays?: AskDelays;
 }): ContentConnection {
-  const { documentId, kind, doc, socket, getToken, onOutdated, presence, onServerHas } = options;
+  const {
+    documentId,
+    kind,
+    doc,
+    socket,
+    getToken,
+    onOutdated,
+    presence,
+    onServerHas,
+    stillWaiting,
+  } = options;
   const retryDelays = options.retryDelays ?? DEFAULT_RETRY_DELAYS;
   const askDelays = options.askDelays ?? DEFAULT_ASK_DELAYS;
   const answers = createAnswerReader();
@@ -68,9 +100,12 @@ export function createContentConnection(options: {
   let askAgainTimer: ReturnType<typeof setTimeout> | null = null;
   let askAgainIndex = 0;
   let afterChangeTimer: ReturnType<typeof setTimeout> | null = null;
+  let afterReceivedTimer: ReturnType<typeof setTimeout> | null = null;
   let closed = false;
   /** The server's last answer was read-only; every disconnected state carries it on. */
   let wasReadOnly = false;
+  /** Outlives a dropped connection: what the server had, it still has. */
+  let serverHasAll = false;
 
   function setState(next: ConnectionState): void {
     if (closed) return;
@@ -110,10 +145,33 @@ export function createContentConnection(options: {
     afterChangeTimer = null;
   }
 
+  /** Runs `stillWaiting`, which also records what was received as uploaded. Never rejects. */
+  async function checkWaiting(): Promise<boolean> {
+    try {
+      return (await stillWaiting?.()) ?? false;
+    } catch (error) {
+      // Expected when the database goes away with the document.
+      if (!closed) console.warn(`Checking what of document ${kind} is waiting failed`, error);
+      return false;
+    }
+  }
+
+  /**
+   * Checks now instead, without asking the server: left until later, received changes could lose
+   * their marks first, and wait for no reason.
+   */
+  function endAfterReceived(): void {
+    if (afterReceivedTimer === null) return;
+    clearTimeout(afterReceivedTimer);
+    afterReceivedTimer = null;
+    void checkWaiting();
+  }
+
   /** The connection dropped: the next one asks from the start. */
   function resetAsking(): void {
     clearAskAgain();
     clearAfterChange();
+    endAfterReceived();
     askAgainIndex = 0;
     answers.reset();
   }
@@ -136,18 +194,49 @@ export function createContentConnection(options: {
     clearAfterChange();
     afterChangeTimer = setTimeout(() => {
       afterChangeTimer = null;
-      // Asking resets the provider's count, which would hide edits still on their way: wait for
-      // them first. On a read-only connection they are never acknowledged, so there it asks.
-      if (
-        state.kind === 'connected' &&
-        !state.readOnly &&
-        (!state.synced || state.unsyncedChanges > 0)
-      ) {
-        askAfterChange();
-      } else {
-        askServer();
-      }
+      askOnceSent();
     }, askDelays.afterChange);
+  }
+
+  /**
+   * Asking resets the provider's count, which would hide edits still on their way: wait for them
+   * first. On a read-only connection they are never acknowledged, so there it asks.
+   */
+  function askOnceSent(): void {
+    if (
+      state.kind === 'connected' &&
+      !state.readOnly &&
+      (!state.synced || state.unsyncedChanges > 0)
+    ) {
+      askAfterChange();
+    } else {
+      askServer();
+    }
+  }
+
+  /**
+   * Looks on this device for changes still waiting, and asks the server only if there are any. More
+   * changes received meanwhile don't put it off.
+   */
+  function checkAfterReceived(): void {
+    if (stillWaiting === undefined || afterReceivedTimer !== null) return;
+    afterReceivedTimer = setTimeout(() => {
+      afterReceivedTimer = null;
+      const asking = provider;
+      void checkWaiting().then((waiting) => {
+        // After an own change it asks anyway; a new connection has asked already.
+        if (waiting && afterChangeTimer === null && provider === asking) askOnceSent();
+      });
+    }, askDelays.afterReceived);
+  }
+
+  function onDocUpdate(_update: Uint8Array, origin: unknown): void {
+    if (isFromServer(origin)) {
+      checkAfterReceived();
+    } else {
+      serverHasAll = false;
+      askAfterChange();
+    }
   }
 
   /** The server said what it has, and any changes it sent are applied. */
@@ -159,10 +248,15 @@ export function createContentConnection(options: {
     } catch (error) {
       console.warn(`Handing on what the server has of document ${kind} failed`, error);
     }
+    if (closed) return;
+    const hasAll = answer.hasAllOf(doc);
+    if (hasAll !== serverHasAll) {
+      serverHasAll = hasAll;
+      if (hasAll) for (const listener of listeners) listener();
+    }
     // Once synced it stays so until the connection drops; later edits only raise the count.
     if (provider !== from || state.kind !== 'connected' || state.synced) return;
     // A read-only server never takes this device's edits, so any answer is the last word.
-    const hasAll = answer.hasAllOf(doc);
     if (state.readOnly || hasAll) {
       clearAskAgain();
       // Asking reset the count, so earlier acknowledgements may have used it up. Count one again
@@ -310,10 +404,11 @@ export function createContentConnection(options: {
     created.attach();
   }
 
-  doc.on('update', askAfterChange);
+  doc.on('update', onDocUpdate);
 
   return {
     getState: () => state,
+    serverHasAll: () => serverHasAll,
     subscribe(listener) {
       listeners.add(listener);
       return () => {
@@ -335,7 +430,7 @@ export function createContentConnection(options: {
       if (closed) return;
       // First, so nothing the teardown triggers can change the state.
       closed = true;
-      doc.off('update', askAfterChange);
+      doc.off('update', onDocUpdate);
       clearRetry();
       dropProvider();
       listeners.clear();

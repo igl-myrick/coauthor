@@ -29,6 +29,8 @@ export function fakeContentManager(db: LocalDatabase): {
   setState(documentId: Uuid, state: ConnectionState): void;
   /** The same for its comments'. Until then they follow the content's, as they mostly do. */
   setCommentsState(documentId: Uuid, state: ConnectionState): void;
+  /** Sets which documents have edits that are neither saved here nor on the server. */
+  setUnsaved(documentIds: Uuid[]): void;
   /** The document of every `setOnServer` call, in order. */
   onServerCalls: Uuid[];
   /** `acquire:<id>`, `release:<id>`, `discard:<id>`, `upload:<id>`, `pause`, `resume:<userId>`, `closeAll`, in order. */
@@ -37,6 +39,8 @@ export function fakeContentManager(db: LocalDatabase): {
   const entries = new Map<Uuid, Entry>();
   const onServerCalls: Uuid[] = [];
   const calls: string[] = [];
+  let unsaved: Uuid[] = [];
+  const unsavedListeners = new Set<() => void>();
 
   function close(documentId: Uuid, entry: Entry): void {
     entries.delete(documentId);
@@ -145,6 +149,13 @@ export function fakeContentManager(db: LocalDatabase): {
       calls.push(`upload:${documentId}`);
       return Promise.resolve({ kind: 'finished', refused: [] });
     },
+    unsavedDocuments: () => [...unsaved],
+    onUnsavedChange(listener) {
+      unsavedListeners.add(listener);
+      return () => {
+        unsavedListeners.delete(listener);
+      };
+    },
   };
 
   return {
@@ -160,6 +171,10 @@ export function fakeContentManager(db: LocalDatabase): {
       if (entry === undefined) throw new Error(`${documentId} is not held`);
       entry.commentsState = state;
       for (const listener of entry.listeners) listener();
+    },
+    setUnsaved(documentIds) {
+      unsaved = documentIds;
+      for (const listener of unsavedListeners) listener();
     },
     onServerCalls,
     calls,

@@ -6,6 +6,7 @@ import { attachPersistence, contentKey } from '@coauthor/editor/persistence';
 import type { DocumentKind, Uuid } from '@coauthor/shared';
 import type { LocalDatabase } from '@coauthor/sync';
 import * as Y from 'yjs';
+import { isFromServer } from '../content/content-connection';
 
 export type ContentSession = {
   readonly doc: Y.Doc;
@@ -28,7 +29,9 @@ export function openContentSession(
   kind: DocumentKind = 'content',
 ): ContentSession {
   const doc = new Y.Doc();
-  const persistence = attachPersistence(db, doc, contentKey(documentId, kind));
+  const persistence = attachPersistence(db, doc, contentKey(documentId, kind), {
+    isFromServer,
+  });
   let closed = false;
   persistence.onSaveError((error) => {
     console.warn(`Saving document ${kind} on this device failed`, error);

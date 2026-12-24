@@ -13,6 +13,7 @@ import {
   contentTables,
   markUploaded,
   saveContent,
+  settleReceived,
   waitingContent,
   type ContentRow,
   type ContentUploadRow,
@@ -637,6 +638,188 @@ describe('upload records', () => {
       expect(await waitingContent(db)).toEqual([entry(id)]);
       await markUploaded(db, id, all);
       expect(await waitingContent(db)).toEqual([]);
+    });
+  });
+
+  describe('received from the server', () => {
+    const SERVER = Symbol('server');
+
+    const openLive = async (key: string, database = db) => {
+      const doc = new Y.Doc();
+      const handle = attachPersistence(database, doc, key, {
+        isFromServer: (origin) => origin === SERVER,
+      });
+      await handle.whenSynced;
+      return { doc, handle };
+    };
+
+    /** The update that someone else, who has all of `doc`, makes with `edit`. */
+    const editElsewhere = (doc: Y.Doc, edit: (theirs: Y.Doc) => void) => {
+      const theirs = new Y.Doc();
+      Y.applyUpdate(theirs, Y.encodeStateAsUpdate(doc));
+      const before = Y.encodeStateVector(theirs);
+      edit(theirs);
+      return Y.encodeStateAsUpdate(theirs, before);
+    };
+
+    const receive = (key: string, doc: Y.Doc, value: string) =>
+      saved(key, () => {
+        Y.applyUpdate(
+          doc,
+          editElsewhere(doc, (theirs) => theirs.getText('t').insert(0, value)),
+          SERVER,
+        );
+      });
+
+    const through = async (key: string) => (await db.contentUploads.get(key))?.through ?? 0;
+
+    it('a change received from the server is not waiting', async () => {
+      const id = crypto.randomUUID();
+      const { doc } = await openLive(id);
+      await receive(id, doc, 'theirs');
+
+      expect(await waitingContent(db)).toEqual([]);
+      expect(await read(id)).toBe('theirs');
+    });
+
+    it("the user's own edit is waiting among received ones", async () => {
+      const id = crypto.randomUUID();
+      const { doc } = await openLive(id);
+      await receive(id, doc, 'a');
+      await insert(id, doc, 'mine');
+      const own = (await rowNumbers(id)).at(-1);
+      await receive(id, doc, 'b');
+
+      expect(await waitingContent(db)).toEqual([{ documentId: id, kind: 'content', last: own }]);
+    });
+
+    it('marking passes received rows and stops at an own edit the server lacks', async () => {
+      const id = crypto.randomUUID();
+      const { doc } = await openLive(id);
+      await receive(id, doc, 'a');
+      await insert(id, doc, 'mine');
+      const onServer = Y.snapshot(doc);
+      await receive(id, doc, 'b');
+      await insert(id, doc, 'mine too');
+      const rows = await rowNumbers(id);
+      expect(rows).toHaveLength(4);
+
+      await markUploaded(db, id, onServer);
+
+      expect(await through(id)).toBe(rows[2]);
+      expect(await waitingContent(db)).toEqual([entry(id)]);
+    });
+
+    it('settling passes received rows only', async () => {
+      const id = crypto.randomUUID();
+      const { doc } = await openLive(id);
+      await receive(id, doc, 'a');
+      await receive(id, doc, 'b');
+      const settled = (await rowNumbers(id)).at(-1);
+      expect(await settleReceived(db, id)).toBe(false);
+      expect(await through(id)).toBe(settled);
+
+      await insert(id, doc, 'mine');
+      await receive(id, doc, 'c');
+      expect(await settleReceived(db, id)).toBe(true);
+      expect(await through(id)).toBe(settled);
+    });
+
+    it('settling a cleared document writes nothing', async () => {
+      const id = crypto.randomUUID();
+      const { doc, handle } = await openLive(id);
+      await receive(id, doc, 'a');
+      await handle.detach();
+      await clearPersistence(db, id);
+
+      expect(await settleReceived(db, id)).toBe(false);
+      expect(await db.contentUploads.count()).toBe(0);
+    });
+
+    /** A document with three received rows, closed. */
+    const threeReceived = async () => {
+      const id = crypto.randomUUID();
+      const { doc, handle } = await openLive(id);
+      for (const value of ['a', 'b', 'c']) await receive(id, doc, value);
+      await handle.detach();
+      return id;
+    };
+
+    it('merged rows count as waiting until the server has them', async () => {
+      const id = await threeReceived();
+
+      await compressYDocs(db);
+      expect(await updateRowsFor(id)).toBe(1);
+
+      expect(await waitingContent(db)).toEqual([entry(id)]);
+      await markUploaded(db, id, await everything(id));
+      expect(await waitingContent(db)).toEqual([]);
+    });
+
+    it("merged rows that were already passed don't wait", async () => {
+      const id = await threeReceived();
+      await settleReceived(db, id);
+
+      await compressYDocs(db);
+      expect(await updateRowsFor(id)).toBe(1);
+
+      expect(await waitingContent(db)).toEqual([]);
+    });
+
+    it("a received change that completes an own edit doesn't hide it", async () => {
+      const id = crypto.randomUUID();
+      const author = new Y.Doc();
+      const made: { v1: Uint8Array; v2: Uint8Array }[] = [];
+      author.on('updateV2', (v2: Uint8Array) =>
+        made.push({ v1: Y.convertUpdateFormatV2ToV1(v2), v2 }),
+      );
+      author.getText('t').insert(0, 'first');
+      author.getText('t').insert(5, ' second');
+      const [first, second] = made;
+      if (!first || !second) throw new Error('No updates');
+      // The first edit failed to save, so only the one that builds on it is on the device.
+      await db.contents.add({ key: id });
+      await db.table('$contents.doc_updates').add({ k: id, u: second.v2, f: 1 });
+      const own = (await rowNumbers(id)).at(-1);
+      const { doc } = await openLive(id);
+      expect(text(doc)).toBe('');
+
+      await saved(id, () => Y.applyUpdate(doc, first.v1, SERVER));
+
+      expect(text(doc)).toBe('first second');
+      expect(await waitingContent(db)).toEqual([{ documentId: id, kind: 'content', last: own }]);
+    });
+
+    it('a second attach that detaches leaves the first one marking', async () => {
+      const id = crypto.randomUUID();
+      const { doc } = await openLive(id);
+      const second = await openLive(id);
+      await second.handle.detach();
+
+      await receive(id, doc, 'theirs');
+
+      expect(await waitingContent(db)).toEqual([]);
+    });
+
+    it("another tab with the document open doesn't make it wait", async () => {
+      const id = crypto.randomUUID();
+      const { doc } = await openLive(id);
+      const otherTab = new TestDatabase(name);
+      try {
+        const other = await openLive(id, otherTab);
+        const update = editElsewhere(doc, (theirs) => theirs.getText('t').insert(0, 'theirs'));
+        await saved(id, () => {
+          Y.applyUpdate(doc, update, SERVER);
+          Y.applyUpdate(other.doc, update, SERVER);
+        });
+        await vi.waitFor(async () => expect(await updateRowsFor(id)).toBe(2));
+
+        expect(await waitingContent(db)).toEqual([]);
+        expect(await waitingContent(otherTab)).toEqual([]);
+        await other.handle.detach();
+      } finally {
+        otherTab.close();
+      }
     });
   });
 

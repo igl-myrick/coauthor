@@ -4,14 +4,18 @@
 // them. Plain TypeScript; `main.tsx` creates one and wires the session to `pause` and `resume`.
 
 import { CONTENT_SCHEMA_VERSION } from '@coauthor/editor';
-import { contentKey, markUploaded } from '@coauthor/editor/persistence';
+import { contentKey, markUploaded, settleReceived } from '@coauthor/editor/persistence';
 import type { DocumentKind, Uuid } from '@coauthor/shared';
 import type { LocalDatabase } from '@coauthor/sync';
 import { HocuspocusProviderWebsocket, WebSocketStatus } from '@hocuspocus/provider';
 import type * as Y from 'yjs';
 import { openContentSession, type ContentSession } from '../editor/content-session';
 import type { ConnectionState } from './connection-state';
-import { createContentConnection, type ContentConnection } from './content-connection';
+import {
+  createContentConnection,
+  type AskDelays,
+  type ContentConnection,
+} from './content-connection';
 import type { OutdatedStore } from './outdated-store';
 import { createPresenceHandle, PRESENCE_GRACE_MS, type PresenceHandle } from './presence-handle';
 
@@ -44,6 +48,13 @@ export type ContentManager = {
    * meanwhile, it is the same upload. Never rejects.
    */
   uploadInBackground(documentId: Uuid, userId: Uuid): Promise<UploadOutcome>;
+  /**
+   * The open documents with edits that failed to save on this device and that the server isn't
+   * known to have: closing them loses those edits (open documents at risk design).
+   */
+  unsavedDocuments(): Uuid[];
+  /** Called when `unsavedDocuments` may have changed; returns the unsubscribe function. */
+  onUnsavedChange(listener: () => void): () => void;
 };
 
 export type UploadOutcome =
@@ -144,7 +155,7 @@ export function createContentManager(options: {
   /** How long people who leave stay shown (tests turn it off). */
   presenceGraceMs?: number;
   /** Passed on to every connection (tests shorten them). */
-  askDelays?: { again: readonly number[]; afterChange: number };
+  askDelays?: AskDelays;
   /** Default `navigator.locks`; without either, no open locks are held. */
   locks?: Pick<LockManager, 'request'>;
 }): ContentManager {
@@ -156,6 +167,7 @@ export function createContentManager(options: {
   const uploadTimeoutMs = options.uploadTimeoutMs ?? DEFAULT_UPLOAD_TIMEOUT_MS;
   const presenceGraceMs = options.presenceGraceMs ?? PRESENCE_GRACE_MS;
   const entries = new Map<Uuid, Entry>();
+  const unsavedListeners = new Set<() => void>();
   let userId: Uuid | null = null;
   let paused = true;
   /** Whether the app has said the session ended; until then, at start, it is just not known. */
@@ -201,6 +213,16 @@ export function createContentManager(options: {
     socketWanted = false;
     socket?.destroy();
     socket = null;
+  }
+
+  function notifyUnsaved(): void {
+    for (const listener of unsavedListeners) listener();
+  }
+
+  function hasUnsaved(entry: Entry): boolean {
+    return [entry.content, entry.comments].some(
+      ({ session, connection }) => session.saveFailed && !connection.serverHasAll(),
+    );
   }
 
   function notify(entry: Entry): void {
@@ -419,6 +441,7 @@ export function createContentManager(options: {
         outdated.report(serverVersion);
       },
       onServerHas,
+      stillWaiting: () => settleReceived(db, contentKey(documentId, kind)),
       ...(presence === undefined ? {} : { presence }),
       ...(retryDelays === undefined ? {} : { retryDelays }),
       ...(askDelays === undefined ? {} : { askDelays }),
@@ -459,7 +482,9 @@ export function createContentManager(options: {
         closeIfUnused(entry);
         // Closed, it has no listeners left.
         notify(entry);
+        if (channel.session.saveFailed) notifyUnsaved();
       });
+      channel.session.onSaveFailed(notifyUnsaved);
       // Content that fails to load never connects, and the screen shows the failure. Comments
       // that fail to load leave the content working.
       channel.session.loaded.then(
@@ -627,6 +652,15 @@ export function createContentManager(options: {
       // Open already, it may have nothing left to wait for.
       checkHold(entry);
       return hold.outcome;
+    },
+    unsavedDocuments() {
+      return [...entries.values()].filter(hasUnsaved).map(({ documentId }) => documentId);
+    },
+    onUnsavedChange(listener) {
+      unsavedListeners.add(listener);
+      return () => {
+        unsavedListeners.delete(listener);
+      };
     },
   };
 }
