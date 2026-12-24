@@ -10,12 +10,14 @@ import {
 import { uuidv7, type Uuid } from '@coauthor/shared';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as Y from 'yjs';
+import { fakeContentManager } from '../test/fake-content';
 import { testDatabase } from '../test/render-app';
 import { putDocument } from '../test/seed';
 import { createSessionStatusStore } from './session-status';
 import { UPLOAD_WAIT_MS, waitForUploads } from './wait-for-uploads';
 
 let db: LocalDatabase;
+let content: ReturnType<typeof fakeContentManager>;
 let sessionStatus: ReturnType<typeof createSessionStatusStore>;
 const syncNow = vi.fn<() => void>();
 const uploadNow = vi.fn<() => void>();
@@ -25,6 +27,7 @@ let abort: AbortController;
 beforeEach(async () => {
   db = testDatabase();
   await bindUser(db, uuidv7());
+  content = fakeContentManager(db);
   sessionStatus = createSessionStatusStore();
   sessionStatus.setState({ hasSession: true });
   abort = new AbortController();
@@ -42,6 +45,7 @@ function start() {
   const state: { result: Uuid[] | null; error: unknown } = { result: null, error: null };
   waitForUploads({
     db,
+    content: content.manager,
     syncNow,
     uploadNow,
     sessionStatus,
@@ -126,6 +130,48 @@ test('it asks for a sync and an upload, and ends once everything is in', async (
 
   await endsWith(state, []);
   expect(onWaiting).toHaveBeenCalledTimes(1);
+});
+
+test('it waits for edits that failed to save, and ends once the server has them', async () => {
+  const { id } = await putDocument(db);
+  content.setUnsaved([id]);
+  const state = await startWaiting();
+
+  content.setUnsaved([]);
+
+  await endsWith(state, []);
+});
+
+test('edits that failed to save are still listed at the limit', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const { id } = await putDocument(db);
+  content.setUnsaved([id]);
+  const state = await startWaiting();
+  vi.advanceTimersByTime(UPLOAD_WAIT_MS);
+  await until(() => state.result !== null);
+  expect(state.result).toEqual([id]);
+});
+
+test('offline, edits that failed to save are listed at once', async () => {
+  const { id } = await putDocument(db);
+  content.setUnsaved([id]);
+  goOffline();
+  await endsWith(start(), [id]);
+  expect(onWaiting).not.toHaveBeenCalled();
+});
+
+test('something else still at risk keeps it waiting once unsaved edits are in', async () => {
+  const id = await renamed();
+  content.setUnsaved([(await putDocument(db)).id]);
+  const state = await startWaiting();
+  content.setUnsaved([]);
+  // The read an early end would make, twice over: time enough for it to show.
+  await documentsAtRisk(db);
+  await documentsAtRisk(db);
+  expect(state.result).toBeNull();
+  goOffline();
+  window.dispatchEvent(new Event('offline'));
+  await endsWith(state, [id]);
 });
 
 // The uploader skips a document the server doesn't have yet, and looks again only every 30 s.

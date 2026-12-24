@@ -20,9 +20,14 @@ export type DocumentAtRisk = {
 
 /**
  * The documents with changes the server may not have, each once: a change in the outbox, content
- * or comments not known to be uploaded, or a rejected create. Joins a surrounding transaction.
+ * or comments not known to be uploaded, or a rejected create. `unsaved` adds the open documents
+ * with edits that failed to save, which the database can't know about (the content manager's
+ * `unsavedDocuments`). Joins a surrounding transaction.
  */
-export function documentsAtRisk(db: LocalDatabase): Promise<DocumentAtRisk[]> {
+export function documentsAtRisk(
+  db: LocalDatabase,
+  unsaved: readonly Uuid[] = [],
+): Promise<DocumentAtRisk[]> {
   return db.transaction('r', [db.documents, db.outbox, ...contentTables(db)], async () => {
     // A waiting open doesn't count: losing it loses only when a document was last opened, and
     // the user changed nothing (lists design).
@@ -31,7 +36,7 @@ export function documentsAtRisk(db: LocalDatabase): Promise<DocumentAtRisk[]> {
     const waiting = new Set((await waitingContent(db)).map(({ documentId }) => documentId));
     const rejected = await db.documents.filter(isRejectedCreate).primaryKeys();
 
-    const ids = [...new Set([...changed, ...waiting, ...rejected])];
+    const ids = [...new Set([...changed, ...waiting, ...rejected, ...unsaved])];
     const rows = await db.documents.bulkGet(ids);
     const neverSent = new Set(
       entries
@@ -61,14 +66,16 @@ export function documentsAtRisk(db: LocalDatabase): Promise<DocumentAtRisk[]> {
 /**
  * Calls `onChange` with the documents at risk, now and after every change to them, in this tab or
  * another. `onError` ends it, except that a closed database only goes quiet, as Dexie's live queries
- * do. Returns the unsubscribe.
+ * do. `unsaved` is read again each time, but a change to it alone isn't noticed. Returns the
+ * unsubscribe.
  */
 export function watchDocumentsAtRisk(
   db: LocalDatabase,
   onChange: (documents: DocumentAtRisk[]) => void,
   onError: (error: unknown) => void,
+  unsaved: () => readonly Uuid[] = () => [],
 ): () => void {
-  const subscription = liveQuery(() => documentsAtRisk(db)).subscribe({
+  const subscription = liveQuery(() => documentsAtRisk(db, unsaved())).subscribe({
     next: onChange,
     error: onError,
   });

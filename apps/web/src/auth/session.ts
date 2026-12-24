@@ -124,13 +124,13 @@ export function startAuthSession(
 export async function signOut(
   supabase: SupabaseClient,
   db: LocalDatabase,
-  content: Pick<ContentManager, 'pause' | 'resume' | 'closeAll'>,
+  content: Pick<ContentManager, 'pause' | 'resume' | 'closeAll' | 'unsavedDocuments'>,
   userId: Uuid,
   discard: readonly Uuid[] = [],
 ): Promise<void> {
   content.pause();
   try {
-    await clearLocalData(db, userId, { discard });
+    await clearLocalData(db, userId, { discard, unsaved: () => content.unsavedDocuments() });
   } catch (error) {
     // Nothing was cleared: carry on syncing, for whoever the device belongs to now.
     const current = error instanceof UserChangedError ? await signedInUserId(db) : userId;

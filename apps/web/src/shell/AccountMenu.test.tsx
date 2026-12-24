@@ -180,6 +180,19 @@ test('sign-out names a document that is only here; Cancel keeps everything', asy
   expect(await screen.findByRole('alertdialog')).toBeDefined();
 });
 
+test('sign-out names a document whose edits failed to save', async () => {
+  goOffline();
+  const { id } = await putDocument(db, { title: 'Trip plan' });
+  const { content } = renderApp(db, '/');
+  content.setUnsaved([id]);
+
+  await pressSignOut();
+
+  const dialog = await screen.findByRole('alertdialog', { name: 'Sign out?' });
+  const list = within(dialog).getByRole('list', { name: /may not have uploaded/ });
+  expect(within(list).getByRole('listitem').textContent).toBe('Trip plan');
+});
+
 test('confirming signs out and clears the device', async () => {
   goOffline();
   await createDocument(db, { title: 'Draft' });

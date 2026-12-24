@@ -115,6 +115,23 @@ describe('clearLocalData', () => {
     expect(await db.contents.count()).toBe(2);
   });
 
+  it('refuses for unsaved edits in an open document, until it is in `discard`', async () => {
+    const userId = await signIn(db);
+    const { id } = await seedUserData(userId);
+    const unsaved = () => [id];
+
+    const error = await clearLocalData(db, userId, { unsaved }).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(UnsyncedChangesError);
+    expect((error as UnsyncedChangesError).documents.map(({ documentId }) => documentId)).toEqual([
+      id,
+    ]);
+    expect(await db.documents.count()).toBeGreaterThan(0);
+
+    await clearLocalData(db, userId, { discard: [id], unsaved });
+    await expectEmpty();
+  });
+
   it('refuses for content alone that may not have uploaded', async () => {
     const userId = await signIn(db);
     const doc = await seedUserData(userId);
