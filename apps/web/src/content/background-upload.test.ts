@@ -386,6 +386,30 @@ test('one that never answers, is unreadable or throws doesn’t stop the others'
   );
 });
 
+test('an interrupted upload is tried again in the next round', async () => {
+  const interrupted = await waitingDocument();
+  const after = await waitingDocument();
+  const outcomes = [INTERRUPTED, INTERRUPTED];
+  const { content, uploaded } = scriptedContent((documentId) =>
+    documentId === interrupted ? (outcomes.shift() ?? FINISHED) : FINISHED,
+  );
+  const uploader = start(content, { concurrency: 1 });
+
+  // Each round takes the documents in turn, so the last one's upload ends it.
+  const round = [interrupted, after];
+  await vi.waitFor(() => {
+    expect(uploaded()).toEqual(round);
+  });
+  uploader.uploadNow();
+  await vi.waitFor(() => {
+    expect(uploaded()).toEqual([...round, ...round]);
+  });
+  uploader.uploadNow();
+  await vi.waitFor(() => {
+    expect(uploaded()).toEqual([...round, ...round, ...round]);
+  });
+});
+
 /**
  * An uploader whose upload of `refused` finishes with `kinds` refused. `nextRound` runs a round
  * and resolves once it has passed `refused` over or uploaded it: a document looked at after it,

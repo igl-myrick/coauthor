@@ -31,12 +31,15 @@ const heldBack = vi.hoisted(() => new Map<string, Promise<void>>());
 
 /** Holds back every record of what the server has until it resolves, in this test. */
 const recordsHeldBack = vi.hoisted(() => ({ until: Promise.resolve() }));
+/** Every record of what the server has that was started, in this test. */
+const recordsStarted = vi.hoisted((): Promise<void>[] => []);
 
 vi.mock('@coauthor/editor/persistence', async (importActual) => {
   const actual = await importActual<typeof import('@coauthor/editor/persistence')>();
-  const mark: typeof actual.markUploaded = async (...args) => {
-    await recordsHeldBack.until;
-    await actual.markUploaded(...args);
+  const mark: typeof actual.markUploaded = (...args) => {
+    const record = recordsHeldBack.until.then(() => actual.markUploaded(...args));
+    recordsStarted.push(record);
+    return record;
   };
   return { ...actual, markUploaded: mark };
 });
@@ -72,6 +75,7 @@ afterEach(async () => {
   unloadable.clear();
   heldBack.clear();
   recordsHeldBack.until = Promise.resolve();
+  recordsStarted.length = 0;
 });
 
 /** What the server saw: sockets open now, documents asked for, and who was admitted. */
@@ -1238,7 +1242,12 @@ test('what the server has failing to be recorded is logged, and the document sti
   manager.resume(owner.id);
   await until(lease, isSettled);
   await until(lease.comments, isSettled);
-  expect(warn).toHaveBeenCalledWith(expect.any(String), failure);
+  for (const kind of ['content', 'comments']) {
+    expect(warn).toHaveBeenCalledWith(
+      `Recording what the server has of document ${kind} failed`,
+      failure,
+    );
+  }
 });
 
 test('closing and deleting the database while the record is being written is quiet', async () => {
@@ -1264,6 +1273,11 @@ test('closing and deleting the database while the record is being written is qui
   lease.setOnServer();
   manager.resume(owner.id);
   await deleted;
+  // The database went away under a record, which is what would have been logged, in the
+  // microtasks after it failed; a task later, it has been.
+  const records = await Promise.allSettled(recordsStarted);
+  expect(records.map(({ status }) => status)).toContain('rejected');
+  await sleep(0);
   expect(warn).not.toHaveBeenCalled();
 });
 

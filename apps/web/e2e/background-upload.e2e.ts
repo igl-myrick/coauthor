@@ -133,7 +133,7 @@ function savedOnDevice(page: Page, text: string): Promise<boolean> {
       });
     const db = await result(indexedDB.open('coauthor'));
     try {
-      // y-dexie's table of saved changes.
+      // y-dexie's table of saved changes: `UPDATES_TABLE` in packages/editor/src/persistence.ts.
       const store = db.transaction('$contents.doc_updates').objectStore('$contents.doc_updates');
       const rows = (await result(store.getAll())) as { u: Uint8Array }[];
       return rows.some(({ u }) => new TextDecoder('latin1').decode(u).includes(wanted));

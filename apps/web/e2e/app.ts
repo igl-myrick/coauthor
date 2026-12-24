@@ -201,7 +201,8 @@ export async function showAllThreads(context: BrowserContext): Promise<void> {
 
 /**
  * Lets a test cut the context's connection to the collab server and keep it cut. `setOffline`
- * leaves an open socket up until its keep-alive gives up, about 30 seconds later.
+ * leaves an open socket up until its keep-alive gives up: 39 seconds later in Chromium, and over a
+ * minute in Firefox and WebKit (measured 2026-12-23).
  */
 export async function collabConnection(context: BrowserContext) {
   let cut = false;
