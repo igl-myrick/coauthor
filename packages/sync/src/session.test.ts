@@ -63,6 +63,10 @@ const seedUserData = async (userId: string) => {
   await db.syncMeta.put({ key: 'cursor', value: 42 });
   await writeContent(doc.id);
   await writeContent(`${doc.id}:comments`);
+  await db.contentUploads.bulkPut([
+    { key: doc.id, through: 1 },
+    { key: `${doc.id}:comments`, through: 1 },
+  ]);
   return doc;
 };
 
@@ -75,6 +79,7 @@ const expectEmpty = async () => {
   expect(await db.rejectedChanges.count()).toBe(0);
   expect(await db.contents.count()).toBe(0);
   expect(await updateRows()).toBe(0);
+  expect(await db.contentUploads.count()).toBe(0);
   expect(await db.syncMeta.get('cursor')).toBeUndefined();
 };
 

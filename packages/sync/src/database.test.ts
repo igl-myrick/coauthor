@@ -7,6 +7,7 @@ import {
   clearPersistence,
   contentAddon,
   contentTables,
+  waitingContent,
   type ContentDatabase,
 } from '@coauthor/editor/persistence';
 import {
@@ -98,6 +99,7 @@ describe('local database', () => {
         '$contents.doc_updates',
         'accessGrants',
         'contents',
+        'contentUploads',
         'documentUserState',
         'documents',
         'outbox',
@@ -132,6 +134,7 @@ describe('local database', () => {
     expect(schemaOf('syncMeta')).toEqual(['key']);
     expect(schemaOf('contents')).toEqual(['key']);
     expect(schemaOf('$contents.doc_updates')).toEqual(['i', 'k']);
+    expect(schemaOf('contentUploads')).toEqual(['key']);
   });
 
   it('can be used as a content database', () => {
@@ -366,6 +369,36 @@ describe('upgrades', () => {
       expect(await upgraded.syncMeta.toCollection().primaryKeys()).toEqual(['userId']);
       expect(await upgraded.contents.count()).toBe(2);
       expect(await upgraded.rejectedChanges.count()).toBe(0);
+    } finally {
+      await upgraded.delete();
+    }
+  });
+
+  it('a version 2 database keeps its content, all of it waiting', async () => {
+    const name = `test-${uuidv7()}`;
+    const id = uuidv7();
+    const written = await newYDoc();
+    written.getText('t').insert(0, 'kept');
+    const old = firstVersion(name);
+    old.version(2).stores({ rejectedChanges: 'mutationId, documentId' });
+    // `y-dexie` stores a doc given on `add` as one update row, as `saveContent` relies on.
+    await old.table('contents').add({ key: id, doc: written });
+    const before = await old.table('$contents.doc_updates').where('k').equals(id).toArray();
+    expect(before).toHaveLength(1);
+    old.close();
+
+    const upgraded = createLocalDatabase(name);
+    try {
+      const after = await upgraded.table('$contents.doc_updates').where('k').equals(id).toArray();
+      expect(after).toEqual(before);
+      const doc = await newYDoc();
+      const handle = attachPersistence(upgraded, doc, id);
+      await handle.whenSynced;
+      expect(doc.getText('t').toJSON()).toBe('kept');
+      await handle.detach();
+      expect(await waitingContent(upgraded)).toEqual([
+        { documentId: id, kind: 'content', last: expect.any(Number) as number },
+      ]);
     } finally {
       await upgraded.delete();
     }

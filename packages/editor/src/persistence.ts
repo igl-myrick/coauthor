@@ -3,12 +3,15 @@
 // document's metadata. This is the only module that imports `y-dexie`; it imports nothing else
 // from this package, so `@coauthor/sync` can use it without loading the Tiptap schema.
 
-import type { Dexie, Table } from 'dexie';
+import { Dexie, type Table } from 'dexie';
 import yDexie, { DexieYProvider } from 'y-dexie';
 import * as Y from 'yjs';
 
 /** The content table, for the database's `version(n).stores()`. */
 export const CONTENT_STORES = { contents: 'key, doc: Y.Doc' };
+
+/** The upload records table, for a database version after the one with CONTENT_STORES. */
+export const CONTENT_UPLOAD_STORES = { contentUploads: 'key' };
 
 /** `y-dexie`'s addon, for the database's `addons`. */
 export const contentAddon = yDexie;
@@ -19,11 +22,22 @@ const UPDATES_TABLE = '$contents.doc_updates';
 /** `doc` is only ever given on `add` (`saveContent`); `y-dexie` stores it as an update, not in the row. */
 export type ContentRow = { key: string; doc?: Y.Doc };
 
-export type ContentDatabase = Dexie & { contents: Table<ContentRow, string> };
+/**
+ * `through` is the number of the last update row under `key` that the server is known to have.
+ * No record means none. `y-dexie` numbers rows upward and never reuses a number, and its
+ * compression writes the merged row at the highest number it merged, so a row the server lacks
+ * stays above `through`.
+ */
+export type ContentUploadRow = { key: string; through: number };
+
+export type ContentDatabase = Dexie & {
+  contents: Table<ContentRow, string>;
+  contentUploads: Table<ContentUploadRow, string>;
+};
 
 /** The tables a transaction must include for `clearPersistence` to join it. */
 export function contentTables(db: ContentDatabase): Table[] {
-  return [db.contents, db.table(UPDATES_TABLE)];
+  return [db.contents, db.table(UPDATES_TABLE), db.contentUploads];
 }
 
 export type PersistenceHandle = {
@@ -40,6 +54,9 @@ export type PersistenceHandle = {
   /** Calls `listener` with each failed save after the content loaded. Returns an unsubscribe. */
   onSaveError(listener: (error: unknown) => void): () => void;
 };
+
+/** A row of `y-dexie`'s updates table: `i` numbers it, `k` is its key, `u` is a V2 update. */
+type UpdateRow = { i: number; k: string; u: Uint8Array };
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const DOCUMENT_ID = new RegExp(`^${UUID}$`);
@@ -175,17 +192,82 @@ function removeOrphanedUpdates(db: ContentDatabase, key: string): Promise<void> 
 }
 
 /**
- * Deletes a document's content and comments, with their stored updates. Inside a transaction
- * that includes `contentTables(db)` it joins that transaction and rolls back with it.
+ * Joins the surrounding transaction, or makes one. Inside a transaction, Dexie itself rejects
+ * a table that transaction doesn't include.
+ */
+async function inContentTransaction(db: ContentDatabase, work: () => Promise<void>): Promise<void> {
+  await (Dexie.currentTransaction ? work() : db.transaction('rw', contentTables(db), work));
+}
+
+/**
+ * Deletes a document's content and comments, with their stored updates and upload records.
+ * Inside a transaction that includes `contentTables(db)` it joins that transaction and rolls
+ * back with it.
  */
 export async function clearPersistence(db: ContentDatabase, documentId: string): Promise<void> {
   if (!DOCUMENT_ID.test(documentId)) {
     throw new Error(`Not a document ID: ${JSON.stringify(documentId)}`);
   }
-  await db.contents.bulkDelete([documentId, `${documentId}:comments`]);
+  const keys = [documentId, `${documentId}:comments`];
+  await inContentTransaction(db, async () => {
+    await db.contents.bulkDelete(keys);
+    await db.contentUploads.bulkDelete(keys);
+  });
 }
 
 /** Deletes every document's content and comments (sign-out). Joins a surrounding transaction. */
 export async function clearAllPersistence(db: ContentDatabase): Promise<void> {
-  await db.contents.clear();
+  await inContentTransaction(db, async () => {
+    await db.contents.clear();
+    await db.contentUploads.clear();
+  });
+}
+
+/** `last` is the key's highest update row number. */
+export type WaitingContent = { documentId: string; kind: 'content' | 'comments'; last: number };
+
+/**
+ * The content and comments with saved changes the server isn't known to have. Reads row numbers
+ * only, never content.
+ */
+export function waitingContent(db: ContentDatabase): Promise<WaitingContent[]> {
+  return db.transaction('r', contentTables(db), async () => {
+    const waiting: WaitingContent[] = [];
+    for (const key of await db.contents.toCollection().primaryKeys()) {
+      const rows = db.table<UpdateRow, number>(UPDATES_TABLE).where('k').equals(key);
+      const [last] = await rows.reverse().limit(1).primaryKeys();
+      if (last === undefined) continue;
+      if (last <= ((await db.contentUploads.get(key))?.through ?? 0)) continue;
+      const [documentId = key, comments] = key.split(':');
+      waiting.push({ documentId, kind: comments ? 'comments' : 'content', last });
+    }
+    return waiting;
+  });
+}
+
+/**
+ * Records what the server has of `key`, given `onServer`, a snapshot of the server's doc. The
+ * record moves up to the last saved row the snapshot contains, stopping at the first it doesn't,
+ * so an edit saved by another tab or after the snapshot stays waiting. It never moves back, and
+ * nothing is written once the content is cleared.
+ */
+export function markUploaded(
+  db: ContentDatabase,
+  key: string,
+  onServer: Y.Snapshot,
+): Promise<void> {
+  return db.transaction('rw', contentTables(db), async () => {
+    if (!(await db.contents.get(key))) return;
+    const recorded = (await db.contentUploads.get(key))?.through ?? 0;
+    const updates = db.table<UpdateRow, number>(UPDATES_TABLE);
+    const numbers = await updates.where('k').equals(key).primaryKeys();
+    const rows = await updates.bulkGet(numbers.filter((i) => i > recorded));
+    let through = recorded;
+    for (const row of rows) {
+      // Rows are in Yjs's V2 format; the containment check is exported for V1 only.
+      if (!row || !Y.snapshotContainsUpdate(onServer, Y.convertUpdateFormatV2ToV1(row.u))) break;
+      through = row.i;
+    }
+    if (through > recorded) await db.contentUploads.put({ key, through });
+  });
 }
