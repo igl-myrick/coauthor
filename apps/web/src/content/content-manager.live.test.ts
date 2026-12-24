@@ -195,7 +195,7 @@ function managerFor(
     getToken,
     outdated: createOutdatedStore({ storage: memoryStorage(), window: undefined }),
     retryDelays: [50, 100],
-    askDelays: { again: [0, 50], afterChange: 50 },
+    askDelays: { again: [0, 50], afterChange: 50, afterReceived: 50 },
     ...options,
   });
   cleanups.push(async () => {
@@ -1168,6 +1168,103 @@ test('changes received from others stop waiting too', async () => {
   comments(writer).insert(0, 'from the owner');
   await untilRecorded(db, documentId);
   expect([text(viewer), comments(viewer).toJSON()]).toEqual(['from the owner', 'from the owner']);
+});
+
+/** Types into `lease` without ever pausing for as long as the server is asked after, until stopped. */
+function typeSteadily(lease: ContentLease): () => void {
+  // Someone else's typing, not a wait for a result.
+  const timer = setInterval(() => {
+    lease.session.doc.getText('t').insert(0, 'x');
+  }, 20);
+  const stop = () => {
+    clearInterval(timer);
+  };
+  cleanups.push(stop);
+  return stop;
+}
+
+/** Resolves once `count` more characters have reached `lease`. */
+function untilReceived(lease: ContentLease, count: number): Promise<void> {
+  const enough = text(lease).length + count;
+  return vi.waitFor(
+    () => {
+      expect(text(lease).length).toBeGreaterThanOrEqual(enough);
+    },
+    { timeout: 10_000 },
+  );
+}
+
+test("while someone types without pausing, a viewer's document never waits", async () => {
+  const { port } = await startServer();
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, 'viewer');
+  const db = newDatabase();
+  const writer = await openLive(managerFor(port, tokenOf(owner)), documentId, owner);
+  const viewer = await openLive(managerFor(port, tokenOf(other), {}, db), documentId, other);
+
+  typeSteadily(writer);
+  await untilReceived(viewer, 1);
+  const seen: string[][] = [];
+  const until40 = untilReceived(viewer, 40);
+  let done = false;
+  void until40.finally(() => (done = true));
+  while (!done) seen.push(await waitingKinds(db));
+  await until40;
+
+  expect(seen.length).toBeGreaterThan(0);
+  expect(seen.filter((kinds) => kinds.length > 0)).toEqual([]);
+});
+
+test("an editor's own edit stops waiting while someone else keeps typing", async () => {
+  const { port } = await startServer();
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, 'editor');
+  const db = newDatabase();
+  const writer = await openLive(managerFor(port, tokenOf(owner)), documentId, owner);
+  const editor = await openLive(managerFor(port, tokenOf(other), {}, db), documentId, other);
+
+  typeSteadily(writer);
+  await untilReceived(editor, 5);
+  editor.session.doc.getText('own').insert(0, 'mine');
+  await vi.waitFor(async () => {
+    expect(await waitingKinds(db)).toEqual(['content']);
+  });
+  await vi.waitFor(
+    async () => {
+      expect(await waitingContent(db)).toEqual([]);
+    },
+    { timeout: 5000 },
+  );
+  // The typing went on throughout.
+  await untilReceived(editor, 5);
+});
+
+test('changes that lost their mark stop waiting while someone else keeps typing', async () => {
+  const { port } = await startServer();
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, 'editor');
+  const db = newDatabase();
+  const writer = await openLive(managerFor(port, tokenOf(owner)), documentId, owner);
+  const editor = await openLive(managerFor(port, tokenOf(other), {}, db), documentId, other);
+  // As when `y-dexie` merges rows: the merged one has no mark.
+  let losesMark = true;
+  db.table<{ received?: 1 }>('$contents.doc_updates').hook('creating', (_key, row) => {
+    if (losesMark) delete row.received;
+  });
+
+  typeSteadily(writer);
+  await vi.waitFor(async () => {
+    expect(await waitingKinds(db)).toEqual(['content']);
+  });
+  losesMark = false;
+
+  await vi.waitFor(
+    async () => {
+      expect(await waitingContent(db)).toEqual([]);
+    },
+    { timeout: 5000 },
+  );
+  await untilReceived(editor, 5);
 });
 
 test('edits made offline stay waiting after the document closes', async () => {

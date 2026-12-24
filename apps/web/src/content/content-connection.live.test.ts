@@ -78,7 +78,8 @@ function connect(
     onOutdated?: (version: number) => void;
     retryDelays?: readonly number[];
     onServerHas?: (onServer: Y.Snapshot) => void;
-    askDelays?: { again: readonly number[]; afterChange: number };
+    stillWaiting?: () => Promise<boolean>;
+    askDelays?: typeof DEFAULT_ASK_DELAYS;
   } = {},
 ): { connection: ContentConnection; doc: Y.Doc } {
   const doc = options.doc ?? new Y.Doc();
@@ -92,6 +93,7 @@ function connect(
     presence: createPresenceHandle({ doc }),
     retryDelays: options.retryDelays ?? [50, 100],
     ...(options.onServerHas === undefined ? {} : { onServerHas: options.onServerHas }),
+    ...(options.stillWaiting === undefined ? {} : { stillWaiting: options.stillWaiting }),
     ...(options.askDelays === undefined ? {} : { askDelays: options.askDelays }),
   });
   cleanups.push(() => {
@@ -626,6 +628,71 @@ test("the server's answer is passed on after a pause in typing", async () => {
   await until(connection, isSettled);
 });
 
+/** Two connected owners' devices: what one types, the other receives. */
+async function receiving(stillWaiting: () => Promise<boolean>) {
+  const port = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const onServerHas = vi.fn<(onServer: Y.Snapshot) => void>();
+  const writer = connect(socketTo(port), documentId, tokenOf(owner));
+  const reader = connect(socketTo(port), documentId, tokenOf(owner), {
+    onServerHas,
+    stillWaiting,
+    askDelays: { ...DEFAULT_ASK_DELAYS, afterChange: 50, afterReceived: 50 },
+  });
+  writer.connection.start();
+  reader.connection.start();
+  await until(writer.connection, isSettled);
+  await until(reader.connection, isSettled);
+  onServerHas.mockClear();
+  let typed = '';
+  /** Types on one device, and waits until the other has it. */
+  const type = async () => {
+    typed = `x${typed}`;
+    writer.doc.getText('t').insert(0, 'x');
+    await vi.waitFor(() => {
+      expect(reader.doc.getText('t').toJSON()).toBe(typed);
+    });
+  };
+  return { reader, onServerHas, type };
+}
+
+test('received changes with nothing left waiting ask the server nothing', async () => {
+  const stillWaiting = vi.fn(() => Promise.resolve(false));
+  const { onServerHas, type } = await receiving(stillWaiting);
+
+  for (const checks of [1, 2, 3]) {
+    await type();
+    await vi.waitFor(() => {
+      expect(stillWaiting).toHaveBeenCalledTimes(checks);
+    });
+  }
+
+  expect(onServerHas).not.toHaveBeenCalled();
+});
+
+test('a received change asks the server while something is still waiting', async () => {
+  const { onServerHas, type } = await receiving(() => Promise.resolve(true));
+  await type();
+  await vi.waitFor(() => {
+    expect(onServerHas).toHaveBeenCalled();
+  });
+});
+
+test('failing to check what is still waiting is logged, and the document still syncs', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  cleanups.push(() => {
+    warn.mockRestore();
+  });
+  const failure = new Error('no database');
+  const { reader, type } = await receiving(() => Promise.reject(failure));
+  await type();
+  await vi.waitFor(() => {
+    expect(warn).toHaveBeenCalledWith(expect.any(String), failure);
+  });
+  await type();
+  expect(isSettled(reader.connection.getState())).toBe(true);
+});
+
 test('asking after a change never hides edits still on their way', async () => {
   const port = await startServer();
   const documentId = await seedDocument(owner.id);
@@ -688,7 +755,7 @@ test('a read-only connection is synced once the server answers', async () => {
   const onServerHas = vi.fn<(onServer: Y.Snapshot) => void>();
   const { connection, doc } = connect(socketTo(port), documentId, tokenOf(other), {
     onServerHas,
-    askDelays: { again: [0], afterChange: 50 },
+    askDelays: { ...DEFAULT_ASK_DELAYS, again: [0], afterChange: 50 },
   });
   doc.getText('t').insert(0, 'refused');
   connection.start();

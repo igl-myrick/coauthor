@@ -4,14 +4,18 @@
 // them. Plain TypeScript; `main.tsx` creates one and wires the session to `pause` and `resume`.
 
 import { CONTENT_SCHEMA_VERSION } from '@coauthor/editor';
-import { contentKey, markUploaded } from '@coauthor/editor/persistence';
+import { contentKey, markUploaded, settleReceived } from '@coauthor/editor/persistence';
 import type { DocumentKind, Uuid } from '@coauthor/shared';
 import type { LocalDatabase } from '@coauthor/sync';
 import { HocuspocusProviderWebsocket, WebSocketStatus } from '@hocuspocus/provider';
 import type * as Y from 'yjs';
 import { openContentSession, type ContentSession } from '../editor/content-session';
 import type { ConnectionState } from './connection-state';
-import { createContentConnection, type ContentConnection } from './content-connection';
+import {
+  createContentConnection,
+  type AskDelays,
+  type ContentConnection,
+} from './content-connection';
 import type { OutdatedStore } from './outdated-store';
 import { createPresenceHandle, PRESENCE_GRACE_MS, type PresenceHandle } from './presence-handle';
 
@@ -144,7 +148,7 @@ export function createContentManager(options: {
   /** How long people who leave stay shown (tests turn it off). */
   presenceGraceMs?: number;
   /** Passed on to every connection (tests shorten them). */
-  askDelays?: { again: readonly number[]; afterChange: number };
+  askDelays?: AskDelays;
   /** Default `navigator.locks`; without either, no open locks are held. */
   locks?: Pick<LockManager, 'request'>;
 }): ContentManager {
@@ -419,6 +423,7 @@ export function createContentManager(options: {
         outdated.report(serverVersion);
       },
       onServerHas,
+      stillWaiting: () => settleReceived(db, contentKey(documentId, kind)),
       ...(presence === undefined ? {} : { presence }),
       ...(retryDelays === undefined ? {} : { retryDelays }),
       ...(askDelays === undefined ? {} : { askDelays }),
