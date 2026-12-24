@@ -8,7 +8,8 @@ import type { LetterRun } from './text-moves';
 
 /**
  * The letters of the content doc a thread is about, as Yjs IDs: a client, a clock and a length
- * for each run of them, in order (spec §7.4). Never rewritten.
+ * for each run of them, in order (spec §7.4). Never rewritten, except by `settleRefusedAnchors`,
+ * for letters the server refused (docs/adr/0006).
  */
 export type Anchor = readonly number[];
 
