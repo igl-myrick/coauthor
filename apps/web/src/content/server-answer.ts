@@ -23,9 +23,10 @@ const SYNC_STEP_2 = 1;
 /**
  * Whether `onServer` has every edit and deletion `doc` has integrated. Yjs keeps an edit whose
  * predecessor is missing apart, as pending, and `encodeStateAsUpdate` includes those. They must not
- * count: they came from the server, which holds them as pending too, so its state vector never
- * reaches them until their author sends the missing edit, and that may never happen. An edit made
- * here is always integrated.
+ * count: they normally came from the server, which holds them as pending too, so its state vector
+ * never reaches them until their author sends the missing edit, and that may never happen. An edit
+ * made here is integrated, unless an earlier one failed to save before the document was reopened;
+ * its saved change then still counts as waiting (`waitingContent`).
  */
 function hasIntegrated(onServer: Y.Snapshot, doc: Y.Doc): boolean {
   const local = Y.snapshot(doc);

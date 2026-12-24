@@ -74,8 +74,9 @@ const BRIDGE = Symbol('persistence bridge');
 /**
  * Saves `doc` under `key` (from `contentKey`) and loads what is stored there into it.
  * `y-dexie` owns the doc it persists, so the caller's doc is bridged to it rather than
- * replaced: `y-dexie` destroying its doc never touches the caller's. The handle detaches by itself when the stored row is deleted (here, in another tab
- * or by a committed transaction) and when the caller's doc is destroyed.
+ * replaced: `y-dexie` destroying its doc never touches the caller's. The handle detaches by
+ * itself when the stored row is deleted (here, in another tab or by a committed transaction)
+ * and when the caller's doc is destroyed.
  */
 export function attachPersistence(db: ContentDatabase, doc: Y.Doc, key: string): PersistenceHandle {
   if (!KEY.test(key)) throw new Error(`Not a content key: ${JSON.stringify(key)}`);
