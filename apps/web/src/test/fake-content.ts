@@ -31,7 +31,7 @@ export function fakeContentManager(db: LocalDatabase): {
   setCommentsState(documentId: Uuid, state: ConnectionState): void;
   /** The document of every `setOnServer` call, in order. */
   onServerCalls: Uuid[];
-  /** `acquire:<id>`, `release:<id>`, `discard:<id>`, `pause`, `resume:<userId>`, `closeAll`, in order. */
+  /** `acquire:<id>`, `release:<id>`, `discard:<id>`, `upload:<id>`, `pause`, `resume:<userId>`, `closeAll`, in order. */
   calls: string[];
 } {
   const entries = new Map<Uuid, Entry>();
@@ -140,6 +140,10 @@ export function fakeContentManager(db: LocalDatabase): {
       const listeners = [...entry.listeners];
       close(documentId, entry);
       for (const listener of listeners) listener();
+    },
+    uploadInBackground(documentId) {
+      calls.push(`upload:${documentId}`);
+      return Promise.resolve({ kind: 'finished', refused: [] });
     },
   };
 
