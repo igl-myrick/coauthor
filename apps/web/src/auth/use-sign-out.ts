@@ -34,7 +34,7 @@ export function useSignOut(userId: Uuid): {
     } catch (error) {
       setMessage(
         error instanceof UnsyncedChangesError
-          ? unsyncedMessage(error.count)
+          ? unsyncedMessage(error.documents.length)
           : "Couldn't sign out. Try again.",
       );
       setPending(false);

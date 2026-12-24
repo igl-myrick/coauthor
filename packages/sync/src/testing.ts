@@ -323,3 +323,9 @@ export async function writeContent(db: LocalDatabase, key: string): Promise<void
   while ((await rows()) <= before) await new Promise((resolve) => setTimeout(resolve, 5));
   await handle.detach();
 }
+
+/** Records everything stored under `key` as on the server. */
+export async function markAllUploaded(db: LocalDatabase, key: string): Promise<void> {
+  const rows = await db.table('$contents.doc_updates').where('k').equals(key).primaryKeys();
+  await db.contentUploads.put({ key, through: Math.max(...(rows as number[])) });
+}

@@ -6,7 +6,14 @@ import { createLocalDatabase, type LocalDatabase } from './database';
 import { createDocument, purgeDocument, renameDocument } from './documents';
 import { leaveDocument, shareDocument } from './grants';
 import type { DocumentRecord } from './records';
-import { seedDocument, seedGrant, seedRejectedChange, signIn, writeContent } from './testing';
+import {
+  markAllUploaded,
+  seedDocument,
+  seedGrant,
+  seedRejectedChange,
+  signIn,
+  writeContent,
+} from './testing';
 import { recordOpened } from './userState';
 
 let db: LocalDatabase;
@@ -28,12 +35,6 @@ const seedOwned = async (): Promise<DocumentRecord> => {
   return doc;
 };
 
-/** Records everything stored under `key` as on the server. */
-const markAllUploaded = async (key: string) => {
-  const rows = await db.table('$contents.doc_updates').where('k').equals(key).primaryKeys();
-  await db.contentUploads.put({ key, through: Math.max(...(rows as number[])) });
-};
-
 const known = (doc: DocumentRecord): DocumentAtRisk => ({
   documentId: doc.id,
   title: doc.title,
@@ -52,7 +53,7 @@ describe('documentsAtRisk', () => {
   it('is empty when the server has everything', async () => {
     const doc = await seedOwned();
     await writeContent(db, doc.id);
-    await markAllUploaded(doc.id);
+    await markAllUploaded(db, doc.id);
 
     expect(await documentsAtRisk(db)).toEqual([]);
   });
@@ -195,7 +196,7 @@ describe('watchDocumentsAtRisk', () => {
       expect(onChange).toHaveBeenLastCalledWith([known(doc)]);
     });
 
-    await markAllUploaded(doc.id);
+    await markAllUploaded(db, doc.id);
 
     await vi.waitFor(() => {
       expect(onChange).toHaveBeenLastCalledWith([]);

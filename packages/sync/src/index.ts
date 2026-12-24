@@ -12,7 +12,12 @@ export {
 export { shareDocument, revokeAccess, leaveDocument, transferOwnership } from './grants';
 export { setStarred, setArchived, recordOpened } from './userState';
 export { dismissRejectedChanges, retryCreate, discardRejectedCreate } from './rejected';
-export { NotSignedInError, DocumentNotFoundError, UnsyncedChangesError } from './errors';
+export {
+  NotSignedInError,
+  DocumentNotFoundError,
+  UnsyncedChangesError,
+  UserChangedError,
+} from './errors';
 export { bindUser, clearLocalData, type BindResult, type ClearOptions } from './session';
 export { documentsAtRisk, watchDocumentsAtRisk, type DocumentAtRisk } from './at-risk';
 export { signedInUserId } from './context';

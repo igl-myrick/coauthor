@@ -107,21 +107,27 @@ test('starting another sign-in clears the last problem', async () => {
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
-test("a refused switch shows on the signed-in user's screen, and can be dismissed", async () => {
-  await bindUser(db, uuidv7());
-  const { signInProblems } = renderApp(db, '/');
-  await screen.findByRole('button', { name: /, Account$/ });
+test.each([
+  [1, '1 document'],
+  [2, '2 documents'],
+])(
+  "a refused switch shows on the signed-in user's screen, and can be dismissed (%i)",
+  async (count, documents) => {
+    await bindUser(db, uuidv7());
+    const { signInProblems } = renderApp(db, '/');
+    await screen.findByRole('button', { name: /, Account$/ });
 
-  act(() => {
-    signInProblems.setState({ problem: { kind: 'unsynced-changes', count: 2 } });
-  });
+    act(() => {
+      signInProblems.setState({ problem: { kind: 'unsynced-changes', count } });
+    });
 
-  expect((await screen.findByRole('alert')).textContent).toContain(
-    "The other account wasn't signed in: 2 changes from the account already on this device haven't synced yet.",
-  );
-  fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
-  expect(screen.queryByRole('alert')).toBeNull();
-});
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      `The other account wasn't signed in: ${documents} from the account already on this device may have changes that haven't uploaded. Sign out of that account first.`,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+  },
+);
 
 const TO_DOCUMENTS = 'Sign in to open your documents.';
 const TO_SHARED = 'Sign in to open the shared document.';
