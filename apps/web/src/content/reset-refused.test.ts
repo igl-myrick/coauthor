@@ -8,11 +8,13 @@ import {
   deleteComment,
   quoteOf,
   readThreads,
+  type Anchor,
 } from '@coauthor/editor/comments';
 import { contentKey, contentStamp, waitingContent } from '@coauthor/editor/persistence';
 import { device, type Device } from '@coauthor/editor/testing';
 import { uuidv7, type DocumentKind, type Uuid } from '@coauthor/shared';
 import { bindUser, type LocalDatabase } from '@coauthor/sync';
+import { HocuspocusProvider } from '@hocuspocus/provider';
 import { afterEach, beforeEach, expect, test, vi, type MockInstance } from 'vitest';
 import * as Y from 'yjs';
 import { openContentSession, type ContentSession } from '../editor/content-session';
@@ -439,10 +441,8 @@ test.each([
   expect(names).toEqual(locked ? [name, name] : []);
 });
 
-test.each([true, false])('threads on refused text are settled first: %s', async (given) => {
-  await db.accessGrants.clear();
-  await putGrant(db, documentId, userId, 'commenter');
-  const { server, ben, session } = await refusedWords();
+/** A comments doc with a thread by this user on "one refused", and its anchor. */
+function commentOnRefused(ben: Device): { comments: Y.Doc; anchor: Anchor } {
   const range = ben.find('one refused');
   const anchor = anchorFor(ben.editor.state, range);
   if (anchor === null) throw new Error('no anchor');
@@ -455,6 +455,14 @@ test.each([true, false])('threads on refused text are settled first: %s', async 
     anchor,
     quote: quoteOf(ben.editor.state.doc, range),
   });
+  return { comments, anchor };
+}
+
+test.each([true, false])('threads on refused text are settled first: %s', async (given) => {
+  await db.accessGrants.clear();
+  await putGrant(db, documentId, userId, 'commenter');
+  const { server, ben, session } = await refusedWords();
+  const { comments, anchor } = commentOnRefused(ben);
   const order: string[] = [];
   comments.on('update', () => order.push('settled'));
   session.onReplaced(() => order.push('replaced'));
@@ -467,6 +475,104 @@ test.each([true, false])('threads on refused text are settled first: %s', async 
   await vi.waitFor(() => {
     expect(order).toEqual(given ? ['settled', 'replaced'] : ['replaced']);
   });
+});
+
+test('a write that fails after threads were settled puts them back', async () => {
+  const { server, ben, session } = await refusedWords();
+  const { comments, anchor } = commentOnRefused(ben);
+  db.refusedEdits.hook('creating', () => {
+    throw new Error('full');
+  });
+  let updates = 0;
+  comments.on('update', () => (updates += 1));
+
+  await expectUnchanged(async () => {
+    expect(await reset(session, server.content, { comments })).toBe('failed');
+  });
+
+  // Settled, and put back.
+  expect(updates).toBe(2);
+  expect(readThreads(comments)[0]?.anchor).toEqual(anchor);
+});
+
+const setRole = async (role: 'editor' | 'viewer') => {
+  await db.accessGrants.clear();
+  await putGrant(db, documentId, userId, role);
+};
+
+test.each<[string, () => Promise<unknown>]>([
+  ['the role is raised', () => setRole('editor')],
+  [
+    'the document goes to Trash',
+    () => db.documents.update(documentId, { deletedAt: '2026-12-02T09:00:00.000Z' }),
+  ],
+])('nothing changes if %s during the fetch', async (_, happen) => {
+  const { server, ben, session } = await refusedWords();
+  const { comments } = commentOnRefused(ben);
+  const touched = vi.fn();
+  comments.on('update', touched);
+  const fetchServer = async () => {
+    await happen();
+    return fetched(server.content);
+  };
+
+  await expectUnchanged(async () => {
+    expect(await reset(session, server.content, { comments, fetchServer })).toBe('failed');
+  });
+
+  expect(touched).not.toHaveBeenCalled();
+  expect(warn).toHaveBeenCalledOnce();
+});
+
+test('an edit saved during the fetch leaves threads alone', async () => {
+  const { server, ben, session } = await refusedWords();
+  const { comments } = commentOnRefused(ben);
+  const touched = vi.fn();
+  comments.on('update', touched);
+  const fetchServer = async () => {
+    type(ben, 'refused', ' later');
+    await save(ben.content, session);
+    return fetched(server.content);
+  };
+
+  expect(await reset(session, server.content, { comments, fetchServer })).toBe('failed');
+
+  expect(touched).not.toHaveBeenCalled();
+});
+
+test('an edit made during the fetch that cannot be saved stops the reset', async () => {
+  const { server, session } = await refusedWords();
+  const fetchServer = () => {
+    vi.spyOn(db.table('$contents.doc_updates'), 'add').mockReturnValue(
+      Promise.reject(new Error('full')) as never,
+    );
+    // As the editor makes it: in the doc itself.
+    session.doc.getXmlFragment(CONTENT_FIELD).push([new Y.XmlElement('paragraph')]);
+    return Promise.resolve(fetched(server.content));
+  };
+
+  expect(await reset(session, server.content, { fetchServer })).toBe('failed');
+
+  expect((await contentStamp(db, documentId)).replacement).toBe(0);
+  expect(await db.refusedEdits.count()).toBe(0);
+  expect(session.doc.isDestroyed).toBe(false);
+});
+
+test("others' typing that arrives after the server's version doesn't stop the reset", async () => {
+  const { server, session } = await refusedWords();
+  // Only its class says that a change came from the server.
+  const provider = Object.create(HocuspocusProvider.prototype) as HocuspocusProvider;
+  const fetchServer = () => {
+    const doc = fetched(server.content);
+    type(server, 'one', ' since');
+    Y.applyUpdate(session.doc, Y.encodeStateAsUpdate(server.content), provider);
+    expect(shown(session.doc)).toContain('since');
+    return Promise.resolve(doc);
+  };
+
+  expect(await reset(session, server.content, { fetchServer })).toBe('reset');
+
+  expect(await db.refusedEdits.count()).toBe(1);
 });
 
 test('leaves none of the docs it made open', async () => {

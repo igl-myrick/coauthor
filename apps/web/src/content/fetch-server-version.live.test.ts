@@ -51,8 +51,11 @@ async function startServer(): Promise<{ server: CollabServer; port: number }> {
 }
 
 /** A socket that is up, and the providers attached to it. */
-async function socketTo(port: number, schemaVersion: number = CONTENT_SCHEMA_VERSION) {
-  const providers = new Map<string, HocuspocusProvider>();
+async function socketTo(
+  port: number,
+  schemaVersion: number = CONTENT_SCHEMA_VERSION,
+  providers = new Map<string, HocuspocusProvider>(),
+) {
   const socket = new HocuspocusProviderWebsocket({
     url: `ws://127.0.0.1:${port}?schemaVersion=${schemaVersion}`,
     providerMap: providers,
@@ -68,17 +71,22 @@ async function socketTo(port: number, schemaVersion: number = CONTENT_SCHEMA_VER
 
 const tokenOf = (user: User) => () => Promise.resolve(user.token);
 
-/** A document whose `kind` says "hello" on the server, and which `other` has `role` on. */
+function docSaying(text: string): Y.Doc {
+  const doc = new Y.Doc();
+  doc.getText('t').insert(0, text);
+  return doc;
+}
+
+/** A document whose `kind` has `doc` on the server, and which `other` has `role` on. */
 async function documentSaying(
   port: number,
   kind: DocumentKind,
   role: 'viewer' | 'commenter' | 'editor' | null,
+  doc = docSaying('hello'),
 ): Promise<string> {
   const documentId = await seedDocument(owner.id);
   if (role !== null) await seedGrant(documentId, other.id, role);
   const { socket } = await socketTo(port);
-  const doc = new Y.Doc();
-  doc.getText('t').insert(0, 'hello');
   const connection = createContentConnection({
     documentId,
     kind,
@@ -174,6 +182,53 @@ test.each(['content', 'comments'] as const)(
     for (const answer of syncs.filter(([step]) => step !== 0)) expect(answer).toEqual([1, 2, 0, 0]);
   },
 );
+
+test('null when what the server sent could not be applied', async () => {
+  const { port } = await startServer();
+  const documentId = await documentSaying(port, 'content', 'viewer');
+  // The provider logs the error and goes on as if it had the content.
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+  cleanups.push(() => {
+    logged.mockRestore();
+  });
+  class FailingToApply extends Map<string, HocuspocusProvider> {
+    override set(key: string, provider: HocuspocusProvider) {
+      provider.document.on('beforeTransaction', () => {
+        throw new Error('cannot apply');
+      });
+      return super.set(key, provider);
+    }
+  }
+  const { socket, providers } = await socketTo(port, CONTENT_SCHEMA_VERSION, new FailingToApply());
+
+  expect(await fetchAs(other, documentId, socket)).toBeNull();
+
+  expect(logged).toHaveBeenCalled();
+  expect(providers.size).toBe(0);
+});
+
+test('edits the server only holds as pending do not stand in the way', async () => {
+  const { port } = await startServer();
+  // Someone's third word and a deletion in it, without the second word they build on.
+  const writer = docSaying('hello');
+  const doc = new Y.Doc();
+  Y.applyUpdate(doc, Y.encodeStateAsUpdate(writer));
+  writer.getText('t').insert(5, ' second');
+  const second = Y.encodeStateVector(writer);
+  writer.getText('t').insert(12, ' third');
+  writer.getText('t').delete(13, 2);
+  Y.applyUpdate(doc, Y.encodeStateAsUpdate(writer, second));
+  expect(doc.store.pendingStructs).not.toBeNull();
+  const documentId = await documentSaying(port, 'content', 'viewer', doc);
+  const { socket } = await socketTo(port);
+
+  const fetched = await fetchAs(other, documentId, socket);
+
+  expect(fetched?.getText('t').toJSON()).toBe('hello');
+  expect(fetched?.store.pendingStructs).not.toBeNull();
+  expect(fetched?.store.pendingDs).not.toBeNull();
+  fetched?.destroy();
+});
 
 test('it shares the socket with the open document', async () => {
   const { port } = await startServer();

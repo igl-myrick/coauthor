@@ -9,6 +9,7 @@ import {
   deleteComment,
   editComment,
   readThreads,
+  restoreAnchors,
   sameComments,
   settleRefusedAnchors,
 } from './comments';
@@ -36,8 +37,10 @@ function start(content: string): { server: Device; ben: Device } {
 }
 
 /** Settles Ben's threads. The helper comments as 'ana', so that is who he is here. */
-const settle = (ben: Device, server: Device, userId = 'ana') =>
+const settleAll = (ben: Device, server: Device, userId = 'ana') =>
   settleRefusedAnchors(ben.comments, ben.content, server.content, userId);
+/** How many it settled. */
+const settle = (...args: Parameters<typeof settleAll>) => settleAll(...args).length;
 
 const anchorOf = (on: Device, threadId = 'thread') =>
   readThreads(on.comments).find(({ id }) => id === threadId)?.anchor;
@@ -176,6 +179,41 @@ describe('settleRefusedAnchors', () => {
     send('comments', ben, server);
     // From the first letter to the last: the runs left out are in the middle.
     expect(server.shows()).toBe('a'.repeat(600));
+  });
+});
+
+describe('restoreAnchors', () => {
+  test('puts back every anchor that was settled, in one transaction', () => {
+    const { server, ben } = start('<p>one</p>');
+    type(ben, 'one', ' new words');
+    ben.comment('one new');
+    ben.comment('words', 'other');
+    const before = [anchorOf(ben), anchorOf(ben, 'other')];
+    const settled = settleAll(ben, server);
+    expect([anchorOf(ben), anchorOf(ben, 'other')]).not.toEqual(before);
+    let updates = 0;
+    ben.comments.on('update', () => (updates += 1));
+
+    restoreAnchors(ben.comments, settled);
+
+    expect([anchorOf(ben), anchorOf(ben, 'other')]).toEqual(before);
+    expect(updates).toBe(1);
+  });
+
+  test('leaves an anchor changed since, and a thread that is gone', () => {
+    const { server, ben } = start('<p>one</p>');
+    type(ben, 'one', ' new words');
+    ben.comment('new');
+    ben.comment('words', 'gone');
+    const settled = settleAll(ben, server);
+    const threads = ben.comments.getMap('threads');
+    (threads.get('thread') as Y.Map<unknown>).set('anchor', [1, 0, 1]);
+    threads.delete('gone');
+
+    restoreAnchors(ben.comments, settled);
+
+    expect(anchorOf(ben)).toEqual([1, 0, 1]);
+    expect(threads.has('gone')).toBe(false);
   });
 });
 

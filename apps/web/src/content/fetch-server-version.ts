@@ -5,13 +5,14 @@ import type { DocumentKind, Uuid } from '@coauthor/shared';
 import type { HocuspocusProviderWebsocket } from '@hocuspocus/provider';
 import * as Y from 'yjs';
 import { createContentConnection } from './content-connection';
+import { hasAllOfServer } from './server-answer';
 
 export const DEFAULT_FETCH_TIMEOUT_MS = 60_000;
 
 /**
  * The server's version of a doc, over a read-only connection of its own, or null if it couldn't be
- * had: the user may write it, was refused, or has no session, or the connection dropped or took too
- * long. Nobody sees the user there, and it sends the server no content. The caller destroys the doc.
+ * had in full: the user may write it, was refused, or has no session, the connection dropped or took
+ * too long, or what it sent couldn't be applied. Nobody sees the user there, and it sends the server no content. The caller destroys the doc.
  */
 export function fetchServerVersion(options: {
   documentId: Uuid;
@@ -24,6 +25,7 @@ export function fetchServerVersion(options: {
   const { documentId, kind, socket, getToken, onOutdated } = options;
   return new Promise((resolve) => {
     const doc = new Y.Doc();
+    let onServer: Y.Snapshot | null = null;
     const connection = createContentConnection({
       documentId,
       kind,
@@ -36,6 +38,9 @@ export function fetchServerVersion(options: {
         return token;
       },
       onOutdated,
+      onServerHas: (has) => {
+        onServer = has;
+      },
     });
     const timer = setTimeout(() => {
       finish(null);
@@ -57,8 +62,11 @@ export function fetchServerVersion(options: {
         case 'connected':
           // A server that takes edits has refused none.
           if (!state.readOnly) finish(null);
-          // Its answer is in the doc by now, all of it.
-          else if (state.synced) finish(doc);
+          // Its answer should be in the doc by now. But an error while applying it is only logged,
+          // and what is missing then would be missing from the document.
+          else if (state.synced) {
+            finish(onServer !== null && hasAllOfServer(doc, onServer) ? doc : null);
+          }
           return;
         case 'offline':
         case 'paused':

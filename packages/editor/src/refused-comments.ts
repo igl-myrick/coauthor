@@ -31,20 +31,23 @@ function commentIds(comments: Y.Doc): Set<unknown> {
   return ids;
 }
 
+/** What `settleRefusedAnchors` did to a thread, for `restoreAnchors`. */
+export type SettledAnchor = { threadId: string; before: Anchor; after: Anchor };
+
 /**
  * Points this person's threads away from letters the server refused, which would leave them
  * waiting everywhere forever: at the letters those were copied from, or, when no letter is left,
  * at something that isn't text, so that they read as detached. The one place an anchor is
- * rewritten (docs/adr/0006). `local` and `server` are content docs. Gives how many threads changed.
+ * rewritten (docs/adr/0006). `local` and `server` are content docs. Gives the threads it changed.
  */
 export function settleRefusedAnchors(
   comments: Y.Doc,
   local: Y.Doc,
   server: Y.Doc,
   userId: string,
-): number {
+): SettledAnchor[] {
   const moves = new TextMoves(local);
-  let settled = 0;
+  const settled: SettledAnchor[] = [];
   comments.transact(() => {
     for (const thread of readThreads(comments)) {
       if (thread.createdBy !== userId) continue;
@@ -52,11 +55,27 @@ export function settleRefusedAnchors(
       const stored = threadsMap(comments).get(thread.id);
       if (anchor === null || !(stored instanceof Y.Map)) continue;
       stored.set('anchor', anchor);
-      settled += 1;
+      settled.push({ threadId: thread.id, before: thread.anchor, after: anchor });
     }
   });
   moves.destroy();
   return settled;
+}
+
+/**
+ * Undoes `settleRefusedAnchors`, for a reset that failed after it: the text is still in the
+ * document, and its threads belong on it. Leaves an anchor that was changed since.
+ */
+export function restoreAnchors(comments: Y.Doc, settled: readonly SettledAnchor[]): void {
+  comments.transact(() => {
+    for (const { threadId, before, after } of settled) {
+      const stored = threadsMap(comments).get(threadId);
+      if (!(stored instanceof Y.Map)) continue;
+      if (JSON.stringify(stored.get('anchor')) === JSON.stringify(after)) {
+        stored.set('anchor', before);
+      }
+    }
+  });
 }
 
 /** The thread's anchor without letters the server lacks; null to leave it as it is. */
