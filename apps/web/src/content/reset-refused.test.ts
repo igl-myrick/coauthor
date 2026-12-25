@@ -1,0 +1,419 @@
+// One reset of a doc whose edits the server refused (refused edits design, §2).
+import 'fake-indexeddb/auto';
+import { CONTENT_FIELD, decodeCopy } from '@coauthor/editor';
+import {
+  addReply,
+  anchorFor,
+  createThread,
+  deleteComment,
+  quoteOf,
+  readThreads,
+} from '@coauthor/editor/comments';
+import { contentKey, contentStamp, waitingContent } from '@coauthor/editor/persistence';
+import { device, type Device } from '@coauthor/editor/testing';
+import { uuidv7, type DocumentKind, type Uuid } from '@coauthor/shared';
+import { bindUser, type LocalDatabase } from '@coauthor/sync';
+import { afterEach, beforeEach, expect, test, vi, type MockInstance } from 'vitest';
+import * as Y from 'yjs';
+import { openContentSession, type ContentSession } from '../editor/content-session';
+import { testDatabase } from '../test/render-app';
+import { putDocument, putGrant } from '../test/seed';
+import { resetRefused } from './reset-refused';
+
+let db: LocalDatabase;
+let userId: Uuid;
+let documentId: Uuid;
+let warn: MockInstance<typeof console.warn>;
+const cleanups: (() => void)[] = [];
+
+beforeEach(async () => {
+  db = testDatabase();
+  userId = uuidv7();
+  await bindUser(db, userId);
+  documentId = (await putDocument(db)).id;
+  await putGrant(db, documentId, userId, 'viewer');
+  warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+});
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) cleanup();
+  vi.restoreAllMocks();
+  await db.delete();
+});
+
+/** An editor of its own, to write with. */
+function editing(content?: string): Device {
+  const opened = device(content === undefined ? {} : { content });
+  cleanups.push(() => {
+    opened.destroy();
+  });
+  return opened;
+}
+
+const send = (from: Y.Doc, to: Y.Doc) => {
+  Y.applyUpdate(to, Y.encodeStateAsUpdate(from, Y.encodeStateVector(to)));
+};
+
+const type = (on: Device, after: string, text: string) =>
+  on.editor.commands.insertContentAt(on.find(after).to, text);
+
+async function open(kind: DocumentKind = 'content', on = db): Promise<ContentSession> {
+  const session = openContentSession(on, documentId, kind);
+  cleanups.push(() => {
+    session.close();
+  });
+  await session.loaded;
+  return session;
+}
+
+/** Puts what `from` has in the session, and resolves once it is saved. */
+async function save(from: Y.Doc, session: ContentSession, kind: DocumentKind = 'content') {
+  const stamp = () => contentStamp(db, contentKey(documentId, kind));
+  const before = await stamp();
+  send(from, session.doc);
+  await vi.waitFor(async () => {
+    expect((await stamp()).lastOwn).toBeGreaterThan(before.lastOwn);
+  });
+}
+
+/** "one" on the server, and this device's editor and session with it and what `edit` does. */
+async function withEdit(edit: (ben: Device) => unknown) {
+  const server = editing('<p>one</p>');
+  const ben = editing();
+  send(server.content, ben.content);
+  edit(ben);
+  const session = await open();
+  await save(ben.content, session);
+  return { server, ben, session };
+}
+
+const refusedWords = () => withEdit((ben) => type(ben, 'one', ' refused'));
+
+/** What a fetch gives: a doc of the caller's own. */
+function fetched(server: Y.Doc): Y.Doc {
+  const doc = new Y.Doc();
+  send(server, doc);
+  return doc;
+}
+
+const shown = (doc: Y.Doc) => doc.getXmlFragment(CONTENT_FIELD).toJSON();
+
+/** The content stored now, as a doc opened now shows it. */
+async function stored(): Promise<string> {
+  const session = await open();
+  const content = shown(session.doc);
+  session.close();
+  return content;
+}
+
+type Options = Parameters<typeof resetRefused>[0];
+
+function reset(
+  session: ContentSession,
+  server: Y.Doc,
+  options: Partial<Options> = {},
+): ReturnType<typeof resetRefused> {
+  return resetRefused({
+    db,
+    userId,
+    documentId,
+    kind: 'content',
+    session,
+    comments: null,
+    isOutdated: () => false,
+    fetchServer: () => Promise.resolve(fetched(server)),
+    ...options,
+  });
+}
+
+/** Runs `work` and expects the stored content and the records to be as they were. */
+async function expectUnchanged(work: () => Promise<void>): Promise<void> {
+  const before = { content: await stored(), stamp: await contentStamp(db, documentId) };
+  await work();
+  expect({ content: await stored(), stamp: await contentStamp(db, documentId) }).toEqual(before);
+  expect(await db.refusedEdits.count()).toBe(0);
+}
+
+test('sets content edits aside and resets', async () => {
+  const { server, session } = await refusedWords();
+  type(server, 'one', ' since');
+  const replaced = vi.fn();
+  session.onReplaced(replaced);
+
+  expect(await reset(session, server.content)).toBe('reset');
+
+  expect(await stored()).toBe(shown(server.content));
+  expect(await waitingContent(db)).toEqual([]);
+  await vi.waitFor(() => {
+    expect(replaced).toHaveBeenCalledOnce();
+  });
+  const records = await db.refusedEdits.toArray();
+  expect(records).toMatchObject([{ documentId, kind: 'content', role: 'viewer', comments: 0 }]);
+  const copy = shown(decodeCopy(records[0]?.copy ?? new Uint8Array()));
+  expect(copy).toContain('refused');
+  expect(copy).toContain('since');
+  expect(warn).not.toHaveBeenCalled();
+});
+
+test('typed and undone leaves no notice', async () => {
+  const { server, session } = await withEdit((ben) => {
+    type(ben, 'one', ' refused');
+    ben.editor.commands.deleteRange(ben.find(' refused'));
+  });
+
+  expect(await reset(session, server.content)).toBe('reset');
+
+  expect(await db.refusedEdits.count()).toBe(0);
+  expect((await contentStamp(db, documentId)).replacement).toBe(1);
+  expect(await waitingContent(db)).toEqual([]);
+});
+
+test('bold alone is kept', async () => {
+  const { server, session } = await withEdit((ben) =>
+    ben.editor.chain().setTextSelection(ben.find('one')).setBold().run(),
+  );
+
+  expect(await reset(session, server.content)).toBe('reset');
+
+  expect(await db.refusedEdits.count()).toBe(1);
+  expect(await stored()).toBe(shown(server.content));
+});
+
+/** A thread by this user on nothing in particular. */
+const thread = (on: Y.Doc, id: string) =>
+  createThread(on, {
+    id,
+    commentId: `${id}-first`,
+    authorId: userId,
+    body: 'Hello',
+    anchor: [1, 0, 1],
+    quote: 'a',
+  });
+
+test('refused comments are counted', async () => {
+  const server = new Y.Doc();
+  thread(server, 'old');
+  const local = fetched(server);
+  thread(local, 'new');
+  addReply(local, 'old', { id: 'reply', authorId: userId, body: 'Second' });
+  const session = await open('comments');
+  await save(local, session, 'comments');
+
+  // Being outdated is about the content alone.
+  const outcome = await reset(session, server, { kind: 'comments', isOutdated: () => true });
+
+  expect(outcome).toBe('reset');
+  expect(await db.refusedEdits.toArray()).toMatchObject([
+    { documentId, kind: 'comments', comments: 2, copy: null },
+  ]);
+  const reopened = await open('comments');
+  expect(readThreads(reopened.doc)).toEqual(readThreads(server));
+});
+
+test('comments that show the same leave no notice', async () => {
+  const server = new Y.Doc();
+  const local = new Y.Doc();
+  thread(local, 'new');
+  deleteComment(local, 'new', 'new-first');
+  const session = await open('comments');
+  await save(local, session, 'comments');
+
+  expect(await reset(session, server, { kind: 'comments' })).toBe('reset');
+
+  expect(await db.refusedEdits.count()).toBe(0);
+});
+
+test('an outdated app never resets', async () => {
+  const { server, session } = await refusedWords();
+  const fetchServer = vi.fn(() => Promise.resolve(fetched(server.content)));
+
+  await expectUnchanged(async () => {
+    expect(await reset(session, server.content, { isOutdated: () => true, fetchServer })).toBe(
+      'not-now',
+    );
+  });
+  expect(fetchServer).not.toHaveBeenCalled();
+});
+
+test('outdated learned during the fetch', async () => {
+  const { server, session } = await refusedWords();
+  let outdated = false;
+  const fetchServer = () => {
+    outdated = true;
+    return Promise.resolve(fetched(server.content));
+  };
+
+  await expectUnchanged(async () => {
+    expect(await reset(session, server.content, { isOutdated: () => outdated, fetchServer })).toBe(
+      'not-now',
+    );
+  });
+});
+
+test.each(['editor', 'owner'] as const)(
+  'a role that can still write never resets: %s',
+  async (role) => {
+    const { server, session } = await refusedWords();
+    await db.accessGrants.clear();
+    await putGrant(db, documentId, userId, role);
+    const fetchServer = vi.fn(() => Promise.resolve(fetched(server.content)));
+
+    await expectUnchanged(async () => {
+      expect(await reset(session, server.content, { fetchServer })).toBe('not-now');
+    });
+    expect(fetchServer).not.toHaveBeenCalled();
+  },
+);
+
+test('nothing the server lacks', async () => {
+  const { server, ben, session } = await refusedWords();
+  send(ben.content, server.content);
+  type(server, 'refused', ' since');
+
+  await expectUnchanged(async () => {
+    expect(await reset(session, server.content)).toBe('not-now');
+  });
+});
+
+test('no server version', async () => {
+  const { server, session } = await refusedWords();
+
+  await expectUnchanged(async () => {
+    expect(await reset(session, server.content, { fetchServer: () => Promise.resolve(null) })).toBe(
+      'failed',
+    );
+  });
+});
+
+test('a failed fetch', async () => {
+  const { server, session } = await refusedWords();
+
+  await expectUnchanged(async () => {
+    expect(
+      await reset(session, server.content, { fetchServer: () => Promise.reject(new Error('no')) }),
+    ).toBe('failed');
+  });
+  expect(warn).toHaveBeenCalledOnce();
+});
+
+test('a failed write', async () => {
+  const { server, session } = await refusedWords();
+  db.refusedEdits.hook('creating', () => {
+    throw new Error('full');
+  });
+
+  await expectUnchanged(async () => {
+    expect(await reset(session, server.content)).toBe('failed');
+  });
+  expect(warn).toHaveBeenCalledOnce();
+});
+
+test("content this app can't read", async () => {
+  const { server, session } = await refusedWords();
+  const local = fetched(session.doc);
+  local.getXmlFragment(CONTENT_FIELD).push([new Y.XmlElement('futureBlock')]);
+  await save(local, session);
+
+  await expectUnchanged(async () => {
+    expect(await reset(session, server.content)).toBe('not-now');
+  });
+});
+
+test('an edit saved during the fetch', async () => {
+  const { server, ben, session } = await refusedWords();
+  const fetchServer = async () => {
+    type(ben, 'refused', ' later');
+    await save(ben.content, session);
+    return fetched(server.content);
+  };
+
+  expect(await reset(session, server.content, { fetchServer })).toBe('failed');
+
+  expect(await stored()).toContain('refused later');
+  expect(await db.refusedEdits.count()).toBe(0);
+  expect(warn).toHaveBeenCalledOnce();
+});
+
+/** Exclusive Web Locks: one request after another, whatever their names. */
+function queueLocks() {
+  const names: string[] = [];
+  let last: Promise<unknown> = Promise.resolve();
+  const request = (name: string, callback: () => Promise<unknown>) => {
+    names.push(name);
+    last = last.then(callback);
+    return last;
+  };
+  return { names, locks: { request } as Pick<LockManager, 'request'> };
+}
+
+test.each([
+  ['with Web Locks', true, 'not-now'],
+  ['without', false, 'failed'],
+] as const)('two at once, %s', async (_, locked, second) => {
+  const { server, session } = await refusedWords();
+  const otherDb = testDatabase(db.name);
+  cleanups.push(() => {
+    otherDb.close();
+  });
+  const otherSession = await open('content', otherDb);
+  expect(shown(otherSession.doc)).toBe(shown(session.doc));
+  const { names, locks } = queueLocks();
+  const options = locked ? { locks } : {};
+
+  const outcomes = await Promise.all([
+    reset(session, server.content, options),
+    reset(otherSession, server.content, { ...options, db: otherDb }),
+  ]);
+
+  expect([...outcomes].sort()).toEqual(['reset', second].sort());
+  expect(await db.refusedEdits.count()).toBe(1);
+  expect((await contentStamp(db, documentId)).replacement).toBe(1);
+  const name = `coauthor-reset:${db.name}:${documentId}:content`;
+  expect(names).toEqual(locked ? [name, name] : []);
+});
+
+test.each([true, false])('threads on refused text are settled first: %s', async (given) => {
+  await db.accessGrants.clear();
+  await putGrant(db, documentId, userId, 'commenter');
+  const { server, ben, session } = await refusedWords();
+  const range = ben.find('one refused');
+  const anchor = anchorFor(ben.editor.state, range);
+  if (anchor === null) throw new Error('no anchor');
+  const comments = new Y.Doc();
+  createThread(comments, {
+    id: 'thread',
+    commentId: 'first',
+    authorId: userId,
+    body: 'About this',
+    anchor,
+    quote: quoteOf(ben.editor.state.doc, range),
+  });
+  const order: string[] = [];
+  comments.on('update', () => order.push('settled'));
+  session.onReplaced(() => order.push('replaced'));
+
+  const outcome = await reset(session, server.content, { comments: given ? comments : null });
+
+  expect(outcome).toBe('reset');
+  const kept = anchorFor(server.editor.state, server.find('one'));
+  expect(readThreads(comments)[0]?.anchor).toEqual(given ? kept : anchor);
+  await vi.waitFor(() => {
+    expect(order).toEqual(given ? ['settled', 'replaced'] : ['replaced']);
+  });
+});
+
+test('leaves none of the docs it made open', async () => {
+  const { server, session } = await refusedWords();
+  const docs: Y.Doc[] = [];
+  const fetchServer = () => {
+    const doc = fetched(server.content);
+    docs.push(doc);
+    return Promise.resolve(doc);
+  };
+
+  await reset(session, server.content, { isOutdated: () => docs.length > 0, fetchServer });
+  await reset(session, server.content, { fetchServer });
+
+  expect(docs.map((doc) => doc.isDestroyed)).toEqual([true, true]);
+  expect(session.doc.isDestroyed).toBe(false);
+});

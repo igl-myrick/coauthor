@@ -28,7 +28,7 @@ const SYNC_STEP_2 = 1;
  * made here is integrated, unless an earlier one failed to save before the document was reopened;
  * its saved change then still counts as waiting (`waitingContent`).
  */
-function hasIntegrated(onServer: Y.Snapshot, doc: Y.Doc): boolean {
+export function hasIntegrated(onServer: Y.Snapshot, doc: Y.Doc): boolean {
   const local = Y.snapshot(doc);
   for (const [client, clock] of local.sv) {
     if ((onServer.sv.get(client) ?? 0) < clock) return false;

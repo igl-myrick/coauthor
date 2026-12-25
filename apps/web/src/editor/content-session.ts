@@ -19,6 +19,13 @@ export type ContentSession = {
   readonly saveFailed: boolean;
   /** Calls `listener` on each failed save; returns an unsubscribe. For useSyncExternalStore. */
   onSaveFailed(listener: () => void): () => void;
+  /** Which replacement of the stored content `doc` holds (`contentStamp`); 0 before it loads. */
+  readonly replacement: number;
+  /**
+   * Calls `listener` when the stored content is replaced, here or in another tab; returns an
+   * unsubscribe. `doc` still holds the old content, and is no longer saved: open a new session.
+   */
+  onReplaced(listener: () => void): () => void;
   /** Detaches persistence, then destroys the doc. Idempotent. */
   close(): void;
 };
@@ -48,6 +55,10 @@ export function openContentSession(
         listener();
       });
     },
+    get replacement() {
+      return persistence.replacement;
+    },
+    onReplaced: (listener) => persistence.onReplaced(listener),
     close() {
       if (closed) return;
       closed = true;
