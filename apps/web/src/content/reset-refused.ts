@@ -7,7 +7,7 @@ import {
   sameComments,
   settleRefusedAnchors,
 } from '@coauthor/editor/comments';
-import { contentKey, contentStamp } from '@coauthor/editor/persistence';
+import { contentKey, storedContent } from '@coauthor/editor/persistence';
 import type { DocumentKind, Uuid } from '@coauthor/shared';
 import { loweredRole, resetToServer, type LocalDatabase } from '@coauthor/sync';
 import * as Y from 'yjs';
@@ -53,15 +53,17 @@ async function resetOnce(options: ResetOptions): Promise<ResetOutcome> {
   const isOutdated = () => kind === 'content' && options.isOutdated();
 
   if ((await loweredRole(db, userId, documentId, kind)) === null || isOutdated()) return 'not-now';
-  // Before the edits are read, so that one saved after that stops the reset.
-  const since = await contentStamp(db, contentKey(documentId, kind));
+  const { update: stored, ...since } = await storedContent(db, contentKey(documentId, kind));
   // Another tab has reset it, and this session is about to close.
   if (since.replacement !== session.replacement) return 'not-now';
 
+  // What is stored may have edits from another tab that haven't reached this doc, and the doc may
+  // have edits that aren't saved yet. One saved from now on changes the stamp, which stops the reset.
   const local = copyOf(session.doc);
   let server: Y.Doc | null = null;
   let merged: Y.Doc | null = null;
   try {
+    if (stored !== null) Y.applyUpdate(local, stored);
     server = await fetchServer();
     if (server === null) return 'failed';
     if (isOutdated()) return 'not-now';

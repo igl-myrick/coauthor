@@ -16,6 +16,7 @@ import {
   replaceContent,
   saveContent,
   settleReceived,
+  storedContent,
   waitingContent,
   type ContentRow,
   type ContentUploadRow,
@@ -1035,6 +1036,60 @@ describe('replacing', () => {
 
     expect(await waitingContent(db)).toEqual([]);
     expect(await contentStamp(db, id)).toEqual({ replacement: 1, lastOwn: 0 });
+  });
+
+  describe('storedContent', () => {
+    /** What it reads: the text, and the stamp. */
+    const readStored = async () => {
+      const { update, ...stamp } = await storedContent(db, id);
+      const doc = new Y.Doc();
+      if (update !== null) Y.applyUpdate(doc, update);
+      return { text: text(doc), stamp };
+    };
+
+    it('gives every saved edit, with the stamp', async () => {
+      await write(id, 'not ');
+      await write(`${id}:comments`, 'a comment');
+
+      expect(await updateRowsFor(id)).toBe(2);
+      expect(await readStored()).toEqual({
+        text: 'not refused',
+        stamp: await contentStamp(db, id),
+      });
+    });
+
+    it('gives the same text after a compression', async () => {
+      await write(id, 'not ');
+      await compressYDocs(db);
+
+      expect(await updateRowsFor(id)).toBe(1);
+      expect(await readStored()).toEqual({
+        text: 'not refused',
+        stamp: await contentStamp(db, id),
+      });
+    });
+
+    it('gives only the replacement after one, and what is saved since', async () => {
+      await replaceContent(db, id, server);
+      expect(await readStored()).toEqual({
+        text: 'server',
+        stamp: { replacement: 1, lastOwn: 0 },
+      });
+
+      await write(id, 'new ');
+      expect(await readStored()).toEqual({
+        text: 'new server',
+        stamp: await contentStamp(db, id),
+      });
+    });
+
+    it('gives nothing where nothing is stored', async () => {
+      expect(await storedContent(db, crypto.randomUUID())).toEqual({
+        replacement: 0,
+        lastOwn: 0,
+        update: null,
+      });
+    });
   });
 
   it('counts up', async () => {

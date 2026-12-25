@@ -334,6 +334,73 @@ test('an edit saved during the fetch', async () => {
   expect(warn).toHaveBeenCalledOnce();
 });
 
+/** The session as it is before what another tab saved reaches its doc: it only has `doc`. */
+function behind(session: ContentSession, doc: Y.Doc): ContentSession {
+  cleanups.push(() => {
+    doc.destroy();
+  });
+  return { ...session, doc };
+}
+
+test("an edit another tab saved is set aside, with this one's own", async () => {
+  const { server, session } = await refusedWords();
+  const own = editing();
+  send(server.content, own.content);
+  type(own, 'one', ' unsaved');
+
+  expect(await reset(behind(session, own.content), server.content)).toBe('reset');
+
+  const [record] = await db.refusedEdits.toArray();
+  const copy = shown(decodeCopy(record?.copy ?? new Uint8Array()));
+  expect(copy).toContain('refused');
+  expect(copy).toContain('unsaved');
+  expect(await stored()).toBe(shown(server.content));
+});
+
+test('a comment another tab saved is counted', async () => {
+  const server = new Y.Doc();
+  thread(server, 'old');
+  const local = fetched(server);
+  thread(local, 'new');
+  const session = await open('comments');
+  await save(local, session, 'comments');
+
+  const outcome = await reset(behind(session, fetched(server)), server, { kind: 'comments' });
+
+  expect(outcome).toBe('reset');
+  expect(await db.refusedEdits.toArray()).toMatchObject([{ kind: 'comments', comments: 1 }]);
+});
+
+test('an edit not saved yet when the reset starts stops it once it is', async () => {
+  const { server, ben, session } = await refusedWords();
+  type(ben, 'refused', ' later');
+  // In the doc now, and saved only once the reset has read what is stored.
+  let letSave = () => {};
+  const maySave = new Promise<void>((resolve) => (letSave = resolve));
+  const rows = db.table('$contents.doc_updates');
+  const add = rows.add.bind(rows);
+  const held = vi
+    .spyOn(rows, 'add')
+    .mockImplementation(((row: unknown) => maySave.then(() => add(row))) as never);
+  send(ben.content, session.doc);
+  expect(held).toHaveBeenCalledOnce();
+  const before = await contentStamp(db, documentId);
+  const fetchServer = async () => {
+    letSave();
+    await vi.waitFor(async () => {
+      expect((await contentStamp(db, documentId)).lastOwn).toBeGreaterThan(before.lastOwn);
+    });
+    return fetched(server.content);
+  };
+
+  expect(await reset(session, server.content, { fetchServer })).toBe('failed');
+  expect(await stored()).toContain('refused later');
+  // The next try takes it along.
+  expect(await reset(session, server.content)).toBe('reset');
+  const [record] = await db.refusedEdits.toArray();
+  expect(shown(decodeCopy(record?.copy ?? new Uint8Array()))).toContain('refused later');
+});
+
 /** Exclusive Web Locks: one request after another, whatever their names. */
 function queueLocks() {
   const names: string[] = [];

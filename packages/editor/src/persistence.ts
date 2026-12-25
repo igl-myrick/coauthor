@@ -420,10 +420,44 @@ export function contentStamp(
   db: ContentDatabase,
   key: string,
 ): Promise<{ replacement: number; lastOwn: number }> {
-  return inContentTransaction(db, async () => ({
+  return inContentTransaction(db, () => readStamp(db, key), 'r');
+}
+
+async function readStamp(
+  db: ContentDatabase,
+  key: string,
+): Promise<{ replacement: number; lastOwn: number }> {
+  return {
     replacement: (await db.contents.get(key))?.replacement ?? 0,
     lastOwn: (await lastWaitingRow(db, key)) ?? 0,
-  }));
+  };
+}
+
+/**
+ * What is stored under `key`, as an update for `Y.applyUpdate` (null if nothing is), and its
+ * `contentStamp` from the same moment: every edit up to `lastOwn` is in the update, also one from
+ * another tab that hasn't reached the docs open here. Joins a surrounding transaction.
+ */
+export async function storedContent(
+  db: ContentDatabase,
+  key: string,
+): Promise<{ replacement: number; lastOwn: number; update: Uint8Array | null }> {
+  const { stamp, rows } = await inContentTransaction(
+    db,
+    async () => ({
+      stamp: await readStamp(db, key),
+      // Only updates have a `k`: neither our marker nor `y-dexie`'s own note is among them.
+      rows: await db.table<UpdateRow, number>(UPDATES_TABLE).where('k').equals(key).toArray(),
+    }),
+    'r',
+  );
+  if (rows.length === 0) return { ...stamp, update: null };
+  const doc = new Y.Doc();
+  // One by one into a doc, as `y-dexie` loads them.
+  for (const { u } of rows) Y.applyUpdateV2(doc, u);
+  const update = Y.encodeStateAsUpdate(doc);
+  doc.destroy();
+  return { ...stamp, update };
 }
 
 /** Deletes the update rows left for `key`, unless its row exists again (it was re-attached). */
@@ -438,8 +472,12 @@ function removeOrphanedUpdates(db: ContentDatabase, key: string): Promise<void> 
  * Joins the surrounding transaction, or makes one. Inside a transaction, Dexie itself rejects
  * a table that transaction doesn't include.
  */
-async function inContentTransaction<T>(db: ContentDatabase, work: () => Promise<T>): Promise<T> {
-  return await (Dexie.currentTransaction ? work() : db.transaction('rw', contentTables(db), work));
+async function inContentTransaction<T>(
+  db: ContentDatabase,
+  work: () => Promise<T>,
+  mode: 'r' | 'rw' = 'rw',
+): Promise<T> {
+  return await (Dexie.currentTransaction ? work() : db.transaction(mode, contentTables(db), work));
 }
 
 /**
