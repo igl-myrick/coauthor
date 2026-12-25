@@ -21,7 +21,7 @@ export const UPLOAD_WAIT_MS = 10_000;
 /**
  * Syncs and uploads, and resolves with the documents still at risk: none as soon as everything
  * is in, or whatever is left when the time is up or waiting can't help (offline, no session,
- * only rejected creates).
+ * only rejected creates and changes set aside).
  */
 export async function waitForUploads({
   db,
@@ -45,7 +45,7 @@ export async function waitForUploads({
   const canHelp = (documents: readonly DocumentAtRisk[]) =>
     navigator.onLine &&
     sessionStatus.getState().hasSession === true &&
-    documents.some(({ rejected }) => !rejected);
+    documents.some(({ unsent, rejected }) => unsent && !rejected);
 
   const unsaved = () => content.unsavedDocuments();
   const first = await documentsAtRisk(db, unsaved());

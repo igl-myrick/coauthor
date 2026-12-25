@@ -9,8 +9,9 @@ const NAMED = 5;
 
 /**
  * Asks before signing out would lose something (sign-out design, "On screen"): the documents
- * that would go entirely, then those that would lose changes, then how many the user left or
- * deleted may come back. Mounted to open and unmounted to close.
+ * that would go entirely, then those that would lose changes, then those with changes set
+ * aside, then how many the user left or deleted may come back. Mounted to open and unmounted
+ * to close.
  */
 export function SignOutDialog({
   documents,
@@ -24,10 +25,16 @@ export function SignOutDialog({
 }) {
   const lost: string[] = [];
   const changed: string[] = [];
+  const setAside: string[] = [];
   let gone = 0;
-  for (const { title, onlyHere } of documents) {
-    if (title === null) gone += 1;
-    else (onlyHere ? lost : changed).push(displayTitle(title));
+  for (const document of documents) {
+    const { title, onlyHere } = document;
+    if (title === null) {
+      gone += 1;
+      continue;
+    }
+    if (document.unsent) (onlyHere ? lost : changed).push(displayTitle(title));
+    if (document.setAside) setAside.push(displayTitle(title));
   }
 
   return (
@@ -49,6 +56,12 @@ export function SignOutDialog({
             <Titles
               intro={`Changes to ${changed.length === 1 ? 'this document' : 'these documents'} may not have uploaded. Signing out loses those changes:`}
               titles={changed}
+            />
+          )}
+          {setAside.length > 0 && (
+            <Titles
+              intro={`You have unsaved changes set aside from ${setAside.length === 1 ? 'this document' : 'these documents'}. Signing out loses them:`}
+              titles={setAside}
             />
           )}
           {gone > 0 && (

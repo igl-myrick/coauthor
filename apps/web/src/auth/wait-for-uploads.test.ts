@@ -120,6 +120,37 @@ test('with only rejected creates, it ends at once', async () => {
   expect(onWaiting).not.toHaveBeenCalled();
 });
 
+/** A synced document with a copy of refused edits kept, and nothing else at risk. */
+async function withSetAside(): Promise<Uuid> {
+  const { id } = await putDocument(db);
+  await db.refusedEdits.add({
+    id: uuidv7(),
+    documentId: id,
+    kind: 'content',
+    role: 'viewer',
+    refusedAt: new Date().toISOString(),
+    copy: new Uint8Array([0, 0]),
+    comments: 0,
+  });
+  return id;
+}
+
+test('with only changes set aside, it ends at once', async () => {
+  const id = await withSetAside();
+  await endsWith(start(), [id]);
+  expect(onWaiting).not.toHaveBeenCalled();
+  expect(syncNow).not.toHaveBeenCalled();
+  expect(uploadNow).not.toHaveBeenCalled();
+});
+
+test('it ends once only changes set aside are left', async () => {
+  const id = await withSetAside();
+  await renamed();
+  const state = await startWaiting();
+  await db.outbox.clear();
+  await endsWith(state, [id]);
+});
+
 test('it asks for a sync and an upload, and ends once everything is in', async () => {
   await renamed();
   const state = await startWaiting();

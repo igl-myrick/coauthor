@@ -11,14 +11,15 @@ export class NotSignedInError extends Error {
 }
 
 /**
- * Clearing the local data would lose changes the server may not have. Nothing was cleared.
+ * Clearing the local data would lose unsaved changes: ones the server may not have, or a copy
+ * set aside from refused edits. Nothing was cleared.
  * `documents` is every document at risk, for the confirmation (sign-out design).
  */
 export class UnsyncedChangesError extends Error {
   readonly documents: readonly DocumentAtRisk[];
 
   constructor(documents: readonly DocumentAtRisk[]) {
-    super(`${documents.length} document(s) on this device may have changes that haven't uploaded`);
+    super(`${documents.length} document(s) on this device may have unsaved changes`);
     this.name = 'UnsyncedChangesError';
     this.documents = documents;
   }

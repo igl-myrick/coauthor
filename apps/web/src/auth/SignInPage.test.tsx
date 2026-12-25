@@ -122,7 +122,7 @@ test.each([
     });
 
     expect((await screen.findByRole('alert')).textContent).toContain(
-      `The other account wasn't signed in: ${documents} from the account already on this device may have changes that haven't uploaded. Sign out of that account first.`,
+      `The other account wasn't signed in: ${documents} from the account already on this device may have unsaved changes. Sign out of that account first.`,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByRole('alert')).toBeNull();

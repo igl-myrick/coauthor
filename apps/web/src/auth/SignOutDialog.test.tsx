@@ -13,6 +13,11 @@ const changed = (title: string): DocumentAtRisk => ({
   unsent: true,
 });
 const onlyHere = (title: string): DocumentAtRisk => ({ ...changed(title), onlyHere: true });
+const setAside = (title: string): DocumentAtRisk => ({
+  ...changed(title),
+  setAside: true,
+  unsent: false,
+});
 const gone = (): DocumentAtRisk => ({ ...changed(''), title: null });
 
 function open(documents: DocumentAtRisk[]) {
@@ -30,6 +35,25 @@ const itemsOf = (name: string) =>
 const ONLY_HERE = 'These documents are only on this device. Signing out deletes them for good:';
 const CHANGED =
   'Changes to these documents may not have uploaded. Signing out loses those changes:';
+
+const SET_ASIDE_ONE =
+  'You have unsaved changes set aside from this document. Signing out loses them:';
+const SET_ASIDE_MORE =
+  'You have unsaved changes set aside from these documents. Signing out loses them:';
+
+test('one document with changes set aside, listed on its own', () => {
+  open([setAside('Trip plan')]);
+  expect(itemsOf(SET_ASIDE_ONE)).toEqual(['Trip plan']);
+  expect(screen.getAllByRole('list')).toHaveLength(1);
+});
+
+test('several with changes set aside; one with unsent changes too is in both lists', () => {
+  open([setAside('Zebra'), { ...changed('apple'), setAside: true }]);
+  expect(itemsOf(SET_ASIDE_MORE)).toEqual(['apple', 'Zebra']);
+  expect(
+    itemsOf('Changes to this document may not have uploaded. Signing out loses those changes:'),
+  ).toEqual(['apple']);
+});
 
 test('one document that is only here', () => {
   open([onlyHere('Budget')]);

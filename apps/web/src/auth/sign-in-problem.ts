@@ -4,8 +4,8 @@ import { createStore, useStore, type StoreApi } from 'zustand';
 /** Why a sign-in that reached Supabase did not open the app. */
 export type SignInProblem =
   /**
-   * `count` documents of the account already on this device may have changes that haven't
-   * uploaded, so this sign-in was undone.
+   * `count` documents of the account already on this device may have unsaved changes (not
+   * uploaded, or set aside from refused edits), so this sign-in was undone.
    */
   | { kind: 'unsynced-changes'; count: number }
   /** The local database could not be made this user's. */
@@ -27,7 +27,7 @@ export function signInProblemMessage(problem: SignInProblem): string {
   if (problem.kind === 'failed') return "Sign-in didn't finish. Try again.";
   // No titles: someone else may be reading.
   const documents = problem.count === 1 ? '1 document' : `${problem.count} documents`;
-  return `The other account wasn't signed in: ${documents} from the account already on this device may have changes that haven't uploaded. Sign out of that account first.`;
+  return `The other account wasn't signed in: ${documents} from the account already on this device may have unsaved changes. Sign out of that account first.`;
 }
 
 export function useSignInProblem(): {
