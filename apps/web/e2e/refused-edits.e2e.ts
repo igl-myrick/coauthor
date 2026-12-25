@@ -9,10 +9,12 @@ import {
   closeShareDialog,
   createDocument,
   editorOf,
+  goToList,
   offlineSwitch,
   openFromList,
   shareWith,
   signIn,
+  whereSaved,
 } from './app';
 import { readUsers } from './users';
 
@@ -75,6 +77,10 @@ async function withBenOffline(
     await networkB.goOffline(pageB);
     await addLine(pageB, editorB, REFUSED);
     await addLine(pageA, editorA, MEANWHILE);
+    // So that his device gets it as soon as it is back. "Saved" may still be about her first line.
+    await expect
+      .poll(() => whereSaved(pageA, MEANWHILE), { timeout: ONE_SYNC })
+      .toBe('on the server');
 
     await run({
       pageA,
@@ -100,14 +106,6 @@ async function turnCopyingOff(page: Page, title: string): Promise<void> {
   await setting.click();
   await expect(setting).not.toBeChecked();
   await closeShareDialog(dialog);
-}
-
-async function goToList(page: Page): Promise<void> {
-  await page
-    .getByRole('navigation', { name: 'Main' })
-    .getByRole('link', { name: 'All documents', exact: true })
-    .click();
-  await expect(page.getByRole('heading', { level: 1, name: 'All documents' })).toBeVisible();
 }
 
 const banner = (page: Page) => page.getByText("Some of your changes weren't saved");
@@ -194,6 +192,9 @@ test('refused edits in a closed document are set aside without opening it', asyn
   await withBenOffline(browser, { copying: true }, async (scene) => {
     const { pageB, editorB, title, setRole, goOnline } = scene;
     await goToList(pageB);
+    await expect(
+      pageB.getByRole('main').getByRole('link', { name: title, exact: true }),
+    ).toBeVisible();
     await expect(badge(pageB, title)).toHaveCount(0);
     await setRole('viewer');
     await goOnline();

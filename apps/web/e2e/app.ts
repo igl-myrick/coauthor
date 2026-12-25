@@ -89,6 +89,15 @@ export async function openFromList(page: Page, title: string): Promise<void> {
     .click({ timeout: ONE_SYNC });
 }
 
+/** Goes from a document back to All documents, which closes it. */
+export async function goToList(page: Page): Promise<void> {
+  await page
+    .getByRole('navigation', { name: 'Main' })
+    .getByRole('link', { name: 'All documents', exact: true })
+    .click();
+  await expect(page.getByRole('heading', { level: 1, name: 'All documents' })).toBeVisible();
+}
+
 /** Adds a line at the end of the document. */
 export async function addLine(page: Page, editor: Locator, line: string): Promise<void> {
   await editor.click();
@@ -96,6 +105,43 @@ export async function addLine(page: Page, editor: Locator, line: string): Promis
   await page.keyboard.press('Enter');
   await page.keyboard.insertText(line);
   await expect(editor).toContainText(line);
+}
+
+/**
+ * Where a document's text is saved, as this browser knows: on the server too once the server has
+ * answered that it has it. `text` must have been put in at once.
+ */
+export function whereSaved(
+  page: Page,
+  text: string,
+): Promise<'nowhere' | 'on this device' | 'on the server'> {
+  return page.evaluate(async (wanted) => {
+    const result = <T>(request: IDBRequest<T>) =>
+      new Promise<T>((resolve, reject) => {
+        request.onsuccess = () => {
+          resolve(request.result);
+        };
+        request.onerror = () => {
+          reject(request.error ?? new Error('reading the database failed'));
+        };
+      });
+    const db = await result(indexedDB.open('coauthor'));
+    try {
+      // y-dexie's table of saved changes, and the last one of each document that the server has:
+      // `UPDATES_TABLE` and `ContentUploadRow` in packages/editor/src/persistence.ts.
+      const tx = db.transaction(['$contents.doc_updates', 'contentUploads']);
+      const [rows, uploads] = (await Promise.all([
+        result(tx.objectStore('$contents.doc_updates').getAll()),
+        result(tx.objectStore('contentUploads').getAll()),
+      ])) as [{ i: number; k: string; u: Uint8Array }[], { key: string; through: number }[]];
+      const row = rows.find(({ u }) => new TextDecoder('latin1').decode(u).includes(wanted));
+      if (row === undefined) return 'nowhere';
+      const through = uploads.find(({ key }) => key === row.k)?.through ?? 0;
+      return row.i <= through ? 'on the server' : 'on this device';
+    } finally {
+      db.close();
+    }
+  }, text);
 }
 
 /** Selects the first `phrase` in the page, as a drag would, and lets the editor see it. */

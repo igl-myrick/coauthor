@@ -178,7 +178,7 @@ Nothing user-facing yet beyond sign-in. Every package the skeleton needs exists,
 - 5.4 comes early because signing out clears content that never uploaded without a warning.
 - 5.3 comes before 5.2: edits the server refuses never upload, so the rail's count of waiting changes would never reach zero.
 - 5.6 needs 5.3. 5.9 needs 5.2 and 5.8.
-- 5.3a can go at any time.
+- 5.3a can go at any time **(call)**.
 - 5.8a can go at any time after 5.8.
 - 5.5 and 5.11 can go at any time. 5.5 first needs its decision about toasts.
 

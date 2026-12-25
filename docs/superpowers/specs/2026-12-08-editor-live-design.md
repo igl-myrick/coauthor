@@ -23,7 +23,7 @@ Until now a document's content lives only on the device that wrote it. 2.3b send
 
 - **Playwright.** It stays in 2.5 (maintainer, 2026-12-08). 2.3b is covered by Vitest against an in-process server and local Supabase.
 - **Uploading documents that aren't open.** Content edited offline in a document that is then closed uploads the next time it is opened. A background upload is the new follow-up task 5.8 (maintainer, 2026-12-08; see "Follow-up").
-- **Presence and cursors** (4.1), **comments** (4.10), **access changes while connected** (4.3), **the trashed view and Restore** (4.8), **access lost and Save a copy** (5.3), **the rail's sync status** (5.2), **the PWA update prompt** (5.5).
+- **Presence and cursors** (4.1), **comments** (4.10), **access changes while connected** (4.3), **the trashed view and Restore** (4.8), **access lost** (5.3a), **saving a copy of refused edits** (5.3), **the rail's sync status** (5.2), **the PWA update prompt** (5.5).
 - **Hosting** (3.1): the build here is what Render will run, but no deploy configuration.
 
 ## Anti-goals

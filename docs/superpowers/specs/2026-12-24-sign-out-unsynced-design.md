@@ -113,16 +113,21 @@ The branch review (2026-12-24) found two: someone else typing kept an open docum
 >
 > - Trip plan
 >
+> **You have unsaved changes set aside from this document. Signing out loses them:**
+>
+> - Q4 plan
+>
 > You left or deleted 1 document forever, but that hasn't synced yet. If you sign out now, it may come back.
 >
 > [Cancel] [Sign out anyway]
 
-- One dialog with up to three parts, each shown only when it applies. Whole documents come first and in their own part, since losing one is worse than losing its latest changes (maintainer asked for this to be clearer, 2026-12-24).
+- One dialog with up to four parts, each shown only when it applies. Whole documents come first and in their own part, since losing one is worse than losing its latest changes (maintainer asked for this to be clearer, 2026-12-24).
 - The title is always "Sign out?" (maintainer, 2026-12-24, from the screenshots): the parts say what would be lost, and the button says "Sign out anyway".
 - The first part lists the documents with `onlyHere`: new ones that haven't synced, and ones whose create the server rejected.
 - The second says "may not have uploaded" because it can include documents in Trash that were never checked, and changes the server refused.
+- The third lists the documents with set-aside edits (added with 5.3). One that also has changes that may not have uploaded is in both lists.
 - Titles go through `displayTitle` and are sorted by title. In each part, after five the rest become "and 3 more" **(call)**.
-- Leaving or deleting forever removes the title from the device at once, so the third part is a count **(call)**. "May", because a document made and deleted offline might never have reached the server.
+- Leaving or deleting forever removes the title from the device at once, so the last part is a count **(call)**. "May", because a document made and deleted offline might never have reached the server.
 - Each part has a singular form, such as "This document is only on this device. Signing out deletes it for good:".
 
 **Another account signing in** on this device is still undone while the first account has documents at risk. The message counts documents and doesn't name them, since a different person may be reading **(call)**: "The other account wasn't signed in: 2 documents from the account already on this device may have unsaved changes. Sign out of that account first." (Reworded with 5.3, since set-aside edits count too.)

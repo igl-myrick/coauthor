@@ -72,7 +72,7 @@ In this order:
 
 If any step fails, for example because storage is full, the document stays as it was. An open one tries again after 30 seconds, and at the next connection; a closed one in the background upload's next round.
 
-**Content and comments reset separately.** `clearPersistence` clears both, so the persistence interface gains `replaceContent`, which replaces one of them. `storedContent` reads what is saved, other tabs' edits included, and `contentStamp` tells whether that changed since.
+**Content and comments reset separately.** `clearPersistence` clears both, so the persistence interface gains `replaceContent`, which replaces one of them. `storedContent` reads what is saved, other tabs' edits included, and `contentStamp` tells whether the content was replaced, or edited on this device, since. Changes from the server don't count.
 
 **Every tab must let go of its old doc.** A throwaway test on 2026-12-24 showed that after a delete and re-add in one transaction, `y-dexie` doesn't notice the deletion. A doc already open keeps the refused text and mixes it with the server's. Reopening in the same tab gets that same doc from `y-dexie`'s cache. So:
 

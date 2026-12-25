@@ -27,7 +27,7 @@ Trashing, restoring and purging already work in the database, the collaboration 
 - Emptying the whole Trash at once, bulk actions, and an undo toast (toasts come in 5.5).
 - Showing a rejected trash, restore or purge (4.9).
 - Uploading edits of a document that isn't open (5.8).
-- The access-lost page (5.3). It can reuse the full-page component built here.
+- The access-lost page (5.3a). It can reuse the full-page component built here.
 
 ## Anti-goals
 
@@ -147,7 +147,7 @@ So an owner never sees the viewer banner. While the connection is read-only the 
 - It replaces the document for anyone but the owner, whether they had it open or came by its URL. It replaces today's "This document is in Trash." line.
 - The name is the profile in `deletedBy`. If this device doesn't have that profile, or it is a deleted account, the heading is `This document is in Trash`. Nothing shows until the profile has been looked up, so the heading doesn't change under the reader.
 - "Back to documents" links to All documents.
-- The page is its own component that takes an icon, a heading, a line and an action, so 5.3 can reuse it. On phones the document header keeps its menu button.
+- The page is its own component that takes an icon, a heading, a line and an action, so 5.3a can reuse it. On phones the document header keeps its menu button.
 - When the page appears, focus moves to its heading, unless it is already somewhere else, such as the rail. So a screen reader hears what happened. **(call)**
 - The collaborator's local content stays on the device (spec §2). Edits that hadn't reached the server upload when they next open the restored document.
 

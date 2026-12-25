@@ -119,7 +119,9 @@ A user can delete their account. It is immediate and irreversible; there is no g
 
 - if `allow_copies` is on, a finished copy of the content is kept on the device, outside the document. The "Not saved" notice offers "Save as a new document" (the normal copy flow, §7.3, using that copy) and Discard;
 - if `allow_copies` is off, no copy is kept: the notice says that the changes cannot be saved;
-- refused comments are never kept: the notice says how many were lost.
+- refused comments are never kept: the notice says how many of the user's own were lost, if any.
+
+If nothing visible was lost, such as a word typed and then undone, it resets without a notice.
 
 Either way the local `Y.Doc` never keeps edits the server has refused, so they cannot land later if the user's role is raised again.
 
