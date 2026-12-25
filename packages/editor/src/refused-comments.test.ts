@@ -7,6 +7,8 @@ import {
   countRefusedComments,
   createThread,
   deleteComment,
+  anchorIn,
+  anchorFor,
   editComment,
   readThreads,
   restoreAnchors,
@@ -179,6 +181,59 @@ describe('settleRefusedAnchors', () => {
     send('comments', ben, server);
     // From the first letter to the last: the runs left out are in the middle.
     expect(server.shows()).toBe('a'.repeat(600));
+  });
+});
+
+describe('anchorIn', () => {
+  /** An anchor for text on Ben's device, posted after a reset: on a device with the server's content. */
+  function postedAfterReset(content: string, edit: (ben: Device) => void, phrase: string) {
+    const { server, ben } = start(content);
+    edit(ben);
+    const anchor = anchorFor(ben.editor.state, ben.find(phrase));
+    if (anchor === null) throw new Error('no anchor');
+    const after = open();
+    send('content', server, after);
+    createThread(after.comments, {
+      id: 'thread',
+      commentId: 'first',
+      authorId: 'ana',
+      body: 'Why?',
+      anchor: anchorIn(after.editor.state, anchor),
+      quote: phrase,
+    });
+    send('comments', after, server);
+    return { server, anchor, after };
+  }
+
+  test.each<[string, string, string]>([
+    ['refused text alone is detached', 'new words', 'detached'],
+    ['a phrase partly refused keeps the rest', 'one new', 'one'],
+  ])('%s', (_, phrase, shows) => {
+    const { server, after } = postedAfterReset(
+      '<p>one</p>',
+      (ben) => type(ben, 'one', ' new words'),
+      phrase,
+    );
+    expect(after.shows()).toBe(shows);
+    expect(server.shows()).toBe(shows);
+  });
+
+  test('text of the open content keeps its anchor, also once it is deleted', () => {
+    const { ben } = start('<p>one two</p>');
+    type(ben, 'one', ' and');
+    heading(ben, 'one');
+    const range = ben.find('one and two');
+    const anchor = anchorFor(ben.editor.state, range) ?? [];
+    expect(anchorIn(ben.editor.state, anchor)).toBe(anchor);
+    ben.editor.commands.deleteRange(range);
+    expect(anchorIn(ben.editor.state, anchor)).toBe(anchor);
+  });
+
+  test('with nothing in the content to name, the anchor stays', () => {
+    const anchor = [1, 0, 1];
+    const empty = open();
+    expect(empty.content.store.clients.size).toBe(0);
+    expect(anchorIn(empty.editor.state, anchor)).toBe(anchor);
   });
 });
 

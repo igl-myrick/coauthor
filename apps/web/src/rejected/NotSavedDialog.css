@@ -96,7 +96,17 @@
   margin-block: var(--ply-space-sm);
 }
 
+/* ply grows a button under the pointer; here the scrolling area would cut off its sides. */
+.not-saved-dialog-item-actions .btn:is(:hover, :active) {
+  transform: none;
+}
+
+/* Through ply's button colors: pointed at or pressed, a disabled one looks the same. */
 .not-saved-dialog-item-actions .btn[aria-disabled='true'] {
+  --ply-btn-default-bg-hover: var(--ply-btn-default-bg);
+  --ply-btn-default-bg-active: var(--ply-btn-default-bg);
+  --ply-btn-secondary-bg-hover: var(--ply-btn-secondary-bg);
+  --ply-btn-secondary-bg-active: var(--ply-btn-secondary-bg);
   opacity: 0.5;
   cursor: not-allowed;
 }

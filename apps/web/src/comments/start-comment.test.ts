@@ -49,7 +49,7 @@ test('posting starts a thread on the text', () => {
   on.editor.commands.setTextSelection(on.find('brave'));
   const draft = draftFromSelection(on.editor.state);
   if (draft === null) throw new Error('no draft');
-  const id = postThread(on.comments, draft, 'Why brave?', me);
+  const id = postThread(on.comments, on.editor.state, draft, 'Why brave?', me);
   expect(readThreads(on.comments).map((thread) => [thread.id, thread.quote])).toEqual([
     [id, 'brave'],
   ]);
@@ -66,7 +66,7 @@ test('posting after the text was deleted elsewhere makes a detached thread, and 
   if (draft === null) throw new Error('no draft');
   other.editor.commands.deleteRange(other.find('brave new'));
   send('content', other, on);
-  const id = postThread(on.comments, draft, 'Still here', me) ?? '';
+  const id = postThread(on.comments, on.editor.state, draft, 'Still here', me) ?? '';
   expect(threadPlacements(on.editor.state).get(id)).toEqual({ status: 'detached' });
   expect(readThreads(on.comments)[0]?.comments[0]?.body).toBe('Still here');
 });

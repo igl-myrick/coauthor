@@ -115,6 +115,8 @@ Just before the content is swapped, the reset looks at the person's own threads 
 
 This is an ordinary change to the comments doc and uploads like any other.
 
+**A comment being written during the reset** stays open with its text. When it is posted, letters the open content doesn't have are left out of its anchor (`anchorIn`), without following them back: the record of moves has gone with the reset. If none are left, it reads as detached, as in step 3.
+
 ## 5. On screen
 
 Set-aside edits use 4.9's "Not saved": the row badge, the banner `Some of your changes weren't saved` with Details, and the dialog. No new places.
@@ -132,7 +134,7 @@ Changes not saved to "Q4 plan"                        ✕
                                              [Dismiss]
 ```
 
-- **Each set-aside copy has its own buttons**, since others may be listed beside it **(call)**. Dismiss shows only when there are other lines, and never removes a copy.
+- **Each set-aside copy has its own buttons**, since others may be listed beside it **(call)**. Dismiss shows only when there are other lines, and never removes a copy. With two or more copies, each also says when it was set aside: `Set aside Dec 24, 3:05 PM.`
 - **Save as a new document** asks the server first (`authorize_copy`), like Make a copy. It then creates "Copy of {title}" and deletes the record in one transaction, and opens the new document. Its content is what the person last saw: their edits together with what others had changed.
   - Offline or signed out, it is disabled, with "You need to be online to save this" or "Sign in again to save this".
   - If the owner has turned copying off since, it says `The owner has turned off copying`. The copy stays until discarded.

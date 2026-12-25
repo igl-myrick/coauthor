@@ -224,6 +224,7 @@ export function NotSavedDialog({
                     hasSession={hasSession}
                     edits={edits}
                     title={document?.title ?? ''}
+                    dated={edits.copy !== null && copies.length > 1}
                     announce={say}
                     onSaved={saved}
                     fallbackFocus={() => dialogRef.current}

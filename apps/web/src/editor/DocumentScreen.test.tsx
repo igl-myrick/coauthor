@@ -13,6 +13,7 @@ import { fakeContentManager } from '../test/fake-content';
 import { fakeSupabase } from '../test/fake-supabase';
 import { memoryStorage, testDatabase } from '../test/render-app';
 import { putDocument, putRejectedRename } from '../test/seed';
+import { replaceContent } from '@coauthor/editor/persistence';
 import { openContentSession } from './content-session';
 import { downloadHtml } from './download-html';
 import { DocumentScreen } from './DocumentScreen';
@@ -21,7 +22,13 @@ import { createPreferencesStore, PreferencesStoreContext } from '../preferences-
 import { createUiStore, type UiStore } from '../ui-store';
 import { useState } from 'react';
 import type { Editor } from '@tiptap/react';
-import { addReply, deleteComment, createThread, readThreads } from '@coauthor/editor/comments';
+import {
+  addReply,
+  deleteComment,
+  createThread,
+  placeThread,
+  readThreads,
+} from '@coauthor/editor/comments';
 import { within } from '@testing-library/react';
 
 // The session's status comes from the router, which these tests don't have.
@@ -1163,6 +1170,40 @@ describe('comments', () => {
       fireEvent.change(composer, { target: { value: 'Why hello?' } });
       expect(screen.getByRole('textbox', { name: 'Comment' })).toBe(composer);
       expect(card()?.contains(composer)).toBe(true);
+    });
+
+    test('a comment being written stays when the content is replaced, and posts without refused text', async () => {
+      const { document, area, lease } = await openCommented('editor');
+      const server = new Y.Doc();
+      Y.applyUpdate(server, Y.encodeStateAsUpdate(lease.session.doc));
+      act(() => {
+        currentEditor().commands.insertContentAt(1, 'Refused ');
+        currentEditor().commands.setTextSelection({ from: 1, to: 8 });
+      });
+      fireEvent.keyDown(area, { key: 'm', code: 'KeyM', ctrlKey: true, altKey: true });
+      const before = await screen.findByRole('textbox', { name: 'Comment' });
+      fireEvent.change(before, { target: { value: 'Why refused?' } });
+
+      await replaceContent(db, document.id, server);
+      act(() => {
+        fake.replace(document.id);
+      });
+      await waitFor(() => {
+        const now = screen.getByRole('textbox', { name: document.title });
+        expect(now).not.toBe(area);
+        expect(now.textContent).toBe('Hello brave new world');
+      });
+      const composer = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Comment' });
+      expect(composer.value).toBe('Why refused?');
+      expect(screen.getByText('“Refused”')).toBeDefined();
+      fireEvent.keyDown(composer, { key: 'Enter', ctrlKey: true });
+      expect(await screen.findByText('Comment posted')).toBeDefined();
+
+      const comments = fake.manager.acquire(document.id, userId).comments.session.doc;
+      const thread = readThreads(comments).find(({ quote }) => quote === 'Refused');
+      expect(thread?.comments[0]?.body).toBe('Why refused?');
+      if (thread === undefined) throw new Error('no thread');
+      expect(placeThread(currentEditor().state, thread)).toEqual({ status: 'detached' });
     });
 
     test('someone else’s new thread opens no card', async () => {

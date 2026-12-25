@@ -11,6 +11,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { useRef, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { installMatchMedia } from '../test/match-media';
+import { shortDateTime } from '../sharing/short-date';
 import { fakeSupabase } from '../test/fake-supabase';
 import { testDatabase } from '../test/render-app';
 import {
@@ -391,6 +392,12 @@ describe('refused edits', () => {
     within(within_)
       .queryAllByRole('button')
       .map((each) => each.getAttribute('aria-label') ?? each.textContent);
+  /** What `aria-describedby` makes a screen reader say. */
+  const describedBy = (element: HTMLElement) =>
+    (element.getAttribute('aria-describedby') ?? '')
+      .split(' ')
+      .map((id) => document.getElementById(id)?.textContent)
+      .join(' ');
   const confirmation = () =>
     screen.findByRole('alertdialog', { name: 'Discard your changes to "Q4 plan"?' });
   /** Makes the server's answer wait until it is given. */
@@ -495,16 +502,32 @@ describe('refused edits', () => {
     await keep('older', { refusedAt: '2026-12-16T09:00:00.000Z' });
     const newer = await keep('newer', { refusedAt: '2026-12-17T09:00:00.000Z', role: 'commenter' });
     const dialog = await open(documentId);
+    const at = (iso: string) => shortDateTime(iso, new Date());
+    const [older, later] = [at('2026-12-16T09:00:00.000Z'), at('2026-12-17T09:00:00.000Z')];
     expect(lines().map(([, why]) => why)).toEqual([
-      'Your role was changed to viewer.',
-      'Your role was changed to commenter.',
+      `Your role was changed to viewer. Set aside ${older}.`,
+      `Your role was changed to commenter. Set aside ${later}.`,
     ]);
+    // Read out with each button, so that it says which copy it is for.
+    expect(
+      screen.getAllByRole('listitem').map((item) =>
+        within(item)
+          .getAllByRole('button')
+          .map((each) => describedBy(each)),
+      ),
+    ).toEqual(
+      lines().map(([what, why]) => {
+        const about = `${what} ${why}`;
+        return [about, about];
+      }),
+    );
     const [first] = screen.getAllByRole('listitem');
     fireEvent.click(within(first!).getByRole('button', { name: 'Discard' }));
     fireEvent.click(within(await confirmation()).getByRole('button', { name: 'Discard' }));
 
     await waitFor(() => {
-      expect(screen.getAllByRole('listitem')).toHaveLength(1);
+      // Alone, it needs no date.
+      expect(lines()).toEqual([[REFUSED, 'Your role was changed to commenter.']]);
     });
     expect(await db.refusedEdits.toCollection().primaryKeys()).toEqual([newer.id]);
     expect(onClose).not.toHaveBeenCalled();
@@ -641,9 +664,9 @@ describe('refused edits', () => {
     await open(documentId, { hasSession });
     const save = button(SAVE);
     expect(save.getAttribute('aria-disabled')).toBe('true');
-    expect(document.getElementById(save.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
-      hint,
-    );
+    const about = `${REFUSED} Your role was changed to viewer.`;
+    expect(describedBy(save)).toBe(`${about} ${hint}`);
+    expect(describedBy(button('Discard'))).toBe(about);
     fireEvent.click(save);
     expect(supabase.rpc).not.toHaveBeenCalled();
     // Discarding needs no server.
@@ -654,7 +677,7 @@ describe('refused edits', () => {
     await keep();
     await open(documentId);
     expect(button(SAVE).getAttribute('aria-disabled')).not.toBe('true');
-    expect(button(SAVE).hasAttribute('aria-describedby')).toBe(false);
+    expect(describedBy(button(SAVE))).toBe(`${REFUSED} Your role was changed to viewer.`);
   });
 
   test.each([

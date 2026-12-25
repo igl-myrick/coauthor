@@ -1101,6 +1101,21 @@ describe('replacing', () => {
     expect(handle.replacement).toBe(2);
   });
 
+  it('with an empty doc leaves nothing, and is a replacement like any other', async () => {
+    const { replaced, textsThen } = await open();
+
+    await replaceContent(db, id, new Y.Doc());
+    await heard(replaced);
+
+    expect(textsThen).toEqual(['refused']);
+    expect(await read(id)).toBe('');
+    expect(await waitingContent(db)).toEqual([]);
+    expect(await contentStamp(db, id)).toEqual({ replacement: 1, lastOwn: 0 });
+    // What is written next is all there is.
+    await write(id, 'new');
+    expect(await read(id)).toBe('new');
+  });
+
   it('rolls back with a surrounding transaction', async () => {
     await expect(
       db.transaction('rw', contentTables(db), async () => {

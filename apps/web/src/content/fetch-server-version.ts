@@ -12,7 +12,8 @@ export const DEFAULT_FETCH_TIMEOUT_MS = 60_000;
 /**
  * The server's version of a doc, over a read-only connection of its own, or null if it couldn't be
  * had in full: the user may write it, was refused, or has no session, the connection dropped or took
- * too long, or what it sent couldn't be applied. Nobody sees the user there, and it sends the server no content. The caller destroys the doc.
+ * too long, or what it sent couldn't be applied. Nobody sees the user there, and it sends the
+ * server no content. The caller destroys the doc.
  */
 export function fetchServerVersion(options: {
   documentId: Uuid;

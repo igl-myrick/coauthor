@@ -67,6 +67,8 @@ async function resetOnce(options: ResetOptions): Promise<ResetOutcome> {
   const local = copyOf(session.doc);
   // One made here from now on stops it too, as it may fail to save. What arrives from the server or
   // another tab isn't `local`, and doesn't: someone else typing would put the reset off forever.
+  // Yjs's own cleanup of formatting that such a change made redundant is `local` too: it stops
+  // this reset, and the next try goes on.
   let edited = false;
   const onUpdate = (
     _update: Uint8Array,

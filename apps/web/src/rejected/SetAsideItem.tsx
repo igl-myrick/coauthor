@@ -6,6 +6,7 @@ import { displayTitle } from '../documents/display-title';
 import { CopyRefusedError } from '../editor/make-copy';
 import { useOnline } from '../net/use-online';
 import { ConfirmDialog } from '../sharing/ConfirmDialog';
+import { shortDateTime } from '../sharing/short-date';
 import { saveAsNewDocument } from './save-set-aside';
 
 /**
@@ -19,6 +20,7 @@ export function SetAsideItem({
   hasSession,
   edits,
   title,
+  dated,
   announce,
   onSaved,
   fallbackFocus,
@@ -29,6 +31,8 @@ export function SetAsideItem({
   edits: RefusedEdits;
   /** The document's, as stored. */
   title: string;
+  /** Says when the edits were set aside, to tell this copy from another of the document. */
+  dated: boolean;
   announce: (text: string) => void;
   /** The copy is a document now. Called even if this item has gone by then. */
   onSaved: (copyId: Uuid) => void;
@@ -36,7 +40,10 @@ export function SetAsideItem({
   fallbackFocus: () => HTMLElement | null;
 }) {
   const online = useOnline();
-  const hintId = useId();
+  const id = useId();
+  const hintId = `${id}-hint`;
+  // What the buttons are for: another copy's have the same names.
+  const about = `${id}-what ${id}-why`;
   const [saving, setSaving] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -94,8 +101,11 @@ export function SetAsideItem({
 
   return (
     <li>
-      <p>{whatFor(edits)}</p>
-      <p className="not-saved-dialog-why">{whyFor(edits)}</p>
+      <p id={`${id}-what`}>{whatFor(edits)}</p>
+      <p id={`${id}-why`} className="not-saved-dialog-why">
+        {whyFor(edits)}
+        {dated && ` Set aside ${shortDateTime(edits.refusedAt, new Date())}.`}
+      </p>
       {edits.copy !== null && (
         <>
           <div className="not-saved-dialog-item-actions">
@@ -104,6 +114,7 @@ export function SetAsideItem({
               type="button"
               className="btn"
               aria-disabled={saving}
+              aria-describedby={about}
               onClick={() => {
                 if (!running.current) setConfirming(true);
               }}
@@ -114,7 +125,7 @@ export function SetAsideItem({
               type="button"
               className="btn btn-primary"
               aria-disabled={saving || hint !== null}
-              aria-describedby={hint === null ? undefined : hintId}
+              aria-describedby={hint === null ? about : `${about} ${hintId}`}
               onClick={() => void save()}
             >
               Save as a new document

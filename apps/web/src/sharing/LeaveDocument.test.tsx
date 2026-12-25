@@ -157,18 +157,23 @@ test('warns anyone about a copy set aside, synced or not', async () => {
 });
 
 test.each([
-  ['a record without a copy', true],
-  ['no record', false],
-])('no set-aside warning with %s', async (_, record) => {
+  ['a record without a copy', () => refused(null)],
+  ['no record', () => Promise.resolve()],
+])('no set-aside warning with %s', async (_, leave) => {
   await sharedAs('viewer');
-  if (record) await refused(null);
+  await refused(new Uint8Array([0, 0]));
   await openFromDocument(SETTLED);
   const confirmation = await askToLeave();
-  // The records are read apart from the dialog: a later one shows the read has answered.
-  expect(confirmation.textContent).not.toContain(SET_ASIDE);
-  await refused(new Uint8Array([0, 0]));
+  // The records are read apart from the dialog. The warning going shows that they were read again.
   await waitFor(() => {
     expect(confirmation.textContent).toContain(SET_ASIDE);
+  });
+  await db.transaction('rw', db.refusedEdits, async () => {
+    await db.refusedEdits.clear();
+    await leave();
+  });
+  await waitFor(() => {
+    expect(confirmation.textContent).not.toContain(SET_ASIDE);
   });
 });
 

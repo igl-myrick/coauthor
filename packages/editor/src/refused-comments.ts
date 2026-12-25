@@ -1,10 +1,13 @@
 // What a reset does about comments (refused edits design, §3 and §4): counts the ones the server
-// refused, and settles the threads it took on text that it refused.
+// refused, and settles the threads it took on text that it refused. A comment posted after one
+// leaves such text out itself.
 
+import type { EditorState } from '@tiptap/pm/state';
 import * as Y from 'yjs';
 import { anchorOfRuns, appendRun } from './anchor-runs';
 import { lettersOf, readThreads, threadsMap, type Anchor, type Thread } from './comment-threads';
 import { TextMoves, type LetterRun } from './text-moves';
+import { documentText } from './text-recording';
 
 /** Whether two comments docs show the same threads. */
 export function sameComments(a: Y.Doc, b: Y.Doc): boolean {
@@ -78,6 +81,21 @@ export function restoreAnchors(comments: Y.Doc, settled: readonly SettledAnchor[
   });
 }
 
+/**
+ * The anchor to post a new thread with: without letters the open content doesn't have. It has every
+ * letter of an anchor taken from it, deleted or not, unless it was reset while the comment was being
+ * written: the letters that then went never reach anyone, and the thread would wait for them forever.
+ */
+export function anchorIn(state: EditorState, anchor: Anchor): Anchor {
+  const content = documentText(state)?.content;
+  if (content === undefined) return anchor;
+  const parts = lettersOf(anchor).map((run) => splitAt(run, content));
+  if (parts.every(({ lacking }) => lacking === null)) return anchor;
+  const runs: LetterRun[] = [];
+  for (const { had } of parts) if (had !== null) appendRun(runs, had);
+  return anchorLeft(runs, content) ?? anchor;
+}
+
 /** The thread's anchor without letters the server lacks; null to leave it as it is. */
 function settledAnchor(
   thread: Thread,
@@ -102,7 +120,12 @@ function settledAnchor(
       rank += 1;
     }
   }
-  return runs.length === 0 ? notText(server) : anchorOfRuns(runs);
+  return anchorLeft(runs, server);
+}
+
+/** The anchor naming the letters that are left, or something that isn't text when none are. */
+function anchorLeft(runs: readonly LetterRun[], doc: Y.Doc): Anchor | null {
+  return runs.length === 0 ? notText(doc) : anchorOfRuns(runs);
 }
 
 /** The letters of a run that a doc has, and those it lacks: it has a client's letters up to a clock. */
@@ -140,10 +163,10 @@ function originalsOf(
 
 /**
  * Names something every device gets that holds no letter itself, such as a paragraph: an empty
- * anchor would hide the thread. Null when the server's doc has nothing to name.
+ * anchor would hide the thread. Null when the doc has nothing to name.
  */
-function notText(server: Y.Doc): Anchor | null {
-  for (const [client, structs] of server.store.clients) {
+function notText(doc: Y.Doc): Anchor | null {
+  for (const [client, structs] of doc.store.clients) {
     for (const item of structs) {
       if (item instanceof Y.Item && item.content instanceof Y.ContentType) {
         return [client, item.id.clock, 1];
