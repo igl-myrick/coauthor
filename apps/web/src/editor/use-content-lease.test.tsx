@@ -3,7 +3,7 @@ import { uuidv7, type Uuid } from '@coauthor/shared';
 import type { LocalDatabase } from '@coauthor/sync';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { StrictMode } from 'react';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import {
   createContentManager,
   type ContentLease,
@@ -202,4 +202,71 @@ test('hands out the lease’s presence once the content is loaded', async () => 
   expect(presence?.getStates()).toBeInstanceOf(Map);
   rerender();
   expect(result.current.presence).toBe(presence);
+});
+
+test.each([
+  ['', undefined],
+  [' under StrictMode', StrictMode],
+])('replaced content is loading, then another doc, never the closed one%s', async (_, wrapper) => {
+  const fake = fakeContentManager(db);
+  const id = uuidv7();
+  const onReplaced = vi.fn();
+  const seen: string[] = [];
+  const { result } = renderHook(
+    () => {
+      const lease = useContentLease(fake.manager, id, userId, onReplaced);
+      const { content, comments } = lease;
+      const closed =
+        (content.status === 'loaded' && content.doc.isDestroyed) ||
+        comments.doc?.isDestroyed === true;
+      seen.push(closed ? 'closed' : content.status);
+      return lease;
+    },
+    wrapper === undefined ? {} : { wrapper },
+  );
+  await waitFor(() => {
+    expect(result.current.content.status).toBe('loaded');
+  });
+  const before = result.current.content;
+  if (before.status !== 'loaded') throw new Error('not loaded');
+  seen.length = 0;
+
+  act(() => {
+    fake.replace(id);
+  });
+  expect(before.doc.isDestroyed).toBe(true);
+  expect(onReplaced).toHaveBeenCalledTimes(1);
+  expect(result.current.content.status).toBe('loading');
+  expect(result.current.connection).toEqual({ kind: 'waiting' });
+  await waitFor(() => {
+    expect(result.current.content.status).toBe('loaded');
+    expect(result.current.comments.status).toBe('loaded');
+  });
+
+  const after = result.current.content;
+  expect(after.status === 'loaded' && after.doc !== before.doc).toBe(true);
+  expect(seen).not.toContain('closed');
+});
+
+test('content replaced while it is still loading is opened again, not failed', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  const fake = fakeContentManager(db);
+  const id = uuidv7();
+  const seen: string[] = [];
+  const { result } = renderHook(() => {
+    const lease = useContentLease(fake.manager, id, userId);
+    seen.push(lease.content.status);
+    return lease;
+  });
+
+  act(() => {
+    fake.replace(id);
+  });
+  await waitFor(() => {
+    expect(result.current.content.status).toBe('loaded');
+  });
+
+  expect(seen).not.toContain('failed');
+  expect(warn).not.toHaveBeenCalled();
+  warn.mockRestore();
 });

@@ -3,7 +3,7 @@ import type { DocumentRecord, LocalDatabase } from '@coauthor/sync';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { useNavigate } from '@tanstack/react-router';
 import type { Editor } from '@tiptap/react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { exportFileName, exportHtml } from '@coauthor/editor/interchange';
 import { useDocumentComments } from '../comments/use-document-comments';
 import type { ContentManager } from '../content/content-manager';
@@ -76,17 +76,29 @@ export function DocumentScreen({
   selectedThread?: string | null;
   onSelectThread?: (threadId: string | null) => void;
 }) {
-  const lease = useContentLease(content, document.id, userId);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [editor, setEditor] = useState<Editor | null>(null);
+  /** What had focus in the page when the content was replaced. */
+  const focusedRef = useRef<Element | null>(null);
+  const lease = useContentLease(content, document.id, userId, () => {
+    const focused = window.document.activeElement;
+    focusedRef.current = bodyRef.current?.contains(focused) === true ? focused : null;
+    // It shows the old content; the new content gets one of its own.
+    setEditor(null);
+  });
+  // Focus that went with the old content stays in the page (refused edits design, §5).
+  useLayoutEffect(() => {
+    if (focusedRef.current?.isConnected === false) bodyRef.current?.focus();
+    focusedRef.current = null;
+  }, [lease.content.status]);
   const { comments, connection, setOnServer } = lease;
   useRecordOpened(db, document.id);
   const appOutdated = useIsOutdated(outdatedStore);
   const online = useOnline();
   const [contentError, setContentError] = useState(false);
-  const [editor, setEditor] = useState<Editor | null>(null);
   const title = displayTitle(document.title);
   const { describe, people } = usePresencePeople(db, document.id);
   const trashed = document.deletedAt !== null;
-  const bodyRef = useRef<HTMLDivElement>(null);
   const { spoken, announce } = useAnnouncement();
   const { restore, buttonRef, failure } = useRestore({
     db,

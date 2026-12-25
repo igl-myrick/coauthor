@@ -1437,3 +1437,72 @@ describe('After an import', () => {
     expect(screen.queryByText(/Some content wasn't imported/)).toBeNull();
   });
 });
+
+describe('When the content is replaced', () => {
+  const replace = (document: DocumentRecord) => {
+    act(() => {
+      fake.replace(document.id);
+    });
+  };
+  /** Resolves once the editor shows the content again, in a new area. */
+  const reopened = (before: HTMLElement) =>
+    waitFor(() => {
+      const area = screen.getByRole('textbox', { name: 'Notes' });
+      expect(area).not.toBe(before);
+      expect(area.textContent).toBe('Body text');
+    });
+  const body = () => window.document.querySelector('.document-body');
+
+  test('focus that was in the text stays in the page', async () => {
+    const document = await putDocument(db);
+    const area = await openEditable(document);
+    act(() => {
+      area.focus();
+    });
+    expect(window.document.activeElement).toBe(area);
+
+    replace(document);
+    expect(window.document.activeElement).toBe(body());
+    await reopened(area);
+    expect(window.document.activeElement).toBe(body());
+  });
+
+  test('focus in the title stays there', async () => {
+    const document = await putDocument(db);
+    const area = await openEditable(document);
+    const title = screen.getByRole('textbox', { name: 'Title' });
+    act(() => {
+      title.focus();
+    });
+
+    replace(document);
+    expect(window.document.activeElement).toBe(title);
+    await reopened(area);
+    expect(window.document.activeElement).toBe(title);
+  });
+
+  test('focus on a banner stays there', async () => {
+    const document = await putDocument(db);
+    await putRejectedRename(db, document.id, 'Other');
+    const area = await openEditable(document);
+    const details = await screen.findByRole('button', { name: 'Details' });
+    act(() => {
+      details.focus();
+    });
+
+    replace(document);
+    await reopened(area);
+    expect(window.document.activeElement).toBe(details);
+  });
+
+  test('the toolbar and the server connection come back for the new content', async () => {
+    const document = await putDocument(db);
+    const area = await openEditable(document);
+
+    replace(document);
+    expect(screen.queryByRole('toolbar')).toBeNull();
+    await reopened(area);
+    expect(await screen.findByRole('toolbar')).toBeDefined();
+    expect(fake.onServerCalls).toEqual([document.id, document.id]);
+  });
+});

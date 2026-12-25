@@ -1,5 +1,5 @@
 import type { Uuid } from '@coauthor/shared';
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type * as Y from 'yjs';
 import type { ConnectionState } from '../content/connection-state';
 import type { ContentLease, ContentManager } from '../content/content-manager';
@@ -34,11 +34,15 @@ type Settled = {
  * then); until then the connection reads `waiting`. Under StrictMode's double mount the
  * first release waits a microtask, so the second acquire finds the entry still held and the
  * editor binds to that one doc.
+ *
+ * When the content or the comments are replaced (refused edits design), it is `loading` again and
+ * the document is borrowed anew. `onReplaced` is called first, while the old page still shows.
  */
 export function useContentLease(
   manager: ContentManager,
   documentId: Uuid,
   userId: Uuid,
+  onReplaced?: () => void,
 ): {
   content: ContentState;
   connection: ConnectionState;
@@ -55,11 +59,26 @@ export function useContentLease(
     lease: ContentLease;
     status: 'loaded' | 'failed';
   } | null>(null);
+  /** How often the document was replaced: each time, it is borrowed again. */
+  const [replacements, setReplacements] = useState(0);
+  // The latest callback: a new one mustn't borrow the document again.
+  const onReplacedRef = useRef(onReplaced);
+  useEffect(() => {
+    onReplacedRef.current = onReplaced;
+  }, [onReplaced]);
 
   useEffect(() => {
     const lease = manager.acquire(documentId, userId);
     const held = { manager, documentId, userId, lease };
     let current = true;
+    const stopReplaced = lease.onReplaced(() => {
+      // Also while it was loading: that load now fails, which is no failure to show.
+      current = false;
+      onReplacedRef.current?.();
+      setSettled(null);
+      setCommentsSettled(null);
+      setReplacements((count) => count + 1);
+    });
     lease.session.loaded.then(
       () => {
         if (current) setSettled({ ...held, value: { status: 'loaded', doc: lease.session.doc } });
@@ -82,13 +101,14 @@ export function useContentLease(
     );
     return () => {
       current = false;
+      stopReplaced();
       // Released a microtask late: StrictMode re-runs this effect at once, and its acquire
       // must find the entry still held, or the manager closes it and opens a fresh doc.
       queueMicrotask(() => {
         lease.release();
       });
     };
-  }, [manager, documentId, userId]);
+  }, [manager, documentId, userId, replacements]);
 
   // A lease settled for other arguments is never handed out.
   const own =

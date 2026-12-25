@@ -1,6 +1,8 @@
 // The app-wide content manager against an in-process collab server and local Supabase.
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider';
-import { waitingContent } from '@coauthor/editor/persistence';
+import { CONTENT_FIELD, editorExtensions } from '@coauthor/editor';
+import { createThread, placeThread, readThreads } from '@coauthor/editor/comments';
+import { contentStamp, replaceContent, waitingContent } from '@coauthor/editor/persistence';
 import { createCollabServer, type CollabServer } from '@coauthor/server';
 import {
   adminSql,
@@ -11,16 +13,19 @@ import {
   serverDatabaseUrl,
   setGrantRole,
   supabaseUrl,
+  trashDocument,
 } from '@coauthor/server/testing';
-import { uuidv7 } from '@coauthor/shared';
-import { createLocalDatabase, type LocalDatabase } from '@coauthor/sync';
+import { uuidv7, type Role } from '@coauthor/shared';
+import { bindUser, createLocalDatabase, type LocalDatabase } from '@coauthor/sync';
+import { Editor } from '@tiptap/react';
 import type { Socket } from 'node:net';
 import { afterEach, beforeAll, expect, test, vi } from 'vitest';
 import * as Y from 'yjs';
 import type { ConnectionState } from './connection-state';
 import type { AskDelays } from './content-connection';
 import { createContentManager, type ContentLease, type ContentManager } from './content-manager';
-import { createOutdatedStore } from './outdated-store';
+import { putDocument, putGrant } from '../test/seed';
+import { createOutdatedStore, type OutdatedStore } from './outdated-store';
 import type { PresenceAwareness } from './presence-handle';
 
 type User = { id: string; token: string };
@@ -186,6 +191,8 @@ function managerFor(
     uploadTimeoutMs?: number;
     presenceGraceMs?: number;
     schemaVersion?: number;
+    outdated?: OutdatedStore;
+    resetRetryMs?: number;
     askDelays?: AskDelays;
     locks?: Pick<LockManager, 'request'>;
   } = {},
@@ -2064,4 +2071,656 @@ test('starting an upload of an open document whose connections had paused doesnâ
   token = owner.token;
   expect(await manager.uploadInBackground(documentId, owner.id)).toEqual(FINISHED);
   expect(await waitingContent(db)).toEqual([]);
+});
+
+// Edits the server refused, because the role was lowered (refused edits design).
+
+const fragment = (lease: Pick<ContentLease, 'session'>) =>
+  lease.session.doc.getXmlFragment(CONTENT_FIELD);
+
+/** Adds a paragraph, as content an editor would show: only that is compared and set aside. */
+function write(lease: Pick<ContentLease, 'session'>, words: string): void {
+  const paragraph = new Y.XmlElement('paragraph');
+  paragraph.insert(0, [new Y.XmlText(words)]);
+  fragment(lease).push([paragraph]);
+}
+
+const paragraphs = (lease: Pick<ContentLease, 'session'>) =>
+  fragment(lease)
+    .toArray()
+    .map((block) => (block as Y.XmlElement).toJSON().replace(/<[^>]*>/g, ''));
+
+/** Starts a thread, about nothing that has to be there. */
+function remark(lease: ContentLease, user: User, body: string): void {
+  createThread(lease.comments.session.doc, {
+    id: uuidv7(),
+    commentId: uuidv7(),
+    authorId: user.id,
+    body,
+    anchor: [1, 0, 1],
+    quote: 'k',
+  });
+}
+
+const remarks = (lease: ContentLease) =>
+  readThreads(lease.comments.session.doc).flatMap((thread) =>
+    thread.comments.map((comment) => comment.body),
+  );
+
+/** Calls `heard` when the document closes because it was reset. */
+function hearReplaced(lease: ContentLease) {
+  const heard = vi.fn();
+  lease.onReplaced(heard);
+  return heard;
+}
+
+const untilHeard = (heard: ReturnType<typeof vi.fn>) =>
+  vi.waitFor(
+    () => {
+      expect(heard).toHaveBeenCalled();
+    },
+    { timeout: 10_000 },
+  );
+
+/** Opens it again, as the screen does; what is stored is in its docs. */
+async function reopen(manager: ContentManager, documentId: string, user: User) {
+  const lease = manager.acquire(documentId, user.id);
+  await Promise.all([lease.session.loaded, lease.comments.session.loaded]);
+  return lease;
+}
+
+/** The device's own rows of a document and of `user`'s role on it, as a sync leaves them. */
+async function rowsFor(db: LocalDatabase, documentId: string, user: User, role: Role) {
+  await bindUser(db, user.id);
+  await putDocument(db, { id: documentId });
+  await putGrant(db, documentId, user.id, role);
+}
+
+/**
+ * A document of the owner's that says "kept", and `other`'s device with it open, paused, and
+ * knowing `role`, which is the server's too.
+ */
+async function sharedDocument(
+  port: number,
+  role: 'editor' | 'commenter' = 'editor',
+  options: Parameters<typeof managerFor>[2] = {},
+) {
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, role);
+  const writer = await openLive(managerFor(port, tokenOf(owner)), documentId, owner);
+  write(writer, 'kept');
+  await until(writer, isSettled);
+  const db = newDatabase();
+  await rowsFor(db, documentId, other, role);
+  const manager = managerFor(port, tokenOf(other), options, db);
+  const lease = await openLive(manager, documentId, other);
+  await vi.waitFor(() => {
+    expect(paragraphs(lease)).toEqual(['kept']);
+  });
+  manager.pause();
+  return { documentId, writer, db, manager, lease };
+}
+
+/** Lowers `other`'s role on the server, and unless `onServerOnly`, on the device. */
+async function lower(db: LocalDatabase, documentId: string, role: 'commenter' | 'viewer') {
+  await setGrantRole(documentId, other.id, role);
+  await putGrant(db, documentId, other.id, role);
+}
+
+/** How often anyone asked the server for a document's content or comments. */
+const timesAsked = (server: Watched, documentId: string) =>
+  server.asked.filter((name) => name.includes(documentId)).length;
+
+/**
+ * Resolves once a document that must reset has, on the same manager and after `documentId` was
+ * found read-only: by then that one would have asked the server too.
+ */
+async function anotherResets(
+  manager: ContentManager,
+  db: LocalDatabase,
+  user: User,
+  from: User,
+): Promise<void> {
+  const documentId = await seedDocument(from.id);
+  await seedGrant(documentId, user.id, 'viewer');
+  await rowsFor(db, documentId, user, 'viewer');
+  const lease = await reopen(manager, documentId, user);
+  const heard = hearReplaced(lease);
+  // Comments, which reset in an outdated app too.
+  remark(lease, user, 'refused');
+  lease.setOnServer();
+  await untilHeard(heard);
+}
+
+test.each(['viewer', 'commenter'] as const)(
+  'an open document resets when the role is lowered to %s',
+  async (role) => {
+    const { port } = await startServer();
+    const { documentId, writer, db, manager, lease } = await sharedDocument(port);
+    const heard = hearReplaced(lease);
+    write(lease, 'refused');
+    await lower(db, documentId, role);
+
+    manager.resume(other.id);
+    await untilHeard(heard);
+
+    expect(lease.session.doc.isDestroyed).toBe(true);
+    const again = await reopen(manager, documentId, other);
+    expect(paragraphs(again)).toEqual(['kept']);
+    expect(await db.refusedEdits.toArray()).toMatchObject([
+      { documentId, kind: 'content', role, copy: expect.any(Uint8Array) as unknown },
+    ]);
+    expect(await waitingContent(db)).toEqual([]);
+    again.setOnServer();
+    await until(again, isSynced);
+    expect(paragraphs(writer)).toEqual(['kept']);
+    expect(heard).toHaveBeenCalledTimes(1);
+  },
+);
+
+test('a commenter made viewer loses only the comments', async () => {
+  const { port } = await startServer();
+  const { documentId, db, manager, lease } = await sharedDocument(port, 'commenter');
+  const heard = hearReplaced(lease);
+  remark(lease, other, 'refused');
+  await lower(db, documentId, 'viewer');
+
+  manager.resume(other.id);
+  await untilHeard(heard);
+
+  const again = await reopen(manager, documentId, other);
+  expect(remarks(again)).toEqual([]);
+  expect(paragraphs(again)).toEqual(['kept']);
+  expect((await contentStamp(db, documentId)).replacement).toBe(0);
+  expect(await db.refusedEdits.toArray()).toMatchObject([
+    { documentId, kind: 'comments', role: 'viewer', copy: null, comments: 1 },
+  ]);
+});
+
+test('a viewer with both refused loses both, one after the other', async () => {
+  const { port } = await startServer();
+  const { documentId, db, manager, lease } = await sharedDocument(port);
+  write(lease, 'refused');
+  remark(lease, other, 'refused');
+  await lower(db, documentId, 'viewer');
+  const first = hearReplaced(lease);
+
+  manager.resume(other.id);
+  await untilHeard(first);
+  const second = await reopen(manager, documentId, other);
+  const heard = hearReplaced(second);
+  second.setOnServer();
+  await untilHeard(heard);
+
+  const again = await reopen(manager, documentId, other);
+  expect([paragraphs(again), remarks(again)]).toEqual([['kept'], []]);
+  expect((await db.refusedEdits.toArray()).map(({ kind }) => kind).sort()).toEqual([
+    'comments',
+    'content',
+  ]);
+});
+
+test('nothing resets until this device has the role', async () => {
+  const server = await startServer();
+  const { documentId, db, manager, lease } = await sharedDocument(server.port);
+  const heard = hearReplaced(lease);
+  write(lease, 'refused');
+  await setGrantRole(documentId, other.id, 'viewer');
+
+  manager.resume(other.id);
+  await until(lease, (state) => isSynced(state) && state.kind === 'connected' && state.readOnly);
+  await until(lease.comments, isSynced);
+  const asked = timesAsked(server, documentId);
+  await anotherResets(manager, db, other, owner);
+  expect(timesAsked(server, documentId)).toBe(asked);
+  expect(paragraphs(lease)).toEqual(['kept', 'refused']);
+  expect(heard).not.toHaveBeenCalled();
+
+  await putGrant(db, documentId, other.id, 'viewer');
+  await untilHeard(heard);
+  expect(paragraphs(await reopen(manager, documentId, other))).toEqual(['kept']);
+});
+
+test('demoted while connected, then edited after reopening offline, it resets', async () => {
+  const { port } = await startServer();
+  const { documentId, db, manager, lease } = await sharedDocument(port);
+  manager.resume(other.id);
+  await until(lease, isSynced);
+  await setGrantRole(documentId, other.id, 'viewer');
+  await until(lease, (state) => state.kind === 'connected' && state.readOnly);
+  manager.closeAll();
+
+  // The app starts again, offline, before the new role has arrived.
+  const restarted = managerFor(port, tokenOf(other), {}, db);
+  const reopened = await reopen(restarted, documentId, other);
+  const heard = hearReplaced(reopened);
+  write(reopened, 'refused');
+  reopened.setOnServer();
+  restarted.resume(other.id);
+  await until(reopened, isSynced);
+  await putGrant(db, documentId, other.id, 'viewer');
+
+  await untilHeard(heard);
+  expect(paragraphs(await reopen(restarted, documentId, other))).toEqual(['kept']);
+  expect(await db.refusedEdits.count()).toBe(1);
+});
+
+test('raised after a reset, nothing lands', async () => {
+  const { port } = await startServer();
+  const { documentId, writer, db, manager, lease } = await sharedDocument(port);
+  const heard = hearReplaced(lease);
+  write(lease, 'refused');
+  await lower(db, documentId, 'viewer');
+  manager.resume(other.id);
+  await untilHeard(heard);
+
+  await setGrantRole(documentId, other.id, 'editor');
+  await putGrant(db, documentId, other.id, 'editor');
+  const again = await reopen(manager, documentId, other);
+  again.setOnServer();
+  await until(again, (state) => isSettled(state) && state.kind === 'connected' && !state.readOnly);
+  // After anything the reopened document could have sent.
+  write(again, 'allowed');
+  await vi.waitFor(() => {
+    expect(paragraphs(writer)).toContain('allowed');
+  });
+  expect(paragraphs(writer)).toEqual(['kept', 'allowed']);
+});
+
+test("an owner's document in Trash is left alone", async () => {
+  const server = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const db = newDatabase();
+  await rowsFor(db, documentId, owner, 'owner');
+  const manager = managerFor(server.port, tokenOf(owner), {}, db);
+  const lease = await openLive(manager, documentId, owner);
+  manager.pause();
+  write(lease, 'still wanted');
+  await trashDocument(documentId);
+
+  manager.resume(owner.id);
+  await until(lease, (state) => isSynced(state) && state.kind === 'connected' && state.readOnly);
+  await until(lease.comments, isSynced);
+  const asked = timesAsked(server, documentId);
+  await anotherResets(manager, db, owner, other);
+
+  expect(timesAsked(server, documentId)).toBe(asked);
+  expect(paragraphs(lease)).toEqual(['still wanted']);
+  expect(lease.session.doc.isDestroyed).toBe(false);
+});
+
+test('an outdated app is left alone', async () => {
+  const server = await startServer();
+  const { documentId, db, manager, lease } = await sharedDocument(server.port, 'editor', {
+    schemaVersion: 0,
+    outdated: createOutdatedStore({
+      storage: memoryStorage(),
+      window: undefined,
+      schemaVersion: 0,
+    }),
+  });
+  write(lease, 'waits for the update');
+  await lower(db, documentId, 'viewer');
+
+  manager.resume(other.id);
+  await until(lease, isSynced);
+  await until(lease.comments, isSynced);
+  const asked = timesAsked(server, documentId);
+  await anotherResets(manager, db, other, owner);
+
+  expect(timesAsked(server, documentId)).toBe(asked);
+  expect(paragraphs(lease)).toEqual(['kept', 'waits for the update']);
+  expect(lease.session.doc.isDestroyed).toBe(false);
+});
+
+test('it finishes while someone else types without pausing', async () => {
+  const { port } = await startServer();
+  const { documentId, writer, db, manager, lease } = await sharedDocument(port);
+  const heard = hearReplaced(lease);
+  write(lease, 'refused');
+  await lower(db, documentId, 'viewer');
+  const stop = typeSteadily(writer);
+
+  manager.resume(other.id);
+  await untilHeard(heard);
+  const again = await reopen(manager, documentId, other);
+  // What they had typed by the time of the reset, as stored, before it connects.
+  expect(text(again)).not.toBe('');
+  again.setOnServer();
+  await untilReceived(again, 10);
+  stop();
+  write(writer, 'latest');
+  await vi.waitFor(() => {
+    expect(paragraphs(again)).toEqual(['kept', 'latest']);
+    expect(text(again)).toBe(text(writer));
+  });
+  expect(await db.refusedEdits.count()).toBe(1);
+});
+
+test('losing the connection during the fetch changes nothing, and it resets after reconnecting', async () => {
+  const server = await startServer();
+  const { documentId, db, manager, lease } = await sharedDocument(server.port);
+  const heard = hearReplaced(lease);
+  write(lease, 'refused');
+  await setGrantRole(documentId, other.id, 'viewer');
+  manager.resume(other.id);
+  await until(lease, isSynced);
+  await until(lease.comments, isSynced);
+
+  const letGo = server.holdBack(`doc:${documentId}`);
+  const asked = timesAsked(server, documentId);
+  await putGrant(db, documentId, other.id, 'viewer');
+  await vi.waitFor(() => {
+    expect(timesAsked(server, documentId)).toBe(asked + 1);
+  });
+  await dropSockets(server, lease);
+  expect(paragraphs(lease)).toEqual(['kept', 'refused']);
+  expect(await waitingKinds(db)).toEqual(['content']);
+  expect(await db.refusedEdits.count()).toBe(0);
+  expect(heard).not.toHaveBeenCalled();
+
+  letGo();
+  await untilHeard(heard);
+  expect(paragraphs(await reopen(manager, documentId, other))).toEqual(['kept']);
+});
+
+/** Makes recording what was refused fail, and so the reset with it, until the result is called. */
+function failResets(db: LocalDatabase) {
+  const fail = vi.fn(() => {
+    throw new Error('full');
+  });
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  db.refusedEdits.hook('creating', fail);
+  const stop = () => {
+    db.refusedEdits.hook('creating').unsubscribe(fail);
+    warn.mockRestore();
+  };
+  cleanups.push(stop);
+  return { fail, stop };
+}
+
+test('a reset that failed is tried again by itself', async () => {
+  const { port } = await startServer();
+  const { documentId, db, manager, lease } = await sharedDocument(port, 'editor', {
+    resetRetryMs: 50,
+  });
+  const heard = hearReplaced(lease);
+  const states: string[] = [];
+  write(lease, 'refused');
+  await lower(db, documentId, 'viewer');
+  const { fail, stop } = failResets(db);
+
+  manager.resume(other.id);
+  await vi.waitFor(
+    () => {
+      expect(fail.mock.calls.length).toBeGreaterThan(1);
+    },
+    { timeout: 5000 },
+  );
+  expect(paragraphs(lease)).toEqual(['kept', 'refused']);
+  lease.subscribe(() => states.push(lease.getState().kind));
+  stop();
+
+  await untilHeard(heard);
+  // Without a reconnect.
+  expect(states.filter((kind) => kind !== 'connected' && kind !== 'paused')).toEqual([]);
+  expect(await db.refusedEdits.count()).toBe(1);
+});
+
+test('another tab reopens too', async () => {
+  const { port } = await startServer();
+  const { documentId, db, manager, lease } = await sharedDocument(port);
+  const otherDb = createLocalDatabase(db.name);
+  const otherManager = managerFor(port, tokenOf(other), {}, otherDb);
+  const otherLease = await reopen(otherManager, documentId, other);
+  otherLease.setOnServer();
+  const heard = [hearReplaced(lease), hearReplaced(otherLease)];
+  write(lease, 'refused');
+  await vi.waitFor(() => {
+    expect(paragraphs(otherLease)).toEqual(['kept', 'refused']);
+  });
+  await lower(db, documentId, 'viewer');
+
+  manager.resume(other.id);
+  otherManager.resume(other.id);
+  for (const each of heard) await untilHeard(each);
+
+  expect(paragraphs(await reopen(manager, documentId, other))).toEqual(['kept']);
+  expect(paragraphs(await reopen(otherManager, documentId, other))).toEqual(['kept']);
+  expect(heard.map((each) => each.mock.calls.length)).toEqual([1, 1]);
+  expect(await db.refusedEdits.count()).toBe(1);
+});
+
+test('replaced while it is still loading, a document closes and says so', async () => {
+  const documentId = uuidv7();
+  const db = newDatabase();
+  const manager = managerFor(1, tokenOf(other), {}, db);
+  // Loaded before, so its old content is in the way.
+  const before = await reopen(manager, documentId, other);
+  const loading = managerFor(1, tokenOf(other), {}, db).acquire(documentId, other.id);
+  const heard = hearReplaced(loading);
+  const server = new Y.Doc();
+  await replaceContent(db, documentId, server);
+  server.destroy();
+  await untilHeard(heard);
+  expect(loading.session.doc.isDestroyed).toBe(true);
+  expect(before.session.doc.isDestroyed).toBe(true);
+});
+
+/** `other`'s device with a closed document they were made `role` of, and their edits to it. */
+async function closedDocument(port: number, role: 'commenter' | 'viewer') {
+  const { documentId, writer, db, manager, lease } = await sharedDocument(port);
+  write(lease, 'refused');
+  remark(lease, other, 'remarked');
+  lease.release();
+  await vi.waitFor(async () => {
+    expect(await waitingKinds(db)).toEqual(['comments', 'content']);
+  });
+  await lower(db, documentId, role);
+  manager.resume(other.id);
+  return { documentId, writer, db, manager };
+}
+
+test('a background upload resets a closed document', async () => {
+  const { port } = await startServer();
+  const { documentId, writer, db, manager } = await closedDocument(port, 'commenter');
+
+  expect(await manager.uploadInBackground(documentId, other.id)).toEqual({
+    kind: 'finished',
+    refused: ['content'],
+  });
+
+  expect(await waitingContent(db)).toEqual([]);
+  expect(await db.refusedEdits.toArray()).toMatchObject([{ kind: 'content', role: 'commenter' }]);
+  await vi.waitFor(() => {
+    expect(remarks(writer)).toEqual(['remarked']);
+  });
+  const again = await reopen(manager, documentId, other);
+  expect([paragraphs(again), remarks(again)]).toEqual([['kept'], ['remarked']]);
+});
+
+test('with both refused, the comments are left for the next round', async () => {
+  const { port } = await startServer();
+  const { documentId, db, manager } = await closedDocument(port, 'viewer');
+
+  // Without the comments: the uploader would remember them as refused, and leave them be.
+  expect(await manager.uploadInBackground(documentId, other.id)).toEqual({
+    kind: 'finished',
+    refused: ['content'],
+  });
+  expect(await waitingKinds(db)).toEqual(['comments']);
+  await vi.waitFor(() => {
+    expect(manager.observe(documentId, other.id)).toBeNull();
+  });
+
+  expect(await manager.uploadInBackground(documentId, other.id)).toEqual({
+    kind: 'finished',
+    refused: ['content', 'comments'],
+  });
+  expect(await waitingContent(db)).toEqual([]);
+  expect((await db.refusedEdits.toArray()).map(({ kind }) => kind).sort()).toEqual([
+    'comments',
+    'content',
+  ]);
+});
+
+test('a background reset that failed is tried in the next round', async () => {
+  const { port } = await startServer();
+  const { documentId, db, manager } = await closedDocument(port, 'commenter');
+  const { stop } = failResets(db);
+
+  expect(await manager.uploadInBackground(documentId, other.id)).toEqual(INTERRUPTED);
+  expect(await waitingKinds(db)).toEqual(['content']);
+
+  stop();
+  expect(await manager.uploadInBackground(documentId, other.id)).toEqual({
+    kind: 'finished',
+    refused: ['content'],
+  });
+  expect(await waitingContent(db)).toEqual([]);
+  expect(await db.refusedEdits.count()).toBe(1);
+});
+
+/**
+ * Writes "refused" and a comment on it. Returns what the comment names: the letters, which nobody
+ * else will ever have.
+ */
+function writeWithComment(lease: ContentLease): number[] {
+  write(lease, 'refused');
+  const { doc } = lease.session;
+  // The letters are the last thing this client wrote.
+  const clock = Y.getState(doc.store, doc.clientID) - 'refused'.length;
+  const anchor = [doc.clientID, clock, 'refused'.length];
+  createThread(lease.comments.session.doc, {
+    id: 'thread',
+    commentId: 'first',
+    authorId: other.id,
+    body: 'About this',
+    anchor,
+    quote: 'refused',
+  });
+  return anchor;
+}
+
+/** Where the only thread is in the text, to someone who has the document open. */
+function threadPlace(lease: ContentLease): string {
+  const [thread] = readThreads(lease.comments.session.doc);
+  if (thread === undefined) throw new Error('no thread yet');
+  // Without a view, as Node has no DOM.
+  const editor = new Editor({
+    element: null,
+    content: { type: 'doc', content: [{ type: 'paragraph' }] },
+    extensions: editorExtensions(lease.session.doc),
+  });
+  try {
+    return placeThread(editor.state, thread).status;
+  } finally {
+    editor.destroy();
+  }
+}
+
+test('a comment on refused text shows as detached to the owner', async () => {
+  const { port } = await startServer();
+  const { documentId, writer, db, manager, lease } = await sharedDocument(port);
+  const heard = hearReplaced(lease);
+  writeWithComment(lease);
+  await lower(db, documentId, 'commenter');
+
+  manager.resume(other.id);
+  await untilHeard(heard);
+  const again = await reopen(manager, documentId, other);
+  again.setOnServer();
+  await vi.waitFor(() => {
+    expect(threadPlace(writer)).toBe('detached');
+  });
+});
+
+test('the content waits for the comments to connect, to settle those on refused text', async () => {
+  const { port } = await startServer();
+  const { documentId, writer, db, manager, lease } = await sharedDocument(port);
+  writeWithComment(lease);
+  lease.release();
+  await vi.waitFor(async () => {
+    expect(await waitingKinds(db)).toEqual(['comments', 'content']);
+  });
+  await lower(db, documentId, 'commenter');
+
+  let letGo = () => {};
+  heldBack.set('comments', new Promise((resolve) => (letGo = resolve)));
+  const slow = manager.acquire(documentId, other.id);
+  heldBack.clear();
+  const heard = hearReplaced(slow);
+  slow.setOnServer();
+  manager.resume(other.id);
+  await until(slow, isSynced);
+  await anotherResets(manager, db, other, owner);
+  expect(heard).not.toHaveBeenCalled();
+
+  letGo();
+  await untilHeard(heard);
+  const again = await reopen(manager, documentId, other);
+  again.setOnServer();
+  await vi.waitFor(() => {
+    expect(threadPlace(writer)).toBe('detached');
+  });
+});
+
+test('closed during the fetch, a document is left to the next upload', async () => {
+  const server = await startServer();
+  const { documentId, db, manager, lease } = await sharedDocument(server.port);
+  const anchor = writeWithComment(lease);
+  await setGrantRole(documentId, other.id, 'commenter');
+  manager.resume(other.id);
+  await until(lease, isSynced);
+  await until(lease.comments, isSettled);
+  // Another open document keeps the connection up, and so the fetch going.
+  await openLive(manager, await seedDocument(other.id), other);
+  const letGo = server.holdBack(`doc:${documentId}`);
+  const asked = timesAsked(server, documentId);
+  await putGrant(db, documentId, other.id, 'commenter');
+  await vi.waitFor(() => {
+    expect(timesAsked(server, documentId)).toBe(asked + 1);
+  });
+
+  lease.release();
+  expect(lease.session.doc.isDestroyed).toBe(true);
+  letGo();
+
+  // Its reset waits for the closed document's to end. That one could no longer have saved what it
+  // does to the comment.
+  expect(await manager.uploadInBackground(documentId, other.id)).toEqual({
+    kind: 'finished',
+    refused: ['content'],
+  });
+  expect(await db.refusedEdits.count()).toBe(1);
+  const again = await reopen(manager, documentId, other);
+  expect(paragraphs(again)).toEqual(['kept']);
+  expect(readThreads(again.comments.session.doc)[0]?.anchor).not.toEqual(anchor);
+});
+
+test('released while its content is being swapped, a document closes only after that', async () => {
+  const { port } = await startServer();
+  const { documentId, db, manager, lease } = await sharedDocument(port);
+  write(lease, 'refused');
+  await lower(db, documentId, 'commenter');
+  let closedEarly: boolean | undefined;
+  const releasing = () => {
+    lease.release();
+    closedEarly = lease.session.doc.isDestroyed;
+  };
+  // In the swap's own transaction.
+  db.refusedEdits.hook('creating', releasing);
+
+  manager.resume(other.id);
+  await vi.waitFor(
+    () => {
+      expect(lease.session.doc.isDestroyed).toBe(true);
+    },
+    { timeout: 10_000 },
+  );
+
+  expect(closedEarly).toBe(false);
+  expect(manager.observe(documentId, other.id)).toBeNull();
+  expect(await db.refusedEdits.count()).toBe(1);
+  expect(paragraphs(await reopen(manager, documentId, other))).toEqual(['kept']);
 });

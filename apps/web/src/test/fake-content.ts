@@ -16,6 +16,7 @@ type Entry = {
   readonly comments: ContentSession;
   readonly presence: PresenceHandle;
   readonly listeners: Set<() => void>;
+  readonly replacedListeners: Set<() => void>;
   state: ConnectionState;
   commentsState: ConnectionState | null;
   leases: number;
@@ -31,6 +32,8 @@ export function fakeContentManager(db: LocalDatabase): {
   setCommentsState(documentId: Uuid, state: ConnectionState): void;
   /** Sets which documents have edits that are neither saved here nor on the server. */
   setUnsaved(documentIds: Uuid[]): void;
+  /** Closes a held document as when its content is replaced, and tells its leases. */
+  replace(documentId: Uuid): void;
   /** The document of every `setOnServer` call, in order. */
   onServerCalls: Uuid[];
   /** `acquire:<id>`, `release:<id>`, `discard:<id>`, `upload:<id>`, `pause`, `resume:<userId>`, `closeAll`, in order. */
@@ -45,6 +48,7 @@ export function fakeContentManager(db: LocalDatabase): {
   function close(documentId: Uuid, entry: Entry): void {
     entries.delete(documentId);
     entry.listeners.clear();
+    entry.replacedListeners.clear();
     entry.presence.destroy();
     entry.comments.close();
     entry.session.close();
@@ -67,6 +71,7 @@ export function fakeContentManager(db: LocalDatabase): {
           comments: openContentSession(db, documentId, 'comments'),
           presence: createPresenceHandle({ doc: session.doc }),
           listeners: new Set(),
+          replacedListeners: new Set(),
           state: WAITING,
           commentsState: null,
           leases: 0,
@@ -94,6 +99,12 @@ export function fakeContentManager(db: LocalDatabase): {
         },
         getState() {
           return held.state;
+        },
+        onReplaced(listener) {
+          held.replacedListeners.add(listener);
+          return () => {
+            held.replacedListeners.delete(listener);
+          };
         },
         release() {
           if (released) return;
@@ -171,6 +182,13 @@ export function fakeContentManager(db: LocalDatabase): {
       if (entry === undefined) throw new Error(`${documentId} is not held`);
       entry.commentsState = state;
       for (const listener of entry.listeners) listener();
+    },
+    replace(documentId) {
+      const entry = entries.get(documentId);
+      if (entry === undefined) throw new Error(`${documentId} is not held`);
+      const listeners = [...entry.replacedListeners, ...entry.listeners];
+      close(documentId, entry);
+      for (const listener of listeners) listener();
     },
     setUnsaved(documentIds) {
       unsaved = documentIds;

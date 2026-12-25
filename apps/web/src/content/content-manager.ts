@@ -6,7 +6,7 @@
 import { CONTENT_SCHEMA_VERSION } from '@coauthor/editor';
 import { contentKey, markUploaded, settleReceived } from '@coauthor/editor/persistence';
 import type { DocumentKind, Uuid } from '@coauthor/shared';
-import type { LocalDatabase } from '@coauthor/sync';
+import { LocalDatabase, loweredRole } from '@coauthor/sync';
 import { HocuspocusProviderWebsocket, WebSocketStatus } from '@hocuspocus/provider';
 import type * as Y from 'yjs';
 import { openContentSession, type ContentSession } from '../editor/content-session';
@@ -16,8 +16,11 @@ import {
   type AskDelays,
   type ContentConnection,
 } from './content-connection';
+import { fetchServerVersion } from './fetch-server-version';
 import type { OutdatedStore } from './outdated-store';
 import { createPresenceHandle, PRESENCE_GRACE_MS, type PresenceHandle } from './presence-handle';
+import { createRefusalWatch, type RefusalWatch } from './refusal-watch';
+import { resetRefused, type ResetOutcome } from './reset-refused';
 
 export type ContentManager = {
   /**
@@ -58,7 +61,10 @@ export type ContentManager = {
 };
 
 export type UploadOutcome =
-  /** Everything it could send is in; `refused` are the docs the server takes nothing for. */
+  /**
+   * Everything it could send is in; `refused` are the docs the server takes nothing for. One with
+   * edits still to be set aside isn't among them: try again later.
+   */
   | { kind: 'finished'; refused: DocumentKind[] }
   /** Dropped, timed out, paused, or closed from elsewhere: try again later. */
   | { kind: 'interrupted' }
@@ -90,12 +96,20 @@ export type ContentLease = {
   subscribe(listener: () => void): () => void;
   /** The content connection's state. */
   getState(): ConnectionState;
+  /**
+   * Calls `listener` once if the content or the comments are replaced by the server's version, here
+   * or in another tab (refused edits design). The document has closed by then: acquire it again.
+   * Returns an unsubscribe.
+   */
+  onReplaced(listener: () => void): () => void;
   /** Gives the document back. Idempotent. */
   release(): void;
 };
 
 export const DEFAULT_RELEASE_GRACE_MS = 30_000;
 export const DEFAULT_UPLOAD_TIMEOUT_MS = 60_000;
+/** As often as the background uploader looks for work. */
+export const DEFAULT_RESET_RETRY_MS = 30_000;
 
 /** One of a document's two docs. */
 type Channel = {
@@ -113,9 +127,12 @@ type Hold = {
   readonly connected: Set<Channel>;
   /**
    * `starting`: its connections are being started one by one, so what one says may be stale.
-   * `finishing`: both docs are finished, and what the server has is being recorded.
+   * `finishing`: both docs are finished; what the server has is being recorded, and then what it
+   * refused is reset.
    */
   phase: 'starting' | 'running' | 'finishing';
+  /** While a doc is being reset: the outcome once it is replaced, which closes the entry. */
+  ifReplaced: UploadOutcome | null;
 };
 
 type Entry = {
@@ -126,6 +143,14 @@ type Entry = {
   readonly comments: Channel;
   readonly presence: PresenceHandle;
   readonly listeners: Set<() => void>;
+  /** The leases' own, for when a doc is replaced. */
+  readonly replacedListeners: Set<() => void>;
+  readonly refusals: RefusalWatch;
+  /**
+   * A reset has the server's version and is about to swap it in. Closing now could lose the comments
+   * it settles first, so an unused entry waits for it.
+   */
+  swapping: boolean;
   /** Screens only; an entry with none is never present. */
   leases: number;
   hold: Hold | null;
@@ -152,6 +177,8 @@ export function createContentManager(options: {
   releaseGraceMs?: number;
   /** How long a background upload may take. */
   uploadTimeoutMs?: number;
+  /** How long after a failed reset an open document tries again (tests shorten it). */
+  resetRetryMs?: number;
   /** How long people who leave stay shown (tests turn it off). */
   presenceGraceMs?: number;
   /** Passed on to every connection (tests shorten them). */
@@ -165,6 +192,7 @@ export function createContentManager(options: {
   const url = `${options.url}?schemaVersion=${options.schemaVersion ?? CONTENT_SCHEMA_VERSION}`;
   const releaseGraceMs = options.releaseGraceMs ?? DEFAULT_RELEASE_GRACE_MS;
   const uploadTimeoutMs = options.uploadTimeoutMs ?? DEFAULT_UPLOAD_TIMEOUT_MS;
+  const resetRetryMs = options.resetRetryMs ?? DEFAULT_RESET_RETRY_MS;
   const presenceGraceMs = options.presenceGraceMs ?? PRESENCE_GRACE_MS;
   const entries = new Map<Uuid, Entry>();
   const unsavedListeners = new Set<() => void>();
@@ -294,6 +322,8 @@ export function createContentManager(options: {
     if (entry.closeTimer !== null) clearTimeout(entry.closeTimer);
     entries.delete(entry.documentId);
     entry.listeners.clear();
+    entry.replacedListeners.clear();
+    entry.refusals.stop();
     endHold(entry, { kind: 'interrupted' });
     // The providers first (they detach from the socket), then persistence and the docs.
     entry.comments.connection.close();
@@ -319,6 +349,7 @@ export function createContentManager(options: {
     if (entry.leases > 0) return;
     // Other people see this user leave now, even while unsent edits keep the entry open.
     entry.presence.setLocalState(null);
+    entry.refusals.check();
     if (hasEditsInFlight(entry)) {
       entry.closeTimer = setTimeout(() => {
         entry.closeTimer = null;
@@ -329,11 +360,12 @@ export function createContentManager(options: {
   }
 
   /**
-   * Closes an entry with neither a lease nor a hold. A released one lingers for its edits in
-   * flight, until they are in, it can no longer send them, or its grace period ends.
+   * Closes an entry with neither a lease nor a hold, once no reset is swapping its content. A
+   * released one lingers for its edits in flight, until they are in, it can no longer send them, or
+   * its grace period ends.
    */
   function closeIfUnused(entry: Entry): void {
-    if (entry.leases > 0 || entry.hold !== null) return;
+    if (entry.leases > 0 || entry.hold !== null || entry.swapping) return;
     if (entry.closeTimer !== null && hasEditsInFlight(entry)) return;
     closeEntry(entry);
   }
@@ -346,7 +378,7 @@ export function createContentManager(options: {
     const timer = setTimeout(() => {
       endHold(entry, { kind: 'interrupted' });
     }, uploadTimeoutMs);
-    return { outcome, resolve, timer, connected: new Set(), phase: 'starting' };
+    return { outcome, resolve, timer, connected: new Set(), phase: 'starting', ifReplaced: null };
   }
 
   /** Ends the entry's hold, if it has one, and closes the entry unless a lease has it. */
@@ -411,10 +443,133 @@ export function createContentManager(options: {
       ];
     }
     hold.phase = 'finishing';
-    void entry.marked.then(() => {
-      // Interrupted meanwhile, the entry may already have another hold.
-      if (entry.hold === hold) endHold(entry, { kind: 'finished', refused });
+    void finishHold(entry, hold, refused);
+  }
+
+  /** Waits for the records, resets what the server refused, and ends the hold. Never rejects. */
+  async function finishHold(entry: Entry, hold: Hold, refused: DocumentKind[]): Promise<void> {
+    await entry.marked;
+    for (const [index, kind] of refused.entries()) {
+      // Ended meanwhile, the entry may already have another hold.
+      if (entry.hold !== hold) return;
+      if (!mayBeRefused(entry, kind)) continue;
+      // Replacing this doc closes the other too. If that one's turn was still to come, the caller
+      // mustn't take its refused edits for dealt with.
+      const dealtWith = refused.filter((each, at) => at <= index || !mayBeRefused(entry, each));
+      hold.ifReplaced = { kind: 'finished', refused: dealtWith };
+      const outcome = await entry.refusals.reset(kind);
+      if (entry.hold !== hold) return;
+      if (outcome === 'failed') {
+        endHold(entry, { kind: 'interrupted' });
+        return;
+      }
+      if (outcome === 'reset') {
+        endHold(entry, hold.ifReplaced);
+        return;
+      }
+      hold.ifReplaced = null;
+    }
+    if (entry.hold === hold) endHold(entry, { kind: 'finished', refused });
+  }
+
+  /**
+   * Whether the server, connected read-only, lacks some of the doc. Only the role on this device
+   * says whether it refused that for good: an outdated app and an owner's document in Trash are
+   * read-only too.
+   */
+  function mayBeRefused(entry: Entry, kind: DocumentKind): boolean {
+    const { connection } = entry[kind];
+    const state = connection.getState();
+    return (
+      !entry.closed &&
+      state.kind === 'connected' &&
+      state.readOnly &&
+      state.synced &&
+      !connection.serverHasAll()
+    );
+  }
+
+  /** Whether the comments' connection is still on its way to its first answer about the role. */
+  function commentsConnecting({ comments }: Entry): boolean {
+    const { kind } = comments.connection.getState();
+    return comments.load !== 'failed' && (kind === 'waiting' || kind === 'connecting');
+  }
+
+  function watchRefusals(documentId: Uuid, owner: Uuid, entryOf: () => Entry): RefusalWatch {
+    return createRefusalWatch({
+      // Without a screen, a background upload resets what is refused, and when.
+      mayBeRefused: (kind) => entryOf().leases > 0 && mayBeRefused(entryOf(), kind),
+      // A content reset needs the comments, to settle those on refused text. Without them they
+      // would wait for that text forever.
+      mayStart: (kind) => kind === 'comments' || !commentsConnecting(entryOf()),
+      watchRole(kind, onRole) {
+        const roles = LocalDatabase.liveQuery(() => loweredRole(db, owner, documentId, kind));
+        const subscription = roles.subscribe({
+          next: (role) => {
+            onRole(role !== null);
+          },
+          // The database closed; there is nothing left to watch.
+          error: () => undefined,
+        });
+        return () => {
+          subscription.unsubscribe();
+        };
+      },
+      reset: (kind) => resetDoc(entryOf(), kind),
+      retryMs: resetRetryMs,
     });
+  }
+
+  /** Never rejects. Once it has reset the doc, `onReplaced` closes the entry. */
+  async function resetDoc(entry: Entry, kind: DocumentKind): Promise<ResetOutcome> {
+    const { documentId } = entry;
+    const commenting = entry.comments.connection.getState();
+    const outcome = await resetRefused({
+      db,
+      userId: entry.userId,
+      documentId,
+      kind,
+      session: entry[kind].session,
+      comments:
+        commenting.kind === 'connected' && !commenting.readOnly ? entry.comments.session.doc : null,
+      isOutdated: () => outdated.isOutdated(),
+      fetchServer: async () => {
+        const server = await fetchServerVersion({
+          documentId,
+          kind,
+          socket: openSocket(),
+          getToken,
+          onOutdated: (serverVersion) => {
+            outdated.report(serverVersion);
+          },
+        });
+        if (server === null) return null;
+        // Closed, paused or disconnected meanwhile: whoever opens or connects it next tries again.
+        if (!mayBeRefused(entry, kind)) {
+          server.destroy();
+          return null;
+        }
+        entry.swapping = true;
+        return server;
+      },
+      locks,
+    });
+    entry.swapping = false;
+    closeIfUnused(entry);
+    return outcome;
+  }
+
+  /** One of the docs was replaced, here or in another tab: what is open is no longer saved. */
+  function onReplaced(entry: Entry): void {
+    if (entry.closed) return;
+    // Observers re-read once it is closed, as in `discard`.
+    const listeners = [...entry.replacedListeners, ...entry.listeners];
+    // First, as closing the entry would interrupt the hold.
+    if (entry.hold !== null && entry.hold.ifReplaced !== null) {
+      endHold(entry, entry.hold.ifReplaced);
+    }
+    closeEntry(entry);
+    for (const listener of listeners) listener();
   }
 
   function openChannel(
@@ -464,6 +619,9 @@ export function createContentManager(options: {
       comments: openChannel(documentId, 'comments', commentsSession, onServerHas('comments')),
       presence,
       listeners: new Set(),
+      replacedListeners: new Set(),
+      refusals: watchRefusals(documentId, owner, () => entry),
+      swapping: false,
       leases: 0,
       hold: null,
       onServer: false,
@@ -479,12 +637,16 @@ export function createContentManager(options: {
           entry.comments.connection.pause();
         }
         checkHold(entry);
+        entry.refusals.check();
         closeIfUnused(entry);
         // Closed, it has no listeners left.
         notify(entry);
         if (channel.session.saveFailed) notifyUnsaved();
       });
       channel.session.onSaveFailed(notifyUnsaved);
+      channel.session.onReplaced(() => {
+        onReplaced(entry);
+      });
       // Content that fails to load never connects, and the screen shows the failure. Comments
       // that fail to load leave the content working.
       channel.session.loaded.then(
@@ -499,6 +661,8 @@ export function createContentManager(options: {
             console.warn('Opening a document to upload its changes failed', error);
           }
           checkHold(entry);
+          // A content reset may have waited for comments that now never connect.
+          entry.refusals.check();
         },
       );
     }
@@ -536,6 +700,8 @@ export function createContentManager(options: {
       holdOpenLock(entry);
       // Back after a release: present again (the cursor plugin writes nothing over a null state).
       if (entry.presence.getLocalState() === null) entry.presence.setLocalState({});
+      // Open for an upload until now, it may have been refused something already.
+      entry.refusals.check();
       let released = false;
       return {
         session: entry.content.session,
@@ -557,6 +723,13 @@ export function createContentManager(options: {
         },
         getState() {
           return shownState(entry, entry.content);
+        },
+        onReplaced(listener) {
+          if (entry.closed) return () => undefined;
+          entry.replacedListeners.add(listener);
+          return () => {
+            entry.replacedListeners.delete(listener);
+          };
         },
         release() {
           if (released || entry.closed) return;
