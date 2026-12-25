@@ -108,6 +108,11 @@ async function stored(): Promise<string> {
   return content;
 }
 
+const setRole = async (role: 'editor' | 'commenter' | 'viewer') => {
+  await db.accessGrants.clear();
+  await putGrant(db, documentId, userId, role);
+};
+
 type Options = Parameters<typeof resetRefused>[0];
 
 function reset(
@@ -459,8 +464,7 @@ function commentOnRefused(ben: Device): { comments: Y.Doc; anchor: Anchor } {
 }
 
 test.each([true, false])('threads on refused text are settled first: %s', async (given) => {
-  await db.accessGrants.clear();
-  await putGrant(db, documentId, userId, 'commenter');
+  await setRole('commenter');
   const { server, ben, session } = await refusedWords();
   const { comments, anchor } = commentOnRefused(ben);
   const order: string[] = [];
@@ -478,6 +482,7 @@ test.each([true, false])('threads on refused text are settled first: %s', async 
 });
 
 test('a write that fails after threads were settled puts them back', async () => {
+  await setRole('commenter');
   const { server, ben, session } = await refusedWords();
   const { comments, anchor } = commentOnRefused(ben);
   db.refusedEdits.hook('creating', () => {
@@ -495,11 +500,6 @@ test('a write that fails after threads were settled puts them back', async () =>
   expect(readThreads(comments)[0]?.anchor).toEqual(anchor);
 });
 
-const setRole = async (role: 'editor' | 'viewer') => {
-  await db.accessGrants.clear();
-  await putGrant(db, documentId, userId, role);
-};
-
 test.each<[string, () => Promise<unknown>]>([
   ['the role is raised', () => setRole('editor')],
   [
@@ -507,6 +507,7 @@ test.each<[string, () => Promise<unknown>]>([
     () => db.documents.update(documentId, { deletedAt: '2026-12-02T09:00:00.000Z' }),
   ],
 ])('nothing changes if %s during the fetch', async (_, happen) => {
+  await setRole('commenter');
   const { server, ben, session } = await refusedWords();
   const { comments } = commentOnRefused(ben);
   const touched = vi.fn();
@@ -524,7 +525,35 @@ test.each<[string, () => Promise<unknown>]>([
   expect(warn).toHaveBeenCalledOnce();
 });
 
+test('threads are left alone when the user may not comment either', async () => {
+  const { server, ben, session } = await refusedWords();
+  const { comments } = commentOnRefused(ben);
+  const touched = vi.fn();
+  comments.on('update', touched);
+
+  expect(await reset(session, server.content, { comments })).toBe('reset');
+
+  expect(touched).not.toHaveBeenCalled();
+});
+
+test('whether the user may comment is read after the fetch', async () => {
+  await setRole('commenter');
+  const { server, ben, session } = await refusedWords();
+  const { comments } = commentOnRefused(ben);
+  const touched = vi.fn();
+  comments.on('update', touched);
+  const fetchServer = async () => {
+    await setRole('viewer');
+    return fetched(server.content);
+  };
+
+  expect(await reset(session, server.content, { comments, fetchServer })).toBe('reset');
+
+  expect(touched).not.toHaveBeenCalled();
+});
+
 test('an edit saved during the fetch leaves threads alone', async () => {
+  await setRole('commenter');
   const { server, ben, session } = await refusedWords();
   const { comments } = commentOnRefused(ben);
   const touched = vi.fn();

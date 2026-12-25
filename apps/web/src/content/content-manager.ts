@@ -452,10 +452,17 @@ export function createContentManager(options: {
     for (const [index, kind] of refused.entries()) {
       // Ended meanwhile, the entry may already have another hold.
       if (entry.hold !== hold) return;
-      if (!mayBeRefused(entry, kind)) continue;
+      const standing = refusalOf(entry, kind);
+      if (standing === 'unknown') {
+        endHold(entry, { kind: 'interrupted' });
+        return;
+      }
+      if (standing === 'settled') continue;
       // Replacing this doc closes the other too. If that one's turn was still to come, the caller
       // mustn't take its refused edits for dealt with.
-      const dealtWith = refused.filter((each, at) => at <= index || !mayBeRefused(entry, each));
+      const dealtWith = refused.filter(
+        (each, at) => at <= index || refusalOf(entry, each) === 'settled',
+      );
       hold.ifReplaced = { kind: 'finished', refused: dealtWith };
       const outcome = await entry.refusals.reset(kind);
       if (entry.hold !== hold) return;
@@ -473,26 +480,23 @@ export function createContentManager(options: {
   }
 
   /**
-   * Whether the server, connected read-only, lacks some of the doc. Only the role on this device
-   * says whether it refused that for good: an outdated app and an owner's document in Trash are
-   * read-only too.
+   * How a doc the server takes nothing for stands:
+   * - `settled`: it has everything, or no reset can help (access is gone, or the doc can't load).
+   * - `lacking`: it lacks some of the doc. Only the role on this device says whether it refused that
+   *   for good: an outdated app and an owner's document in Trash are read-only too.
+   * - `unknown`: the connection has dropped, or the server takes edits again.
    */
-  function mayBeRefused(entry: Entry, kind: DocumentKind): boolean {
-    const { connection } = entry[kind];
+  function refusalOf(entry: Entry, kind: DocumentKind): 'settled' | 'lacking' | 'unknown' {
+    const { connection, load } = entry[kind];
+    // A refusal of the content is about the whole document.
+    if (load === 'failed' || isRefused(entry.content) || isRefused(entry[kind])) return 'settled';
     const state = connection.getState();
-    return (
-      !entry.closed &&
-      state.kind === 'connected' &&
-      state.readOnly &&
-      state.synced &&
-      !connection.serverHasAll()
-    );
+    if (state.kind !== 'connected' || !state.readOnly || !state.synced) return 'unknown';
+    return connection.serverHasAll() ? 'settled' : 'lacking';
   }
 
-  /** Whether the comments' connection is still on its way to its first answer about the role. */
-  function commentsConnecting({ comments }: Entry): boolean {
-    const { kind } = comments.connection.getState();
-    return comments.load !== 'failed' && (kind === 'waiting' || kind === 'connecting');
+  function mayBeRefused(entry: Entry, kind: DocumentKind): boolean {
+    return !entry.closed && refusalOf(entry, kind) === 'lacking';
   }
 
   function watchRefusals(documentId: Uuid, owner: Uuid, entryOf: () => Entry): RefusalWatch {
@@ -500,8 +504,9 @@ export function createContentManager(options: {
       // Without a screen, a background upload resets what is refused, and when.
       mayBeRefused: (kind) => entryOf().leases > 0 && mayBeRefused(entryOf(), kind),
       // A content reset needs the comments, to settle those on refused text. Without them they
-      // would wait for that text forever.
-      mayStart: (kind) => kind === 'comments' || !commentsConnecting(entryOf()),
+      // would wait for that text forever. They needn't be connected: what is settled is saved here,
+      // and uploads like any comment.
+      mayStart: (kind) => kind === 'comments' || entryOf().comments.load !== 'loading',
       watchRole(kind, onRole) {
         const roles = LocalDatabase.liveQuery(() => loweredRole(db, owner, documentId, kind));
         const subscription = roles.subscribe({
@@ -523,15 +528,13 @@ export function createContentManager(options: {
   /** Never rejects. Once it has reset the doc, `onReplaced` closes the entry. */
   async function resetDoc(entry: Entry, kind: DocumentKind): Promise<ResetOutcome> {
     const { documentId } = entry;
-    const commenting = entry.comments.connection.getState();
     const outcome = await resetRefused({
       db,
       userId: entry.userId,
       documentId,
       kind,
       session: entry[kind].session,
-      comments:
-        commenting.kind === 'connected' && !commenting.readOnly ? entry.comments.session.doc : null,
+      comments: entry.comments.load === 'loaded' ? entry.comments.session.doc : null,
       isOutdated: () => outdated.isOutdated(),
       fetchServer: async () => {
         const server = await fetchServerVersion({
@@ -653,6 +656,8 @@ export function createContentManager(options: {
         () => {
           channel.load = 'loaded';
           startIfEligible(entry);
+          // A content reset may have waited for the comments.
+          entry.refusals.check();
         },
         (error: unknown) => {
           channel.load = 'failed';
@@ -661,7 +666,6 @@ export function createContentManager(options: {
             console.warn('Opening a document to upload its changes failed', error);
           }
           checkHold(entry);
-          // A content reset may have waited for comments that now never connect.
           entry.refusals.check();
         },
       );

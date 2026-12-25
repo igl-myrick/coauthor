@@ -25,7 +25,10 @@ type ResetOptions = {
   kind: DocumentKind;
   /** The doc's, loaded. */
   session: ContentSession;
-  /** The comments to settle, for a content reset by someone who may still comment; else null. */
+  /**
+   * The comments, loaded, for a content reset: those on refused text are settled, if the user may
+   * still comment. Null when they can't be loaded.
+   */
   comments: Y.Doc | null;
   isOutdated: () => boolean;
   /** `fetchServerVersion`. The doc it gives is destroyed here. */
@@ -92,6 +95,8 @@ async function resetOnce(options: ResetOptions): Promise<ResetOutcome> {
       kind === 'content' ? refusedContent(merged, server) : refusedComments(merged, server, userId);
     if (refused === 'unreadable') return 'not-now';
 
+    // Theirs isn't asked of the comments' connection, which may not be back yet.
+    const mayComment = (await loweredRole(db, userId, documentId, 'comments')) === null;
     // `resetToServer` checks these again. Here they keep the threads from being settled for nothing.
     const role = await loweredRole(db, userId, documentId, kind);
     const now = await contentStamp(db, key);
@@ -100,7 +105,7 @@ async function resetOnce(options: ResetOptions): Promise<ResetOutcome> {
 
     // Before the swap: after it, a crash in between would leave them waiting forever.
     const settled =
-      kind === 'content' && comments !== null
+      kind === 'content' && comments !== null && mayComment
         ? { comments, anchors: settleRefusedAnchors(comments, merged, server, userId) }
         : null;
     let swapped = false;

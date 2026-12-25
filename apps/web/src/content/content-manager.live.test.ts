@@ -1,7 +1,7 @@
 // The app-wide content manager against an in-process collab server and local Supabase.
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider';
 import { CONTENT_FIELD, editorExtensions } from '@coauthor/editor';
-import { createThread, placeThread, readThreads } from '@coauthor/editor/comments';
+import { createThread, placeThread, readThreads, type Anchor } from '@coauthor/editor/comments';
 import { contentStamp, replaceContent, waitingContent } from '@coauthor/editor/persistence';
 import { createCollabServer, type CollabServer } from '@coauthor/server';
 import {
@@ -94,6 +94,10 @@ type Watched = {
   slow(delay: number): void;
   /** Makes the server take in no sync message for `documentName` until the result is called. */
   holdBack(documentName: string): () => void;
+  /** Admits nobody to `documentName` until the result is called. */
+  holdAdmission(documentName: string): () => void;
+  /** Closes every connection to `documentName`, and to nothing else. */
+  closeConnections(documentName: string): void;
   stop(): Promise<void>;
 };
 
@@ -132,6 +136,24 @@ async function startServer(port = 0): Promise<Watched> {
       return () => {
         letGo();
       };
+    },
+    holdAdmission: (held) => {
+      let letIn = () => {};
+      const released = new Promise<void>((resolve) => (letIn = resolve));
+      server.hocuspocus.configuration.extensions.push({
+        async onAuthenticate({ documentName }: { documentName: string }) {
+          if (documentName === held) await released;
+        },
+      });
+      cleanups.push(() => {
+        letIn();
+      });
+      return () => {
+        letIn();
+      };
+    },
+    closeConnections: (documentName) => {
+      server.hocuspocus.closeConnections(documentName);
     },
     stop: async () => {
       if (stopped) return;
@@ -2338,13 +2360,14 @@ test("an owner's document in Trash is left alone", async () => {
   write(lease, 'still wanted');
   await trashDocument(documentId);
 
+  const asked = timesAsked(server, documentId);
   manager.resume(owner.id);
   await until(lease, (state) => isSynced(state) && state.kind === 'connected' && state.readOnly);
   await until(lease.comments, isSynced);
-  const asked = timesAsked(server, documentId);
   await anotherResets(manager, db, owner, other);
 
-  expect(timesAsked(server, documentId)).toBe(asked);
+  // Once for each doc, and for no reset.
+  expect(timesAsked(server, documentId)).toBe(asked + 2);
   expect(paragraphs(lease)).toEqual(['still wanted']);
   expect(lease.session.doc.isDestroyed).toBe(false);
 });
@@ -2362,13 +2385,14 @@ test('an outdated app is left alone', async () => {
   write(lease, 'waits for the update');
   await lower(db, documentId, 'viewer');
 
+  const asked = timesAsked(server, documentId);
   manager.resume(other.id);
   await until(lease, isSynced);
   await until(lease.comments, isSynced);
-  const asked = timesAsked(server, documentId);
   await anotherResets(manager, db, other, owner);
 
-  expect(timesAsked(server, documentId)).toBe(asked);
+  // Once for each doc, and for no reset.
+  expect(timesAsked(server, documentId)).toBe(asked + 2);
   expect(paragraphs(lease)).toEqual(['kept', 'waits for the update']);
   expect(lease.session.doc.isDestroyed).toBe(false);
 });
@@ -2380,6 +2404,9 @@ test('it finishes while someone else types without pausing', async () => {
   write(lease, 'refused');
   await lower(db, documentId, 'viewer');
   const stop = typeSteadily(writer);
+  // The server has some of it before the reset, which nothing else makes sure of.
+  const watching = await openLive(managerFor(port, tokenOf(owner)), documentId, owner);
+  await untilReceived(watching, 1);
 
   manager.resume(other.id);
   await untilHeard(heard);
@@ -2473,6 +2500,11 @@ test('another tab reopens too', async () => {
   const otherDb = createLocalDatabase(db.name);
   const otherManager = managerFor(port, tokenOf(other), {}, otherDb);
   const otherLease = await reopen(otherManager, documentId, other);
+  // Before the other tab deletes the database they share.
+  cleanups.push(() => {
+    manager.closeAll();
+    db.close();
+  });
   otherLease.setOnServer();
   const heard = [hearReplaced(lease), hearReplaced(otherLease)];
   write(lease, 'refused');
@@ -2585,7 +2617,7 @@ test('a background reset that failed is tried in the next round', async () => {
  * Writes "refused" and a comment on it. Returns what the comment names: the letters, which nobody
  * else will ever have.
  */
-function writeWithComment(lease: ContentLease): number[] {
+function writeWithComment(lease: ContentLease): Anchor {
   write(lease, 'refused');
   const { doc } = lease.session;
   // The letters are the last thing this client wrote.
@@ -2602,43 +2634,79 @@ function writeWithComment(lease: ContentLease): number[] {
   return anchor;
 }
 
-/** Where the only thread is in the text, to someone who has the document open. */
-function threadPlace(lease: ContentLease): string {
-  const [thread] = readThreads(lease.comments.session.doc);
-  if (thread === undefined) throw new Error('no thread yet');
-  // Without a view, as Node has no DOM.
+/** Where text that a comment names is, to someone who has the document open. */
+function placeOf(lease: ContentLease, anchor: Anchor): string {
+  // Without a view, as Node has no DOM. Tiptap adds the plugins with the view.
   const editor = new Editor({
     element: null,
     content: { type: 'doc', content: [{ type: 'paragraph' }] },
     extensions: editorExtensions(lease.session.doc),
   });
   try {
-    return placeThread(editor.state, thread).status;
+    const state = editor.state.reconfigure({ plugins: editor.extensionManager.plugins });
+    return placeThread(state, { anchor, quoteLength: 'refused'.length }).status;
   } finally {
     editor.destroy();
   }
+}
+
+/** Resolves once the owner has the only thread, and sees that its text is gone. */
+async function untilDetached(writer: ContentLease, refused: Anchor): Promise<void> {
+  // What they would see if it still named the refused text.
+  expect(placeOf(writer, refused)).toBe('waiting');
+  await vi.waitFor(
+    () => {
+      const [thread] = readThreads(writer.comments.session.doc);
+      if (thread === undefined) throw new Error('no thread yet');
+      expect(placeOf(writer, thread.anchor)).toBe('detached');
+    },
+    { timeout: 5000 },
+  );
 }
 
 test('a comment on refused text shows as detached to the owner', async () => {
   const { port } = await startServer();
   const { documentId, writer, db, manager, lease } = await sharedDocument(port);
   const heard = hearReplaced(lease);
-  writeWithComment(lease);
+  const anchor = writeWithComment(lease);
   await lower(db, documentId, 'commenter');
 
   manager.resume(other.id);
   await untilHeard(heard);
   const again = await reopen(manager, documentId, other);
   again.setOnServer();
-  await vi.waitFor(() => {
-    expect(threadPlace(writer)).toBe('detached');
-  });
+  await untilDetached(writer, anchor);
 });
 
-test('the content waits for the comments to connect, to settle those on refused text', async () => {
+test('back online with a lowered role, comments that connect only later are settled', async () => {
+  const server = await startServer();
+  const { documentId, writer, db, manager, lease } = await sharedDocument(server.port);
+  const heard = hearReplaced(lease);
+  manager.resume(other.id);
+  await until(lease, isSettled);
+  await until(lease.comments, isSettled);
+
+  // Open, then offline: both docs stay "offline" until each is admitted again.
+  const letContentIn = server.holdAdmission(`doc:${documentId}`);
+  const letCommentsIn = server.holdAdmission(`doc:${documentId}:comments`);
+  await dropSockets(server, lease);
+  const anchor = writeWithComment(lease);
+  await lower(db, documentId, 'commenter');
+  letContentIn();
+  await untilHeard(heard);
+  expect(remarks(writer)).toEqual([]);
+
+  const again = await reopen(manager, documentId, other);
+  again.setOnServer();
+  letCommentsIn();
+  await untilDetached(writer, anchor);
+  expect(await db.refusedEdits.count()).toBe(1);
+});
+
+test('the content waits for the comments to load, to settle those on refused text', async () => {
   const { port } = await startServer();
   const { documentId, writer, db, manager, lease } = await sharedDocument(port);
-  writeWithComment(lease);
+  const anchor = writeWithComment(lease);
   lease.release();
   await vi.waitFor(async () => {
     expect(await waitingKinds(db)).toEqual(['comments', 'content']);
@@ -2660,9 +2728,7 @@ test('the content waits for the comments to connect, to settle those on refused 
   await untilHeard(heard);
   const again = await reopen(manager, documentId, other);
   again.setOnServer();
-  await vi.waitFor(() => {
-    expect(threadPlace(writer)).toBe('detached');
-  });
+  await untilDetached(writer, anchor);
 });
 
 test('closed during the fetch, a document is left to the next upload', async () => {
@@ -2723,4 +2789,72 @@ test('released while its content is being swapped, a document closes only after 
   expect(manager.observe(documentId, other.id)).toBeNull();
   expect(await db.refusedEdits.count()).toBe(1);
   expect(paragraphs(await reopen(manager, documentId, other))).toEqual(['kept']);
+});
+
+/**
+ * Uploads a document whose edits are refused, up to where the server has answered for both docs and
+ * only what it has is left to record. `record` lets that go on.
+ */
+async function uploadUpToRecording(manager: ContentManager, documentId: string) {
+  let record = () => {};
+  recordsHeldBack.until = new Promise((resolve) => (record = resolve));
+  const upload = manager.uploadInBackground(documentId, other.id);
+  const watch = manager.observe(documentId, other.id);
+  if (watch === null) throw new Error('not open');
+  await vi.waitFor(
+    () => {
+      for (const state of [watch.getState(), watch.getCommentsState()]) {
+        if (state?.kind !== 'connected' || !state.synced) throw new Error('not finished yet');
+        if (!state.readOnly) expect(state.unsyncedChanges).toBe(0);
+      }
+    },
+    { timeout: 5000 },
+  );
+  return { upload, watch, record };
+}
+
+test('a connection that drops before the reset interrupts the upload', async () => {
+  const server = await startServer();
+  const { documentId, db, manager } = await closedDocument(server.port, 'commenter');
+  const { upload, watch, record } = await uploadUpToRecording(manager, documentId);
+  for (const socket of server.openSockets) socket.destroy();
+  await vi.waitFor(() => {
+    expect(watch.getState()?.kind).toBe('offline');
+  });
+  record();
+
+  expect(await upload).toEqual(INTERRUPTED);
+  expect(await waitingKinds(db)).toContain('content');
+  expect(await manager.uploadInBackground(documentId, other.id)).toEqual({
+    kind: 'finished',
+    refused: ['content'],
+  });
+  expect(await waitingContent(db)).toEqual([]);
+  expect(await db.refusedEdits.count()).toBe(1);
+});
+
+test('comments whose connection drops before the reset are left for the next round', async () => {
+  const server = await startServer();
+  const { documentId, db, manager } = await closedDocument(server.port, 'viewer');
+  const { upload, watch, record } = await uploadUpToRecording(manager, documentId);
+  const letIn = server.holdAdmission(`doc:${documentId}:comments`);
+  server.closeConnections(`doc:${documentId}:comments`);
+  await vi.waitFor(() => {
+    expect(watch.getCommentsState()?.kind).not.toBe('connected');
+  });
+  expect(watch.getState()?.kind).toBe('connected');
+  record();
+
+  expect(await upload).toEqual({ kind: 'finished', refused: ['content'] });
+  expect(await waitingKinds(db)).toEqual(['comments']);
+  letIn();
+  await vi.waitFor(() => {
+    expect(manager.observe(documentId, other.id)).toBeNull();
+  });
+  expect(await manager.uploadInBackground(documentId, other.id)).toEqual({
+    kind: 'finished',
+    refused: ['content', 'comments'],
+  });
+  expect(await waitingContent(db)).toEqual([]);
+  expect(await db.refusedEdits.count()).toBe(2);
 });
