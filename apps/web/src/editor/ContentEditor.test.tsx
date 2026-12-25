@@ -104,6 +104,75 @@ test('a read-only editor can take focus and says it is read-only', async () => {
   expect(document.activeElement).toBe(textbox());
 });
 
+/** Content an editor changes by itself: it links the address, or adds a paragraph at the end. */
+const CHANGED_BY_ITSELF: [name: string, blocks: [type: string, text: string][]][] = [
+  [
+    'a web address',
+    [
+      ['paragraph', 'see example.com'],
+      ['paragraph', 'More'],
+    ],
+  ],
+  [
+    'an email address',
+    [
+      ['paragraph', 'mail bob@acme.com'],
+      ['paragraph', 'More'],
+    ],
+  ],
+  [
+    'a name like an address',
+    [
+      ['paragraph', 'see README.md'],
+      ['paragraph', 'More'],
+    ],
+  ],
+  [
+    'a heading last',
+    [
+      ['paragraph', 'Text'],
+      ['heading', 'Title'],
+    ],
+  ],
+  [
+    'a list last',
+    [
+      ['paragraph', 'Text'],
+      ['bulletList', 'One'],
+    ],
+  ],
+];
+
+test.each(CHANGED_BY_ITSELF)(
+  'writes nothing by itself when read-only: %s',
+  async (_name, blocks) => {
+    const doc = new Y.Doc();
+    const last = blocks.at(-1)?.[1] ?? '';
+    doc.getXmlFragment(CONTENT_FIELD).push(
+      blocks.map(([type, text]) => {
+        const block = new Y.XmlElement(type === 'bulletList' ? 'paragraph' : type);
+        block.insert(0, [new Y.XmlText(text)]);
+        if (type !== 'bulletList') return block;
+        const [list, item] = [new Y.XmlElement(type), new Y.XmlElement('listItem')];
+        item.insert(0, [block]);
+        list.insert(0, [item]);
+        return list;
+      }),
+    );
+    const onUpdate = vi.fn();
+    doc.on('update', onUpdate);
+    const { textbox, getEditor } = renderEditor(doc, false);
+    await waitFor(() => {
+      expect(textbox().textContent).toContain(last);
+    });
+    // Whatever a plugin changed is written the next time the view updates.
+    act(() => {
+      getEditor().commands.setTextSelection(2);
+    });
+    expect(onUpdate).not.toHaveBeenCalled();
+  },
+);
+
 test('content it cannot parse locks the editor and keeps the doc', async () => {
   const doc = docWithParagraph('Hello');
   const { textbox, onContentError } = renderEditor(doc);

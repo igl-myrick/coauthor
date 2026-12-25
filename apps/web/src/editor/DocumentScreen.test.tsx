@@ -604,6 +604,16 @@ describe('comments', () => {
     if (dom?.editor === undefined) throw new Error('no editor');
     return dom.editor;
   };
+  /** Someone else deletes the text, and that arrives. */
+  const arrivesDeleted = (content: Y.Doc, phrase: string) => {
+    const theirs = device();
+    Y.applyUpdate(theirs.content, Y.encodeStateAsUpdate(content), 'remote');
+    theirs.editor.commands.deleteRange(theirs.find(phrase));
+    act(() => {
+      Y.applyUpdate(content, Y.encodeStateAsUpdate(theirs.content), 'remote');
+    });
+    theirs.destroy();
+  };
   const commentsButton = () => screen.getByRole('button', { name: /^Comments, \d+ open$/ });
   const openPanel = () => {
     fireEvent.click(commentsButton());
@@ -1208,15 +1218,12 @@ describe('comments', () => {
     });
 
     test('a card whose text is deleted closes, without moving focus', async () => {
-      const { area } = await openCommented('commenter');
+      const { area, lease } = await openCommented('commenter');
       fireEvent.click(await highlightOn('brave new'));
       expect(card()).not.toBeNull();
       const elsewhere = screen.getByRole('button', { name: /^Comments,/ });
       elsewhere.focus();
-      act(() => {
-        const editor = currentEditor();
-        editor.commands.deleteRange({ from: 7, to: 16 });
-      });
+      arrivesDeleted(lease.session.doc, 'brave new');
       await waitFor(() => {
         expect(card()).toBeNull();
       });
@@ -1226,15 +1233,13 @@ describe('comments', () => {
     });
 
     test('a card someone else deletes the text of, with focus in it, leaves focus on the text', async () => {
-      await openCommented('commenter');
+      const { lease } = await openCommented('commenter');
       fireEvent.click(await highlightOn('brave new'));
       const reply = await screen.findByRole('button', { name: 'Reply…' });
       act(() => {
         reply.focus();
       });
-      act(() => {
-        currentEditor().commands.deleteRange({ from: 7, to: 16 });
-      });
+      arrivesDeleted(lease.session.doc, 'brave new');
       await waitFor(() => {
         expect(card()).toBeNull();
       });
