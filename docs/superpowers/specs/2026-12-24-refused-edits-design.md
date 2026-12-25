@@ -56,7 +56,7 @@ For each of the two docs separately, all of these must hold:
 
 Condition 3 is what makes this safe: an outdated app and an owner's document in Trash are read-only too, but their edits are still wanted. It also means every tab's editor is already locked when a reset starts, because tabs share the role.
 
-**What the server lacks came from the person**, or from their editor while they could still edit. Editors add links and a paragraph at the end by themselves; a read-only one doesn't (`ReadOnlyContent` in `packages/editor`), or a viewer who typed nothing would be told their changes weren't saved. One rare gap is left: when others undo everything while it is open, the Yjs binding still writes an empty paragraph.
+**What the server lacks came from the person**, or from their editor while they could still edit. Editors add links and a paragraph at the end by themselves; a read-only one doesn't (`ReadOnlyContent` in `packages/editor`), or a viewer who typed nothing would be told their changes weren't saved. One rare gap is left: someone demoted with the document open had typed in the same empty line as someone else, whose text arrives afterwards. The Yjs binding may join the two, which gives one notice about nothing.
 
 Someone demoted while connected, who then reopens the document offline and edits before the new role arrives, is covered: the edits are found at the next connection.
 
