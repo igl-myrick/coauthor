@@ -115,6 +115,8 @@ The warning is added to the body when the open document's connection can't confi
 
 The warning: `Some of your changes may not have reached the server yet. If you leave now, they may be lost.` It says "may" both times **(call)**: the device can't be sure they're missing, and edits already queued on the shared socket can still go out when it reconnects (see "On confirm"). Viewers and commenters never see it, since the server refuses their content writes **(call)**. Their edits to the comments doc come with 4.10, which should revisit this rule.
 
+**Changes set aside (added 2026-12-24, [refused edits design](2026-12-24-refused-edits-design.md), §3):** leaving also removes the copy kept of edits the server refused. If there is one, the body adds, whatever the role and the connection: `You have changes set aside from this document. If you leave now, they will be lost.`
+
 The dialog reads the open document's connection through the content manager. The document is open, because Leave is reached only from its header. Since a later task (5.8) brings the row menu, how the dialog gets the state is left to the builder, as long as it never opens a connection to a document that isn't already open.
 
 **On confirm:**

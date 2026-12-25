@@ -1,6 +1,6 @@
 # Losing write access while offline (task 5.3): design
 
-Status: approved by the maintainer · 2026-12-24
+Status: approved by the maintainer · 2026-12-24 · corrected in place the same day where the build differs
 
 **(call)** marks a decision the author made, not the maintainer. "The spec" means `2026-12-01-domain-model-and-database-design.md`. Terms follow `GLOSSARY.md`.
 
@@ -64,20 +64,20 @@ Someone demoted while connected, who then reopens the document offline and edits
 
 In this order:
 
-1. **Fetch the server's version** into a new, empty doc, over a read-only connection of its own without presence. Until it has answered in full, nothing changes. If it drops or takes over 60 seconds, try again at the next connection.
-2. **Compare.** Build the copy with `rebuildContent` from the local doc, and the same from the server's version. If they are equal, nothing visible was lost: reset without a notice **(call)**.
-3. **Fix comment threads** the person can still write (§4).
-4. **Swap in one transaction:** check that the user, the document and the lowered role still stand and that no new edit was saved since step 2 (else start over); record what was refused (§3); clear that doc's stored content and upload record; store the server's version, marked as received, so it doesn't count as waiting.
+1. **Fetch the server's version** into a new, empty doc, over a read-only connection of its own without presence. Until it has answered in full, nothing changes. If it drops or takes over 60 seconds, the reset has failed (below).
+2. **Compare.** Merge everything this device has, other tabs' saved edits included, with the server's version, and build the copy from that with `rebuildContent`. If it shows the same as the server's version, nothing visible was lost: reset without a notice **(call)**.
+3. **Settle comment threads** (§4), after checking that the role still stands and no edit was made since step 1. If the swap then fails, they are put back.
+4. **Swap in one transaction:** check that the user, the document and the lowered role still stand and that no new edit was saved since step 1 (else the reset has failed); record what was refused (§3); clear that doc's stored content and upload record; store the server's version, marked as received, so it doesn't count as waiting.
 5. **Reopen** the doc in every tab.
 
-If any step fails, for example because storage is full, the document stays as it was and the next connection tries again.
+If any step fails, for example because storage is full, the document stays as it was. An open one tries again after 30 seconds, and at the next connection; a closed one in the background upload's next round.
 
-**Content and comments reset separately.** `clearPersistence` clears both, so the persistence interface gains a function that replaces one of them.
+**Content and comments reset separately.** `clearPersistence` clears both, so the persistence interface gains `replaceContent`, which replaces one of them. `storedContent` reads what is saved, other tabs' edits included, and `contentStamp` tells whether that changed since.
 
 **Every tab must let go of its old doc.** A throwaway test on 2026-12-24 showed that after a delete and re-add in one transaction, `y-dexie` doesn't notice the deletion. A doc already open keeps the refused text and mixes it with the server's. Reopening in the same tab gets that same doc from `y-dexie`'s cache. So:
 
 - a stored doc's row carries a mark that changes with each replacement **(call)**. Every attached doc watches it, and on a change it detaches, destroys `y-dexie`'s doc and tells its owner it was replaced;
-- nothing such a doc still tries to save may reach the new content;
+- nothing such a doc still tries to save may reach the new content: a tab that hasn't heard of the replacement yet has its save refused in the save's own transaction, by a marker row in the updates table;
 - the content manager then opens a new doc for the same screen, and the editor shows it. The old connection is closed first, and never sends.
 
 **Two tabs** can find the same refusal. Only one resets, under a Web Lock for that document and doc **(call)**. The mark also tells the other that it is done, so there is one record, never two.
@@ -105,7 +105,7 @@ A demoted editor may still comment, so the server can accept a comment while ref
 
 **An exception to ADR 0006 (maintainer, 2026-12-24).** The ADR says a thread's anchor is never rewritten. A reset may rewrite one: only the thread's author, only during a reset, only for letters the server refused.
 
-Before the content is swapped, the reset looks at the person's own threads that name letters the server lacks:
+Just before the content is swapped, the reset looks at the person's own threads that name letters the server lacks. It does so whenever the role on this device may still write comments, whether or not the comments are connected, since the change is saved here and uploads later. A viewer's threads aren't touched. If the swap fails, the anchors are put back as they were (`settleRefusedAnchors` returns what it changed, and `restoreAnchors` undoes it).
 
 1. **Follow refused letters back.** Pressing Enter or making a heading rewrites text under new IDs, so a comment can name only refused letters while the original words are still there. The local doc's record of moves links the two, and goes with the reset. So each refused letter is replaced by the one the server has, where the record knows it, in order and within the 500-run limit.
 2. **Keep** the letters the server already has.
@@ -154,7 +154,7 @@ All other wording is **(call)**.
 
 - **The spec:** §2 "Losing write access while offline" (set aside, then reset at once), §5 (the table, and sign-out).
 - **ADR 0006 and the comments design:** the exception in §4.
-- **`CLAUDE.md`:** the new persistence function in the interface list, and where set-aside copies are stored.
+- **`CLAUDE.md`:** the new persistence functions in the interface list, and where set-aside copies are stored.
 - **Managing collaborators design:** the Leave warning.
 - **Design system §5:** "Access lost" loses "Save a copy"; the "Not saved" row gains this case.
 - **Slice plan:** 5.3 links here; the lost-access page becomes its own row, **5.3a**.

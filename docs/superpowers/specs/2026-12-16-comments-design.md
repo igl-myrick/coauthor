@@ -121,7 +121,7 @@ Y.Map 'threads': threadId → Y.Map {
 }
 ```
 
-**`anchor` (changed 2026-12-17, ADR 0006)** names every letter of the phrase by its Yjs ID, not only its ends, and is never rewritten. Past 500 runs it keeps the first and last 250. No stored comments exist, so nothing migrates.
+**`anchor` (changed 2026-12-17, ADR 0006)** names every letter of the phrase by its Yjs ID, not only its ends, and is never rewritten, with one exception: a reset after refused edits may rewrite the anchors of the person's own threads, only for letters the server refused (maintainer, 2026-12-24; ADR 0006 and the [refused edits design](2026-12-24-refused-edits-design.md), §4). Past 500 runs it keeps the first and last 250. No stored comments exist, so nothing migrates.
 
 All reads and writes go through functions in a new entry point, `@coauthor/editor/comments` **(call)**:
 
@@ -165,7 +165,7 @@ An outdated app may still comment; the server allows it. What matters is whether
 - Each has its own state. Their answers differ on purpose: a commenter's content is read-only and their comments are not, and an outdated app's content is read-only while its comments are not. A **refusal** of the content is different: it is about the whole document, so it pauses the comments' connection and stops writing them too (2026-12-22, milestone 4 review).
 - **A comments problem never blocks the content.** If comments can't load, the document opens, with no threads and commenting off.
 - **Closing a document** waits for unsent comments as it does for unsent content, within the same 30-second grace.
-- **The Leave warning** shows for editors when either doc may have unsent changes, and now for commenters when comments may. Viewers never see it.
+- **The Leave warning** shows for editors when either doc may have unsent changes, and now for commenters when comments may. Viewers never see it. Since 2026-12-24 anyone, viewers included, is warned about changes set aside from the document ([refused edits design](2026-12-24-refused-edits-design.md), §3).
 - **The status line** says "Saved" only when both are in. Otherwise it shows content's state first, then comments' **(call)**. For a commenter, "Up to date" becomes "Saved", since they can now write something.
 - A failed save of comments on the device shows the same banner as for content.
 

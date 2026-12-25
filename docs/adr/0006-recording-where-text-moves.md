@@ -4,6 +4,8 @@ Status: accepted (maintainer, 2026-12-17)
 
 Amended 2026-12-17 (maintainer): compact per-session storage.
 
+Amended 2026-12-24 (maintainer): a reset after refused edits may rewrite an anchor.
+
 The Yjs binding can't move or split text. It saves Enter, a join, a heading or a list by deleting the text and writing a copy, which has new Yjs IDs. Undo does the same. So anything that points at text by its Yjs ID, as comments do, ends up pointing at deleted text.
 
 Task 4.10b repaired comments afterwards: each device compared the document before and after a change and rewrote the anchors that broke. That comparison is a guess, and it loses a highlight in 7.8% of harsh random runs of offline edits. Matching the surrounding words brought that to 1.9%.
@@ -11,7 +13,7 @@ Task 4.10b repaired comments afterwards: each device compared the document befor
 ## Decision
 
 1. **The device that makes an edit records it.** It alone knows exactly which letters became which. When an edit, undo or redo replaces text with a copy, it adds to the content doc's `Y.Map` named `textMoveSessions`. Each editing session has its own list there, under its Yjs client ID, and adds one chunk an edit: the day it was written, then each move (`fromClient, fromClock, toClient, toClock, length`) as small whole numbers (`packages/editor/src/text-move-codec.ts`). A chunk that isn't exactly right is skipped whole. Records are only ever added.
-2. **Readers follow the record both ways.** Two letters joined by a record, or by a chain of them, are the same letter. A comment stores the letters it is about and is shown where they are now. Nothing is rewritten, so devices have nothing to conflict over.
+2. **Readers follow the record both ways.** Two letters joined by a record, or by a chain of them, are the same letter. A comment stores the letters it is about and is shown where they are now. Nothing is rewritten, so devices have nothing to conflict over. **One exception (2026-12-24):** when a document is reset because the server refused someone's edits, the reset may rewrite the anchors of that person's own comments, only for letters the server refused. No other device ever gets those letters, so the comment would wait for them forever (`docs/superpowers/specs/2026-12-24-refused-edits-design.md`, §4).
 3. **This increments `CONTENT_SCHEMA_VERSION`**, although no node, mark or attribute changes. An app that doesn't record breaks highlights for everyone: with one of three devices not recording, 13% of random runs lost one. ADR 0004 then makes outdated apps read-only until they update.
 
 ## Consequences

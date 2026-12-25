@@ -24,7 +24,7 @@ It also fixes a bug found while planning it (maintainer, 2026-12-23): after a re
 - **Anything on screen.** 5.4 and 5.2 show it.
 - **Leave in the row menu**, and the owner who loses ownership with Share open: new task 5.8a (maintainer, 2026-12-23).
 - **Uploading while the app is closed.**
-- **Edits the server refuses** (5.3). They stay waiting.
+- **Edits the server refuses** (5.3). They stay waiting. Since 2026-12-24, those refused because the role was lowered don't: see "Refused changes".
 - **Time limits on metadata sync requests** (5.2).
 
 ## Anti-goals
@@ -120,6 +120,8 @@ The hold ends, and the entry closes unless a lease has it, when:
 - the content can't be loaded. Logged, and not tried again until the app restarts.
 
 **Refused changes.** When a doc finishes with changes the server won't take, the uploader remembers it in memory, for content and comments separately: its highest row number, and the `changeSeq` of the document's row and of the user's own grant. It tries that doc again only when one of these differs, or after a restart **(call)**. So a restore or a role change brings a new attempt without the client working out roles, and a new comment uploads even if the content was refused. A new edit costs one more attempt, never a loop.
+
+**Since 5.3 (2026-12-24, [refused edits design](2026-12-24-refused-edits-design.md), §2):** if the refusal is because the user's role was lowered, the hold also resets that doc to the server's version and sets the edits aside, so nothing stays waiting. A reset that fails isn't remembered as a refusal, and the next round tries again.
 
 **Stopping.** Signing out, losing the session and switching user end every hold through the manager's `pause`, `resume` and `closeAll`. Leaving or purging uses `discard`, which ends a hold too. `stopOnUpgrade` stops the uploader and releases its lock.
 

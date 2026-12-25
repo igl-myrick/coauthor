@@ -95,6 +95,9 @@ _Avoid_: personal document, private document (personal means one user's starred,
 A change made on a device that the server refused. "Not saved" is its UI label; it is shown until the user dismisses it.
 _Avoid_: conflict, failed change, sync error
 
+**Set-aside edits**:
+Edits the server refused because the user's role was lowered, kept on this device outside the document until saved or discarded.
+
 ### Accounts
 
 **Account deletion**:
