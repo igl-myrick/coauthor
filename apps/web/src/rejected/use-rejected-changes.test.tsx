@@ -4,8 +4,8 @@ import type { DocumentRecord, LocalDatabase } from '@coauthor/sync';
 import { renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { testDatabase } from '../test/render-app';
-import { putDocument, putRejectedChange, putRejectedRename } from '../test/seed';
-import { useNotSaved, useRejectedChanges } from './use-rejected-changes';
+import { putDocument, putRefusedEdits, putRejectedChange, putRejectedRename } from '../test/seed';
+import { useNotSaved, useRefusedEdits, useRejectedChanges } from './use-rejected-changes';
 
 let db: LocalDatabase;
 let document: DocumentRecord;
@@ -126,4 +126,37 @@ test('useNotSaved: a rejected create, rejected changes, or nothing', async () =>
   await waitFor(() => {
     expect(result.current).toBeNull();
   });
+});
+
+test('useNotSaved: refused edits alone are changes', async () => {
+  const { result, rerender } = renderHook(({ row }) => useNotSaved(db, row), {
+    initialProps: { row: document },
+  });
+  await putRefusedEdits(db, uuidv7());
+  const { id } = await putRefusedEdits(db, document.id);
+  await waitFor(() => {
+    expect(result.current).toBe('changes');
+  });
+  rerender({ row: { ...document, syncState: 'conflict', version: 0 } });
+  expect(result.current).toBe('create');
+  rerender({ row: document });
+
+  // The other document's are still there.
+  await db.refusedEdits.delete(id);
+  await waitFor(() => {
+    expect(result.current).toBeNull();
+  });
+});
+
+test("useRefusedEdits: the document's own, oldest first, whatever their IDs", async () => {
+  const third = await putRefusedEdits(db, document.id, { refusedAt: at(3) });
+  const first = await putRefusedEdits(db, document.id, { refusedAt: at(1) });
+  const second = await putRefusedEdits(db, document.id, { refusedAt: at(2) });
+  await putRefusedEdits(db, uuidv7(), { refusedAt: at(0) });
+
+  const { result } = renderHook(() => useRefusedEdits(db, document.id));
+  await waitFor(() => {
+    expect(result.current).toBeDefined();
+  });
+  expect(result.current!.map((edits) => edits.id)).toEqual([first.id, second.id, third.id]);
 });

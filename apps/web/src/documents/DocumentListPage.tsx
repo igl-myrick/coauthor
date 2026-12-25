@@ -1,6 +1,7 @@
 import type { Uuid } from '@coauthor/shared';
-import { useRouteContext } from '@tanstack/react-router';
+import { useNavigate, useRouteContext } from '@tanstack/react-router';
 import { useMemo, useRef, useState } from 'react';
+import { useHasSession } from '../auth/session-status';
 import { ListHeading } from '../list/ListHeading';
 import { NotSavedDialog } from '../rejected/NotSavedDialog';
 import { useLayout } from '../shell/layout';
@@ -20,7 +21,9 @@ import { needsConfirmation, useRowActions, type ConfirmedAction } from './use-ro
  * where that is called for. Each list's route renders it with the list's name.
  */
 export function DocumentListPage({ list }: { list: ListName }) {
-  const { db, userId, content } = useRouteContext({ from: '/_signed-in' });
+  const { db, supabase, userId, content } = useRouteContext({ from: '/_signed-in' });
+  const hasSession = useHasSession();
+  const navigate = useNavigate();
   const result = useDocumentList(db, userId, list);
   const [query, setQuery] = useState('');
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -92,6 +95,8 @@ export function DocumentListPage({ list }: { list: ListName }) {
       {notSaved !== null && (
         <NotSavedDialog
           db={db}
+          supabase={supabase}
+          hasSession={hasSession !== false}
           documentId={notSaved.id}
           announce={announce}
           onClose={() => {
@@ -99,6 +104,9 @@ export function DocumentListPage({ list }: { list: ListName }) {
           }}
           onDiscard={() => {
             void run('discard', result?.items.find((item) => item.id === notSaved.id) ?? notSaved);
+          }}
+          onSaved={(copyId) => {
+            void navigate({ to: '/documents/$documentId', params: { documentId: copyId } });
           }}
           fallbackFocus={() => headingRef.current}
         />

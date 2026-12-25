@@ -15,8 +15,15 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import * as Y from 'yjs';
 import { installMatchMedia } from '../test/match-media';
+import { fakeSupabase } from '../test/fake-supabase';
 import { renderApp, testDatabase } from '../test/render-app';
-import { putDocument, putGrant, putRejectedRename } from '../test/seed';
+import {
+  copyHolding,
+  putDocument,
+  putGrant,
+  putRefusedEdits,
+  putRejectedRename,
+} from '../test/seed';
 
 let db: LocalDatabase;
 let userId: Uuid;
@@ -771,5 +778,28 @@ describe('changes the server rejected', () => {
     const said = await screen.findByText('Discarded "Mine"');
     expect(said.getAttribute('aria-live')).toBe('polite');
     expect(said.getAttribute('role')).toBeNull();
+  });
+});
+
+test('refused edits are saved from the banner, and the new document opens', async () => {
+  const { id } = await sharedDocument('viewer', 'Plan');
+  await putRefusedEdits(db, id, { copy: copyHolding('my edits') });
+  const supabase = fakeSupabase();
+  supabase.rpc.mockImplementation(((name: string) =>
+    Promise.resolve({ data: name === 'authorize_copy' ? true : [], error: null })) as never);
+  const { router } = renderApp(db, path(id), supabase);
+  fireEvent.click(await screen.findByRole('button', { name: 'Details' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Save as a new document' }));
+
+  const area = await editorArea('Copy of Plan');
+  await waitFor(() => {
+    expect(area.textContent).toBe('my edits');
+  });
+  expect(router.state.location.pathname).not.toBe(path(id));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await act(() => router.navigate({ to: '/documents/$documentId', params: { documentId: id } }));
+  await editorArea('Plan');
+  await waitFor(() => {
+    expect(bannerTexts()).toEqual([VIEWER]);
   });
 });

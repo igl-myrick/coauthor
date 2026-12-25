@@ -24,6 +24,8 @@ import type { Editor } from '@tiptap/react';
 import { addReply, deleteComment, createThread, readThreads } from '@coauthor/editor/comments';
 import { within } from '@testing-library/react';
 
+// The session's status comes from the router, which these tests don't have.
+vi.mock('../auth/session-status', () => ({ useHasSession: () => true }));
 vi.mock('./download-html', () => ({ downloadHtml: vi.fn() }));
 
 let db: LocalDatabase;

@@ -1,67 +1,99 @@
 import type { Uuid } from '@coauthor/shared';
 import {
+  discardSetAside,
   dismissRejectedChanges,
   isRejectedCreate,
   retryCreate,
   type LocalDatabase,
 } from '@coauthor/sync';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { X } from 'lucide-react';
 import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
 import { displayTitle } from '../documents/display-title';
 import { useDocumentRow } from '../editor/use-document-row';
 import { ConfirmDialog } from '../sharing/ConfirmDialog';
+import { useAnnouncement } from '../sharing/use-announcement';
 import { ModalDialog } from '../shell/ModalDialog';
-import { useRejectedChanges } from './use-rejected-changes';
+import { SetAsideItem } from './SetAsideItem';
+import { useRefusedEdits, useRejectedChanges } from './use-rejected-changes';
 import './NotSavedDialog.css';
 
 /**
  * Says which changes to a document weren't saved, and why (rejected changes design, "The
- * dialog"). Dismiss forgets them; closing doesn't. For a document whose create the server
- * rejected, it offers Retry and Discard instead. Mounted to open and unmounted to close; it
+ * dialog"). Dismiss forgets them; closing doesn't. Refused edits with a kept copy are saved or
+ * discarded one by one instead (refused edits design, §5). For a document whose create the server
+ * rejected, it offers Retry and Discard. Mounted to open and unmounted to close; it
  * asks to close by itself when there is nothing left to say.
  */
 export function NotSavedDialog({
   db,
+  supabase,
+  hasSession,
   documentId,
   announce,
   onClose,
   onDiscard,
+  onSaved,
   fallbackFocus,
 }: {
   db: LocalDatabase;
+  supabase: SupabaseClient;
+  /** Whether saving a copy can ask the server. */
+  hasSession: boolean;
   documentId: Uuid;
   /** Says something once the dialog has closed. */
   announce: (text: string) => void;
   onClose: () => void;
   /** The user confirmed discarding the document. Called after `onClose`. */
   onDiscard: () => void;
+  /**
+   * Refused edits were saved as this new document. Called after `onClose`, and not if the user
+   * closed the dialog first.
+   */
+  onSaved: (copyId: Uuid) => void;
   /** Takes focus when what opened the dialog has gone, or is about to. */
   fallbackFocus: () => HTMLElement | null;
 }) {
   const document = useDocumentRow(db, documentId);
   const changes = useRejectedChanges(db, documentId);
+  const refused = useRefusedEdits(db, documentId);
   const headingId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [discarding, setDiscarding] = useState(false);
+  const { spoken, announce: announceHere } = useAnnouncement();
 
   const create = isRejectedCreate(document);
-  const loading = document === undefined || changes === undefined;
-  const settled = !loading && (document === null || (!create && changes.mutationIds.length === 0));
+  const loading = document === undefined || changes === undefined || refused === undefined;
+  const nothingLeft = !loading && changes.mutationIds.length === 0 && refused.length === 0;
+  const settled = !loading && (document === null || (!create && nothingLeft));
 
   // The badge or banner that opened the dialog goes with the last change, perhaps a moment
   // after the dialog: focus must not be left on it.
   const openerGoes = useRef(false);
 
   const onCloseRef = useRef(onClose);
+  const onSavedRef = useRef(onSaved);
   useLayoutEffect(() => {
     onCloseRef.current = onClose;
+    onSavedRef.current = onSaved;
   });
+  // A save can outlast the dialog. Its document opens unless the user left: the dialog may only
+  // have closed by itself, because it saw the saved copy go before the save reported back.
+  const open = useRef(true);
+  const closedItself = useRef(false);
+  useLayoutEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
   // The dialog stays, empty, until its owner has closed it, so that it goes after
   // `openerGoes` is set. Before the browser paints, so the empty one never shows.
   useLayoutEffect(() => {
     if (!settled) return;
     openerGoes.current = true;
+    closedItself.current = true;
     onCloseRef.current();
   }, [settled]);
 
@@ -87,13 +119,34 @@ export function NotSavedDialog({
 
   if (loading) return null;
   const title = displayTitle(document?.title ?? '');
+  const copies = refused.filter(({ copy }) => copy !== null);
+  const notices = refused.filter(({ copy }) => copy === null);
+  const dismissable = changes.mutationIds.length > 0 || notices.length > 0;
+
+  // Here for while the dialog stays open, when nothing outside it is read out.
+  const say = (text: string) => {
+    announceHere(text);
+    announce(text);
+  };
+
+  const saved = (copyId: Uuid) => {
+    if (open.current) {
+      openerGoes.current = true;
+      onCloseRef.current();
+    } else if (!closedItself.current) return;
+    onSavedRef.current(copyId);
+  };
 
   const dismiss = async () => {
     setProblem(null);
     try {
       // Only what the dialog shows. One that arrives now keeps it open.
       await dismissRejectedChanges(db, changes.mutationIds);
-      announce('Dismissed');
+      await discardSetAside(
+        db,
+        notices.map(({ id }) => id),
+      );
+      say('Dismissed');
     } catch (error) {
       console.warn('Dismissing rejected changes failed', error);
       setProblem("Couldn't dismiss this. Try again.");
@@ -106,7 +159,7 @@ export function NotSavedDialog({
       if (!(await retryCreate(db, documentId))) return;
       announce('Trying again');
       // Rejected shares on it keep the badge, and with it what opened the dialog.
-      openerGoes.current = changes.mutationIds.length === 0;
+      openerGoes.current = nothingLeft;
       onClose();
     } catch (error) {
       console.warn('Retrying a rejected create failed', error);
@@ -123,11 +176,15 @@ export function NotSavedDialog({
       initialFocus={(dialog) => dialog.querySelector<HTMLElement>('.btn-primary')}
       fallbackFocus={fallbackFocus}
       openerGoes={() => openerGoes.current}
-      // Another tab's Retry can swap the buttons under the user.
-      contentKey={create}
+      // Another tab's Retry can swap the buttons under the user, and a copy or Dismiss takes its
+      // buttons along when it goes.
+      contentKey={`${create} ${dismissable} ${copies.map(({ id }) => id).join(' ')}`}
     >
       {!settled && (
         <div className="not-saved-dialog-body">
+          <p className="sr-only" role="status">
+            {spoken}
+          </p>
           <header className="not-saved-dialog-header">
             <h2 id={headingId}>
               {create ? `"${title}" isn't saved to the server` : `Changes not saved to "${title}"`}
@@ -157,8 +214,21 @@ export function NotSavedDialog({
                 and nobody else can open it.
               </p>
             )}
-            {changes.words.length > 0 && (
+            {(refused.length > 0 || changes.words.length > 0) && (
               <ul>
+                {refused.map((edits) => (
+                  <SetAsideItem
+                    key={edits.id}
+                    db={db}
+                    supabase={supabase}
+                    hasSession={hasSession}
+                    edits={edits}
+                    title={document?.title ?? ''}
+                    announce={say}
+                    onSaved={saved}
+                    fallbackFocus={() => dialogRef.current}
+                  />
+                ))}
                 {changes.words.map(({ what, why }) => (
                   <li key={`${what}\n${why}`}>
                     <p>{what}</p>
@@ -173,28 +243,34 @@ export function NotSavedDialog({
               {problem}
             </p>
           )}
-          <div className="not-saved-dialog-actions">
-            {create ? (
-              <>
+          {(create || dismissable) && (
+            <div className="not-saved-dialog-actions">
+              {create ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn confirm-dialog-danger"
+                    onClick={() => {
+                      setDiscarding(true);
+                    }}
+                  >
+                    Discard
+                  </button>
+                  <button type="button" className="btn btn-primary" onClick={() => void retry()}>
+                    Retry
+                  </button>
+                </>
+              ) : (
                 <button
                   type="button"
-                  className="btn confirm-dialog-danger"
-                  onClick={() => {
-                    setDiscarding(true);
-                  }}
+                  className={copies.length > 0 ? 'btn' : 'btn btn-primary'}
+                  onClick={() => void dismiss()}
                 >
-                  Discard
+                  Dismiss
                 </button>
-                <button type="button" className="btn btn-primary" onClick={() => void retry()}>
-                  Retry
-                </button>
-              </>
-            ) : (
-              <button type="button" className="btn btn-primary" onClick={() => void dismiss()}>
-                Dismiss
-              </button>
-            )}
-          </div>
+              )}
+            </div>
+          )}
         </div>
       )}
       {discarding && create && (

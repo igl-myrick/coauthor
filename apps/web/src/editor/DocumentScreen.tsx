@@ -5,6 +5,7 @@ import { useNavigate } from '@tanstack/react-router';
 import type { Editor } from '@tiptap/react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { exportFileName, exportHtml } from '@coauthor/editor/interchange';
+import { useHasSession } from '../auth/session-status';
 import { useDocumentComments } from '../comments/use-document-comments';
 import type { ContentManager } from '../content/content-manager';
 import { useIsOutdated, type OutdatedStore } from '../content/outdated-store';
@@ -95,6 +96,7 @@ export function DocumentScreen({
   useRecordOpened(db, document.id);
   const appOutdated = useIsOutdated(outdatedStore);
   const online = useOnline();
+  const hasSession = useHasSession();
   const [contentError, setContentError] = useState(false);
   const title = displayTitle(document.title);
   const { describe, people } = usePresencePeople(db, document.id);
@@ -115,6 +117,9 @@ export function DocumentScreen({
   const importNotice = useUiStore((state) => state.importNotices[document.id]);
   const clearImportNotice = useUiStore((state) => state.clearImportNotice);
   useClearImportNotice(document.id);
+  const openCopy = (copyId: Uuid) => {
+    void navigate({ to: '/documents/$documentId', params: { documentId: copyId } });
+  };
   const copy = useMakeCopy({
     db,
     supabase,
@@ -122,9 +127,7 @@ export function DocumentScreen({
     source: lease.content.status === 'loaded' ? lease.content.doc : null,
     role,
     announce,
-    onCopied: (copyId) => {
-      void navigate({ to: '/documents/$documentId', params: { documentId: copyId } });
-    },
+    onCopied: openCopy,
   });
   const [detailsOpen, setDetailsOpen] = useState(false);
 
@@ -305,6 +308,8 @@ export function DocumentScreen({
       {detailsOpen && (
         <NotSavedDialog
           db={db}
+          supabase={supabase}
+          hasSession={hasSession !== false}
           documentId={document.id}
           announce={announce}
           onClose={() => {
@@ -320,6 +325,7 @@ export function DocumentScreen({
               announce: announceInApp,
             });
           }}
+          onSaved={openCopy}
           fallbackFocus={() => bodyRef.current}
         />
       )}

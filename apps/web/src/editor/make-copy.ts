@@ -27,6 +27,19 @@ export function copyTitle(title: string): string {
 }
 
 /**
+ * Asks the server whether the user may copy this document. Throws `CopyRefusedError` when it says
+ * no, or the call's own error.
+ */
+export async function authorizeCopy(supabase: SupabaseClient, sourceId: Uuid): Promise<void> {
+  const { data, error } = (await supabase.rpc('authorize_copy', { p_source_id: sourceId })) as {
+    data: boolean | null;
+    error: PostgrestError | null;
+  };
+  if (error !== null) throw error;
+  if (data !== true) throw new CopyRefusedError();
+}
+
+/**
  * Makes a copy of a document from `source`, its content as it is on this device (unsynced
  * edits included): asks the server whether copying is allowed, rebuilds the content without
  * its history, and creates the copy with that content in one transaction (spec §7.3). Returns
@@ -46,12 +59,7 @@ export async function makeCopy({
   title: string;
   source: Y.Doc;
 }): Promise<Uuid> {
-  const { data, error } = (await supabase.rpc('authorize_copy', { p_source_id: sourceId })) as {
-    data: boolean | null;
-    error: PostgrestError | null;
-  };
-  if (error !== null) throw error;
-  if (data !== true) throw new CopyRefusedError();
+  await authorizeCopy(supabase, sourceId);
   try {
     return await createDocument(db, { title: copyTitle(title), content: rebuildContent(source) });
   } catch (cause) {

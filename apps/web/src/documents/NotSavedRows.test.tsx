@@ -4,8 +4,15 @@ import { bindUser, createDocument, type LocalDatabase } from '@coauthor/sync';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { installMatchMedia } from '../test/match-media';
+import { fakeSupabase } from '../test/fake-supabase';
 import { renderApp, testDatabase } from '../test/render-app';
-import { putDocument, putGrant, putRejectedRename } from '../test/seed';
+import {
+  copyHolding,
+  putDocument,
+  putGrant,
+  putRefusedEdits,
+  putRejectedRename,
+} from '../test/seed';
 
 let db: LocalDatabase;
 let userId: Uuid;
@@ -198,4 +205,33 @@ test('on a phone the badge is there too', async () => {
   await withRejectedRename('B');
   renderApp(db, '/');
   expect(await badge()).toBeTruthy();
+});
+
+test('saving refused edits opens the new document', async () => {
+  const { id } = await putDocument(db, { title: 'B' });
+  await putGrant(db, id, userId, 'viewer');
+  await putRefusedEdits(db, id, { copy: copyHolding('my edits') });
+  const supabase = fakeSupabase();
+  supabase.rpc.mockImplementation(((name: string) =>
+    Promise.resolve({ data: name === 'authorize_copy' ? true : [], error: null })) as never);
+  const { router } = renderApp(db, '/', supabase);
+  await openDialog();
+  fireEvent.click(screen.getByRole('button', { name: 'Save as a new document' }));
+
+  const area = await screen.findByRole('textbox', { name: 'Copy of B' });
+  await waitFor(() => {
+    expect(area.textContent).toBe('my edits');
+  });
+  expect(router.state.location.pathname).not.toBe(`/documents/${id}`);
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+test('signed out, refused edits can only be discarded', async () => {
+  const { id } = await putDocument(db, { title: 'B' });
+  await putGrant(db, id, userId, 'viewer');
+  await putRefusedEdits(db, id, { copy: copyHolding('my edits') });
+  const { sessionStatus } = renderApp(db, '/');
+  sessionStatus.setState({ hasSession: false });
+  const dialog = await openDialog();
+  expect(within(dialog).getByText('Sign in again to save this')).toBeTruthy();
 });

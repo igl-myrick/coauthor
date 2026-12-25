@@ -1,6 +1,14 @@
 // Synced rows for tests, shaped like `packages/sync`'s own test seeds.
+import { CONTENT_FIELD, encodeCopy } from '@coauthor/editor';
 import { uuidv7, type Role, type Uuid } from '@coauthor/shared';
-import type { DocumentRecord, LocalDatabase, RejectableOp, RejectedChange } from '@coauthor/sync';
+import type {
+  DocumentRecord,
+  LocalDatabase,
+  RefusedEdits,
+  RejectableOp,
+  RejectedChange,
+} from '@coauthor/sync';
+import * as Y from 'yjs';
 
 const SEEDED_AT = '2026-12-01T09:00:00.000Z';
 
@@ -86,4 +94,35 @@ export function putRejectedRename(
     reason: 'forbidden',
     ...(changedAt === undefined ? {} : { changedAt }),
   });
+}
+
+/** An encoded copy (`encodeCopy`) holding one paragraph of `text`. */
+export function copyHolding(text: string): Uint8Array {
+  const doc = new Y.Doc();
+  const paragraph = new Y.XmlElement('paragraph');
+  paragraph.insert(0, [new Y.XmlText(text)]);
+  doc.getXmlFragment(CONTENT_FIELD).insert(0, [paragraph]);
+  const copy = encodeCopy(doc);
+  doc.destroy();
+  return copy;
+}
+
+/** Edits to a document's content that the server refused; without a kept copy unless given one. */
+export async function putRefusedEdits(
+  db: LocalDatabase,
+  documentId: Uuid,
+  overrides: Partial<RefusedEdits> = {},
+): Promise<RefusedEdits> {
+  const edits: RefusedEdits = {
+    id: uuidv7(),
+    documentId,
+    kind: 'content',
+    role: 'viewer',
+    refusedAt: SEEDED_AT,
+    copy: null,
+    comments: 0,
+    ...overrides,
+  };
+  await db.refusedEdits.put(edits);
+  return edits;
 }

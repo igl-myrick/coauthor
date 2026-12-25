@@ -14,7 +14,7 @@ import {
 import { uuidv7, type Timestamp, type Uuid } from '@coauthor/shared';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { testDatabase } from '../test/render-app';
-import { putRejectedRename } from '../test/seed';
+import { putRefusedEdits, putRejectedRename } from '../test/seed';
 import { readDocumentList } from './document-list';
 import type { ListName } from './document-lists';
 
@@ -386,6 +386,26 @@ test('notSaved: a rejected create, rejected changes, or nothing', async () => {
     New: 'create',
     'New, changed': 'create',
     Old: null,
+  });
+});
+
+test('notSaved: refused edits count as changes', async () => {
+  const refused = await pulledDocument({ title: 'Refused' });
+  await putRefusedEdits(db, refused);
+  await putRefusedEdits(db, refused, { copy: new Uint8Array([0, 0]) });
+  await pulledDocument({ title: 'Saved' });
+  const created = await pulledDocument({
+    title: 'New',
+    syncState: 'conflict',
+    conflictReason: 'invalid',
+    version: 0,
+  });
+  await putRefusedEdits(db, created);
+
+  expect(Object.fromEntries((await read()).map((item) => [item.title, item.notSaved]))).toEqual({
+    Refused: 'changes',
+    Saved: null,
+    New: 'create',
   });
 });
 

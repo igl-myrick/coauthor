@@ -54,6 +54,9 @@
 .not-saved-dialog-content {
   flex: 1 1 auto;
   min-height: 0;
+  /* Room for the buttons' focus outlines, which a scrolling area cuts off. */
+  margin: calc(-1 * var(--ply-space-xs));
+  padding: var(--ply-space-xs);
   overflow-y: auto;
 }
 
@@ -85,6 +88,19 @@
   font-size: 0.875rem;
 }
 
+/* A kept copy's own buttons, under what they are about. */
+.not-saved-dialog-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ply-space-sm);
+  margin-block: var(--ply-space-sm);
+}
+
+.not-saved-dialog-item-actions .btn[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .not-saved-dialog-problem {
   flex: none;
   color: var(--co-danger);
@@ -107,11 +123,14 @@
   padding-bottom: env(safe-area-inset-bottom);
 }
 
-.not-saved-dialog[data-layout='phone'] .not-saved-dialog-actions {
+.not-saved-dialog[data-layout='phone']
+  :is(.not-saved-dialog-actions, .not-saved-dialog-item-actions) {
   flex-direction: column-reverse;
 }
 
-.not-saved-dialog[data-layout='phone'] .not-saved-dialog-actions .btn {
+.not-saved-dialog[data-layout='phone']
+  :is(.not-saved-dialog-actions, .not-saved-dialog-item-actions)
+  .btn {
   width: 100%;
 }
 

@@ -64,6 +64,10 @@ export async function readDocumentList(
     .map(({ candidate }) => candidate);
 
   const changed = new Set((await db.rejectedChanges.toArray()).map((change) => change.documentId));
+  // Only the IDs: a record can hold a whole document's content.
+  for (const id of await db.refusedEdits.orderBy('documentId').uniqueKeys()) {
+    changed.add(id as Uuid);
+  }
   const heldIds = new Set(held.map(({ document }) => document.id));
   const grants = (await db.accessGrants.toArray()).filter(
     (grant) => grant.resourceType === 'document' && heldIds.has(grant.resourceId),
