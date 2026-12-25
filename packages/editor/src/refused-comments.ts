@@ -2,14 +2,8 @@
 // refused, and settles the threads it took on text that it refused.
 
 import * as Y from 'yjs';
-import {
-  lettersOf,
-  MAX_ANCHOR_RUNS,
-  readThreads,
-  threadsMap,
-  type Anchor,
-  type Thread,
-} from './comment-threads';
+import { anchorOfRuns, appendRun } from './anchor-runs';
+import { lettersOf, readThreads, threadsMap, type Anchor, type Thread } from './comment-threads';
 import { TextMoves, type LetterRun } from './text-moves';
 
 /** Whether two comments docs show the same threads. */
@@ -82,14 +76,14 @@ function settledAnchor(
   const runs: LetterRun[] = [];
   let rank = 0;
   for (const { had, lacking } of parts) {
-    if (had !== null) append(runs, had);
+    if (had !== null) appendRun(runs, had);
     for (let left = lacking?.length ?? 0; left > 0; left--) {
       const original = originals.get(rank);
-      if (original !== undefined) append(runs, { ...original, length: 1 });
+      if (original !== undefined) appendRun(runs, { ...original, length: 1 });
       rank += 1;
     }
   }
-  return runs.length === 0 ? notText(server) : anchorOf(runs);
+  return runs.length === 0 ? notText(server) : anchorOfRuns(runs);
 }
 
 /** The letters of a run that a doc has, and those it lacks: it has a client's letters up to a clock. */
@@ -123,21 +117,6 @@ function originalsOf(
     }
   }
   return originals;
-}
-
-/** Adds letters at the end, to the last run when they follow on from it. */
-function append(runs: LetterRun[], { client, clock, length }: LetterRun): void {
-  const last = runs.at(-1);
-  if (last?.client === client && last.clock + last.length === clock) last.length += length;
-  else runs.push({ client, clock, length });
-}
-
-/** Cut as `anchorFor` cuts a long phrase: its start and its end. */
-function anchorOf(runs: readonly LetterRun[]): Anchor {
-  const half = MAX_ANCHOR_RUNS / 2;
-  const kept =
-    runs.length <= MAX_ANCHOR_RUNS ? runs : [...runs.slice(0, half), ...runs.slice(-half)];
-  return kept.flatMap(({ client, clock, length }) => [client, clock, length]);
 }
 
 /**

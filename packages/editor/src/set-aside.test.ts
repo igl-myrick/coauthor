@@ -1,8 +1,10 @@
+// @vitest-environment jsdom
 import { prosemirrorJSONToYDoc } from '@tiptap/y-tiptap';
 import { expect, test } from 'vitest';
 import * as Y from 'yjs';
 import { CONTENT_FIELD, contentSchema } from './content-extensions';
 import { decodeCopy, encodeCopy, looksTheSame } from './set-aside';
+import { device } from './test/comment-devices';
 import { EVERY_FEATURE_DOC } from './test-fixtures';
 
 /** A doc with one paragraph, and its text. */
@@ -85,6 +87,48 @@ test('the order that styles and attributes were set in makes no difference', () 
     ],
   );
   expect(looksTheSame(a, b)).toBe(true);
+});
+
+/** A doc with these blocks, all empty. */
+function emptyBlocks(...names: string[]): Y.Doc {
+  const doc = new Y.Doc();
+  doc.getXmlFragment(CONTENT_FIELD).push(names.map((name) => new Y.XmlElement(name)));
+  return doc;
+}
+
+test('typed and removed in an empty document looks the same', () => {
+  const on = device();
+  const { content, editor } = on;
+  const empty = new Y.Doc();
+  editor.commands.insertContent('one');
+  expect(looksTheSame(content, empty)).toBe(false);
+  editor.commands.undo();
+  expect(looksTheSame(content, empty)).toBe(true);
+
+  // Deleting leaves the paragraph behind, where undo took it away.
+  editor.commands.insertContent('one');
+  editor.commands.deleteRange(on.find('one'));
+  expect(content.getXmlFragment(CONTENT_FIELD)).toHaveLength(1);
+  expect(looksTheSame(content, empty)).toBe(true);
+  expect(looksTheSame(empty, content)).toBe(true);
+  on.destroy();
+});
+
+test('only one plain empty paragraph looks like an empty document', () => {
+  const empty = new Y.Doc();
+  expect(looksTheSame(emptyBlocks('paragraph'), empty)).toBe(true);
+  expect(looksTheSame(emptyBlocks('heading'), empty)).toBe(false);
+  expect(looksTheSame(emptyBlocks('paragraph', 'paragraph'), empty)).toBe(false);
+  const aligned = emptyBlocks('paragraph');
+  (aligned.getXmlFragment(CONTENT_FIELD).get(0) as Y.XmlElement).setAttribute('textAlign', 'right');
+  expect(looksTheSame(aligned, empty)).toBe(false);
+});
+
+test('a copy of a paragraph whose text was deleted looks the same', () => {
+  const { doc, text } = paragraphDoc('one');
+  doc.getXmlFragment(CONTENT_FIELD).push([new Y.XmlElement('paragraph')]);
+  text.delete(0, 3);
+  expect(looksTheSame(decodeCopy(encodeCopy(doc)), doc)).toBe(true);
 });
 
 test("content from a newer app can't be copied", () => {
