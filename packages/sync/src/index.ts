@@ -12,6 +12,7 @@ export {
 export { shareDocument, revokeAccess, leaveDocument, transferOwnership } from './grants';
 export { setStarred, setArchived, recordOpened } from './userState';
 export { dismissRejectedChanges, retryCreate, discardRejectedCreate } from './rejected';
+export { loweredRole, resetToServer, saveSetAside, discardSetAside } from './refused-edits';
 export {
   NotSignedInError,
   DocumentNotFoundError,

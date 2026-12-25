@@ -30,6 +30,10 @@ const FUNCTIONS = [
   'dismissRejectedChanges',
   'retryCreate',
   'discardRejectedCreate',
+  'loweredRole',
+  'resetToServer',
+  'saveSetAside',
+  'discardSetAside',
 ];
 
 const INTERNAL = [

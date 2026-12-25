@@ -16,13 +16,17 @@ export type DocumentAtRisk = {
   onlyHere: boolean;
   /** The server rejected its create, so waiting can't help. */
   rejected: boolean;
+  /** A copy of refused edits is kept for the user to save or discard. Waiting can't help it. */
+  setAside: boolean;
+  /** Something other than that copy is at risk. */
+  unsent: boolean;
 };
 
 /**
  * The documents with changes the server may not have, each once: a change in the outbox, content
- * or comments not known to be uploaded, or a rejected create. `unsaved` adds the open documents
- * with edits that failed to save, which the database can't know about (the content manager's
- * `unsavedDocuments`). Joins a surrounding transaction.
+ * or comments not known to be uploaded, a rejected create, or a copy set aside from refused edits.
+ * `unsaved` adds the open documents with edits that failed to save, which the database can't know
+ * about (the content manager's `unsavedDocuments`). Joins a surrounding transaction.
  *
  * Tables are read whole and filtered here: Dexie's `filter` steps through the rows one request at a
  * time, and WebKit can take about 15 ms for each.
@@ -31,7 +35,8 @@ export function documentsAtRisk(
   db: LocalDatabase,
   unsaved: readonly Uuid[] = [],
 ): Promise<DocumentAtRisk[]> {
-  return db.transaction('r', [db.documents, db.outbox, ...contentTables(db)], async () => {
+  const tables = [db.documents, db.outbox, db.refusedEdits, ...contentTables(db)];
+  return db.transaction('r', tables, async () => {
     // A waiting open doesn't count: losing it loses only when a document was last opened, and
     // the user changed nothing (lists design).
     const entries = (await db.outbox.toArray()).filter((entry) => entry.op !== 'userState.touch');
@@ -40,7 +45,12 @@ export function documentsAtRisk(
     const conflicts = await db.documents.where('syncState').equals('conflict').toArray();
     const rejected = conflicts.filter(isRejectedCreate).map(({ id }) => id);
 
-    const ids = [...new Set([...changed, ...waiting, ...rejected, ...unsaved])];
+    // Without a copy, a record is only a notice.
+    const copies = (await db.refusedEdits.toArray()).filter(({ copy }) => copy !== null);
+    const setAside = new Set(copies.map(({ documentId }) => documentId));
+
+    const unsent = new Set([...changed, ...waiting, ...rejected, ...unsaved]);
+    const ids = [...new Set([...unsent, ...setAside])];
     const rows = await db.documents.bulkGet(ids);
     const neverSent = new Set(
       entries
@@ -53,7 +63,16 @@ export function documentsAtRisk(
         // Nobody can open content without a document, and one deleted before the server heard of
         // it just disappears, as the user wanted.
         if (!changed.has(documentId) || neverSent.has(documentId)) return [];
-        return [{ documentId, title: null, onlyHere: false, rejected: false }];
+        return [
+          {
+            documentId,
+            title: null,
+            onlyHere: false,
+            rejected: false,
+            setAside: false,
+            unsent: true,
+          },
+        ];
       }
       return [
         {
@@ -61,6 +80,8 @@ export function documentsAtRisk(
           title: row.title,
           onlyHere: row.version === 0 && row.changeSeq === null,
           rejected: isRejectedCreate(row),
+          setAside: setAside.has(documentId),
+          unsent: unsent.has(documentId),
         },
       ];
     });

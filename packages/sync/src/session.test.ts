@@ -9,6 +9,7 @@ import { bindUser, clearLocalData } from './session';
 import {
   seedDocument,
   seedGrant,
+  seedRefusedEdits,
   seedRejectedChange,
   seedUserState,
   signIn,
@@ -45,6 +46,8 @@ const seedUserData = async (userId: string) => {
     changeSeq: 1,
   });
   await seedRejectedChange(db, doc.id);
+  // Without a copy, which would put the document at risk.
+  await seedRefusedEdits(db, doc.id, { copy: null });
   await db.syncMeta.put({ key: 'cursor', value: 42 });
   await writeContent(db, doc.id);
   await writeContent(db, `${doc.id}:comments`);
@@ -60,6 +63,7 @@ const expectEmpty = async () => {
   expect(await db.profiles.count()).toBe(0);
   expect(await db.outbox.count()).toBe(0);
   expect(await db.rejectedChanges.count()).toBe(0);
+  expect(await db.refusedEdits.count()).toBe(0);
   expect(await db.contents.count()).toBe(0);
   expect(await updateRows()).toBe(0);
   expect(await db.contentUploads.count()).toBe(0);

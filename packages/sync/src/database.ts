@@ -18,6 +18,7 @@ import {
   type DocumentUserStateRecord,
   type OutboxEntry,
   type ProfileRecord,
+  type RefusedEdits,
   type RejectedChange,
   type DocumentSyncFields,
   type SyncMeta,
@@ -33,6 +34,7 @@ export class LocalDatabase extends Dexie {
   declare readonly outbox: Table<OutboxEntry, Uuid>;
   declare readonly syncMeta: Table<SyncMeta, SyncMeta['key']>;
   declare readonly rejectedChanges: Table<RejectedChange, Uuid>;
+  declare readonly refusedEdits: Table<RefusedEdits, Uuid>;
   /** Document content, managed through `@coauthor/editor/persistence` only. */
   declare readonly contents: Table<ContentRow, string>;
   /** What the server has of each content doc, managed through `@coauthor/editor/persistence`. */
@@ -66,6 +68,7 @@ export class LocalDatabase extends Dexie {
       .upgrade(clearOldConflicts);
     // No upgrade: without a record, content already on the device counts as not uploaded.
     this.version(3).stores({ ...CONTENT_UPLOAD_STORES });
+    this.version(4).stores({ refusedEdits: 'id, documentId' });
 
     // Once a newer app has upgraded the database, this one must not use it (old tabs design).
     // Dexie would: it reopens a closed database on the next query, and opens a newer one.

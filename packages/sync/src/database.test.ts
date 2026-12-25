@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, expectTypeOf, it } from 'vites
 import { Dexie } from 'dexie';
 import {
   CONTENT_STORES,
+  CONTENT_UPLOAD_STORES,
   attachPersistence,
   clearPersistence,
   contentAddon,
@@ -103,6 +104,7 @@ describe('local database', () => {
         'documentUserState',
         'documents',
         'outbox',
+        'refusedEdits',
         'rejectedChanges',
         'profiles',
         'syncMeta',
@@ -135,6 +137,7 @@ describe('local database', () => {
     expect(schemaOf('contents')).toEqual(['key']);
     expect(schemaOf('$contents.doc_updates')).toEqual(['i', 'k']);
     expect(schemaOf('contentUploads')).toEqual(['key']);
+    expect(schemaOf('refusedEdits')).toEqual(['id', 'documentId']);
   });
 
   it('can be used as a content database', () => {
@@ -399,6 +402,48 @@ describe('upgrades', () => {
       expect(await waitingContent(upgraded)).toEqual([
         { documentId: id, kind: 'content', last: expect.any(Number) as number },
       ]);
+    } finally {
+      await upgraded.delete();
+    }
+  });
+
+  it('a version 3 database keeps its content, upload records and rejected changes', async () => {
+    const name = `test-${uuidv7()}`;
+    const id = uuidv7();
+    const written = await newYDoc();
+    written.getText('t').insert(0, 'kept');
+    const old = firstVersion(name);
+    old.version(2).stores({ rejectedChanges: 'mutationId, documentId' });
+    old.version(3).stores({ ...CONTENT_UPLOAD_STORES });
+    await old.table('contents').add({ key: id, doc: written });
+    const before = await old.table('$contents.doc_updates').where('k').equals(id).toArray();
+    expect(before).toHaveLength(1);
+    const upload = { key: id, through: (before[0] as { i: number }).i };
+    await old.table('contentUploads').add(upload);
+    const rejected = {
+      mutationId: uuidv7(),
+      documentId: id,
+      op: 'document.update',
+      payload: { id, patch: { title: 'Mine' } },
+      reason: 'forbidden',
+      changedAt: T,
+    };
+    await old.table('rejectedChanges').add(rejected);
+    old.close();
+
+    const upgraded = createLocalDatabase(name);
+    try {
+      expect(await upgraded.refusedEdits.count()).toBe(0);
+      const after = await upgraded.table('$contents.doc_updates').where('k').equals(id).toArray();
+      expect(after).toEqual(before);
+      expect(await upgraded.contentUploads.toArray()).toEqual([upload]);
+      expect(await upgraded.rejectedChanges.toArray()).toEqual([rejected]);
+      const doc = await newYDoc();
+      const handle = attachPersistence(upgraded, doc, id);
+      await handle.whenSynced;
+      expect(doc.getText('t').toJSON()).toBe('kept');
+      await handle.detach();
+      expect(await waitingContent(upgraded)).toEqual([]);
     } finally {
       await upgraded.delete();
     }

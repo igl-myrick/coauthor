@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { attachPersistence } from '@coauthor/editor/persistence';
 import { uuidv7 } from '@coauthor/shared';
 import { createLocalDatabase, type LocalDatabase } from './database';
-import { purgeDocument } from './documents';
+import { purgeDocument, removalTables, removeDocumentLocally } from './documents';
 import { DocumentNotFoundError } from './errors';
 import { leaveDocument } from './grants';
 import { applyPage } from './pull';
@@ -12,6 +12,7 @@ import {
   page,
   seedDocument,
   seedGrant,
+  seedRefusedEdits,
   seedRejectedChange,
   seedUserState,
   signIn,
@@ -164,6 +165,18 @@ describe('purge and leave', () => {
     await purgeDocument(db, doc.id);
 
     expect(await db.rejectedChanges.toCollection().primaryKeys()).toEqual([kept]);
+  });
+
+  it('removing a document deletes its refused edits', async () => {
+    const doc = await seedFull();
+    const other = await seedFull();
+    await seedRefusedEdits(db, doc.id);
+    await seedRefusedEdits(db, doc.id, { kind: 'comments', copy: null, comments: 1 });
+    const kept = await seedRefusedEdits(db, other.id);
+
+    await db.transaction('rw', removalTables(db), () => removeDocumentLocally(db, doc.id, userId));
+
+    expect(await db.refusedEdits.toCollection().primaryKeys()).toEqual([kept]);
   });
 
   it('rolls back purge entirely', async () => {
