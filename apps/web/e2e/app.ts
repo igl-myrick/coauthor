@@ -81,6 +81,23 @@ export function editorOf(page: Page, title: string) {
   return page.getByRole('textbox', { name: title, exact: true });
 }
 
+/** Opens a document from All documents, once this device has it. */
+export async function openFromList(page: Page, title: string): Promise<void> {
+  await page
+    .getByRole('list', { name: 'All documents' })
+    .getByRole('link', { name: title, exact: true })
+    .click({ timeout: ONE_SYNC });
+}
+
+/** Adds a line at the end of the document. */
+export async function addLine(page: Page, editor: Locator, line: string): Promise<void> {
+  await editor.click();
+  await page.keyboard.press('ControlOrMeta+End');
+  await page.keyboard.press('Enter');
+  await page.keyboard.insertText(line);
+  await expect(editor).toContainText(line);
+}
+
 /** Selects the first `phrase` in the page, as a drag would, and lets the editor see it. */
 export async function selectText(page: Page, editor: Locator, phrase: string): Promise<void> {
   await editor.evaluate((element, wanted) => {
