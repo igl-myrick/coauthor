@@ -51,17 +51,20 @@ export function settleRefusedAnchors(
 ): SettledAnchor[] {
   const moves = new TextMoves(local);
   const settled: SettledAnchor[] = [];
-  comments.transact(() => {
-    for (const thread of readThreads(comments)) {
-      if (thread.createdBy !== userId) continue;
-      const anchor = settledAnchor(thread, local, server, moves);
-      const stored = threadsMap(comments).get(thread.id);
-      if (anchor === null || !(stored instanceof Y.Map)) continue;
-      stored.set('anchor', anchor);
-      settled.push({ threadId: thread.id, before: thread.anchor, after: anchor });
-    }
-  });
-  moves.destroy();
+  try {
+    comments.transact(() => {
+      for (const thread of readThreads(comments)) {
+        if (thread.createdBy !== userId) continue;
+        const anchor = settledAnchor(thread, local, server, moves);
+        const stored = threadsMap(comments).get(thread.id);
+        if (anchor === null || !(stored instanceof Y.Map)) continue;
+        stored.set('anchor', anchor);
+        settled.push({ threadId: thread.id, before: thread.anchor, after: anchor });
+      }
+    });
+  } finally {
+    moves.destroy();
+  }
   return settled;
 }
 

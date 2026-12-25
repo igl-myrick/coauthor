@@ -107,6 +107,29 @@ test('every part together, each list in order, all of it in the description', ()
   expect(order).toEqual([...order].sort((a, b) => a - b));
 });
 
+test('all four parts at once, each title only in its own list', () => {
+  const { dialog } = open([
+    setAside('Trip plan'),
+    changed('Zebra'),
+    gone(),
+    onlyHere('Meeting notes'),
+    setAside('Recipes'),
+    changed('apple'),
+    gone(),
+    onlyHere('Budget'),
+  ]);
+  expect(itemsOf(ONLY_HERE)).toEqual(['Budget', 'Meeting notes']);
+  expect(itemsOf(CHANGED)).toEqual(['apple', 'Zebra']);
+  expect(itemsOf(SET_ASIDE_MORE)).toEqual(['Recipes', 'Trip plan']);
+  expect(screen.getAllByRole('list')).toHaveLength(3);
+  const description = document.getElementById(dialog.getAttribute('aria-describedby') ?? '');
+  const text = description?.textContent ?? '';
+  const intros = [ONLY_HERE, CHANGED, SET_ASIDE_MORE, 'You left or deleted 2 documents forever'];
+  const order = intros.map((intro) => text.indexOf(intro));
+  expect(order).not.toContain(-1);
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+});
+
 test('changes and a left document', () => {
   open([gone(), changed('Trip plan')]);
   expect(screen.getByRole('listitem').textContent).toBe('Trip plan');

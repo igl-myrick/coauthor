@@ -101,6 +101,26 @@ describe('settleRefusedAnchors', () => {
     expect(anchorOf(ben)).toHaveLength(3);
   });
 
+  test('text moved twice goes back to the original letters', () => {
+    const { server, ben } = start('<p>one two</p>');
+    const anchorHere = () => anchorFor(ben.editor.state, ben.find('two'));
+    const original = anchorHere();
+    ben.editor.chain().setTextSelection(ben.find('two').from).splitBlock().run();
+    const afterSplit = anchorHere();
+    heading(ben, 'two');
+    ben.comment('two');
+    // Each edit made a copy with new letters, so this takes both moves to follow back.
+    expect(afterSplit).not.toEqual(original);
+    expect(anchorOf(ben)).not.toEqual(afterSplit);
+    send('comments', ben, server);
+    expect(server.shows()).toBe('waiting');
+
+    expect(settle(ben, server)).toBe(1);
+    expect(anchorOf(ben)).toEqual(original);
+    send('comments', ben, server);
+    expect(server.shows()).toBe('two');
+  });
+
   test('of several copies the server has, one is named', () => {
     const { server, ben } = start('<p>one</p>');
     heading(server, 'one');
