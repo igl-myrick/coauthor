@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { uuidv7, type Uuid } from '@coauthor/shared';
 import { bindUser, type DocumentRecord, type LocalDatabase } from '@coauthor/sync';
 import { act, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { renderApp, testDatabase } from '../test/render-app';
 import { putDocument, putGrant, putRefusedEdits } from '../test/seed';
 
@@ -20,6 +20,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await db.delete();
 });
 
@@ -80,6 +81,33 @@ test('says when changes are set aside, as soon as it shows', async () => {
   await putRefusedEdits(db, id, { copy: new Uint8Array([0, 0]) });
   renderApp(db, path(id));
 
+  await heading('Moved to trash by Ana Silva');
+  expect(screen.getByText(UNSAVED)).toBeDefined();
+});
+
+test('nothing shows until it knows whether changes are set aside', async () => {
+  const id = await theirs({ deletedAt: AT, deletedBy: owner });
+  await ownerProfile();
+  const edits = await putRefusedEdits(db, id, { copy: new Uint8Array([0, 0]) });
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const reading = vi.spyOn(db.refusedEdits, 'where').mockReturnValue({
+    equals: () => ({ sortBy: () => held.then(() => [edits]) }),
+  } as never);
+  const naming = vi.spyOn(db.profiles, 'get');
+  renderApp(db, path(id));
+  await waitFor(() => {
+    expect(reading).toHaveBeenCalled();
+    expect(naming).toHaveBeenCalledWith(owner);
+  });
+  // The name is in, so without the wait the page would show.
+  await act(async () => {
+    await naming.mock.results[0]!.value;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+
+  release();
   await heading('Moved to trash by Ana Silva');
   expect(screen.getByText(UNSAVED)).toBeDefined();
 });

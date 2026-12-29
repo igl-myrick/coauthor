@@ -75,7 +75,7 @@ Entries in `rejectedChanges` don't count **(call)**: the server already refused 
 
 1. Read `documentsAtRisk`. If it is empty, go to step 4.
 2. If the device is online and has a session, call `syncNow` and `uploadNow`, and watch `documentsAtRisk` until it is empty or 10 seconds pass **(call)**. The wait ends early when the device goes offline, the session ends, or only rejected creates are left, since waiting can't help those.
-3. If documents are left, ask. Cancel changes nothing. Confirm goes on with the IDs that were shown.
+3. If documents are left, ask. Cancel changes nothing. Confirm goes on with the documents that were shown, and whether each was shown with set-aside or refused edits (5.4a).
 4. Pause content, clear, close documents and end the Supabase session, as today.
    - `UnsyncedChangesError`: resume content and show the dialog with the new list.
    - `UserChangedError`: leave the Supabase session alone, since it is the new account's. Resume content for the device's current user, and re-run the route guards so the tab shows that account.
