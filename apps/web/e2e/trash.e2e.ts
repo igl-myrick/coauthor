@@ -2,7 +2,16 @@
 // owner restores it, and is gone for good once deleted forever. Offline too.
 import { randomBytes } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
-import { createDocument, editorOf, shareWith, signIn } from './app';
+import {
+  chooseAction,
+  confirmAction,
+  createDocument,
+  editorOf,
+  openList,
+  rowLink,
+  shareWith,
+  signIn,
+} from './app';
 import { readUsers } from './users';
 
 // One metadata sync: the worker pulls on start, on focus and every 30 seconds.
@@ -11,31 +20,6 @@ const ONE_SYNC = 45_000;
 const AT_ONCE = 10_000;
 
 const newTitle = () => `Trash ${randomBytes(3).toString('hex')}`;
-
-/** Opens a list from the rail. */
-async function openList(page: Page, name: string): Promise<void> {
-  await page
-    .getByRole('navigation', { name: 'Main' })
-    .getByRole('link', { name, exact: true })
-    .click();
-  await expect(page.getByRole('heading', { level: 1, name, exact: true })).toBeVisible();
-}
-
-const rowLink = (page: Page, title: string) =>
-  page.getByRole('main').getByRole('link', { name: title, exact: true });
-
-async function choose(page: Page, title: string, entry: string): Promise<void> {
-  await page.getByRole('button', { name: `More actions for "${title}"` }).click();
-  await page.getByRole('menuitem', { name: entry, exact: true }).click();
-}
-
-/** Chooses an action that asks first, and confirms it. */
-async function confirm(page: Page, title: string, entry: string): Promise<void> {
-  await choose(page, title, entry);
-  await page.getByRole('alertdialog').getByRole('button', { name: entry, exact: true }).click();
-  await expect(page.getByRole('alertdialog')).toHaveCount(0);
-  await expect(rowLink(page, title)).toHaveCount(0);
-}
 
 const banner = (page: Page) => page.getByText('This document is in Trash', { exact: true });
 
@@ -68,7 +52,7 @@ test('a trashed document goes for everyone and comes back', async ({ browser }) 
       name: `Moved to trash by ${ana.displayName}`,
     });
     await openList(pageA, 'All documents');
-    await confirm(pageA, title, 'Move to trash');
+    await confirmAction(pageA, title, 'Move to trash');
     await expect(trashedByAna).toBeVisible({ timeout: AT_ONCE });
     await expect(editorB).toHaveCount(0);
 
@@ -96,10 +80,10 @@ test('a trashed document goes for everyone and comes back', async ({ browser }) 
 
     // Deleted forever, it is gone for both.
     await openList(pageA, 'All documents');
-    await confirm(pageA, title, 'Move to trash');
+    await confirmAction(pageA, title, 'Move to trash');
     await expect(trashedByAna).toBeVisible({ timeout: AT_ONCE });
     await openList(pageA, 'Trash');
-    await confirm(pageA, title, 'Delete forever');
+    await confirmAction(pageA, title, 'Delete forever');
     await openList(pageA, 'All documents');
     await expect(pageA.locator('.document-list')).toHaveAttribute('aria-busy', 'false');
     await expect(rowLink(pageA, title)).toHaveCount(0);
@@ -127,10 +111,10 @@ test('trash and restore work offline', async ({ browser, page, context }) => {
   await openList(page, 'Trash');
   await openList(page, 'All documents');
   await context.setOffline(true);
-  for (const title of [kept, trashed]) await confirm(page, title, 'Move to trash');
+  for (const title of [kept, trashed]) await confirmAction(page, title, 'Move to trash');
   await openList(page, 'Trash');
   await expect(rowLink(page, trashed)).toBeVisible();
-  await choose(page, kept, 'Restore');
+  await chooseAction(page, kept, 'Restore');
   await expect(rowLink(page, kept)).toHaveCount(0);
   await openList(page, 'All documents');
   await expect(rowLink(page, kept)).toBeVisible();
@@ -159,7 +143,7 @@ test('a long title wraps in the dialogs on a phone', async ({ page }) => {
   await openList(page, 'All documents');
   const expectFits = async (entry: string) => {
     await page.setViewportSize({ width: 375, height: 700 });
-    await choose(page, title, entry);
+    await chooseAction(page, title, entry);
     const dialog = page.getByRole('alertdialog');
     expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     for (const name of ['Cancel', entry]) {

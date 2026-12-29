@@ -55,7 +55,7 @@ The dialog names documents rather than counting changes (maintainer, 2026-12-24)
 
 Two cases with no row on the device don't count **(call, from planning)**: a document deleted forever before its create was ever sent, which simply disappears as the user wanted, and content without a row, which nobody can open.
 
-**Set-aside edits count too (added with 5.3, [refused edits design](2026-12-24-refused-edits-design.md), §3).** A document with a kept copy of refused edits is at risk (`setAside`; `unsent` says whether anything else is). Waiting can't help it, so it doesn't hold up the sign-out, and the dialog names it in a part of its own: "You have unsaved changes set aside from this document. Signing out loses them:". A notice without a copy doesn't count.
+**Set-aside edits count too (added with 5.3, [refused edits design](2026-12-24-refused-edits-design.md), §3).** A document with a kept copy of refused edits is at risk (`setAside`; `unsent` says whether anything else is). Waiting can't help it, so it doesn't hold up the sign-out, and the dialog names it in a part of its own: "You have unsaved changes set aside from this document. Signing out loses them:". A notice without a copy doesn't count, unless it appeared since Sign out was pressed. That case, and a document in Trash, came with 5.4a ([its design](2026-12-28-sign-out-set-aside-design.md)).
 
 Entries in `rejectedChanges` don't count **(call)**: the server already refused those changes, so signing out loses only the notice.
 
@@ -63,12 +63,12 @@ Entries in `rejectedChanges` don't count **(call)**: the server already refused 
 
 ## Clearing
 
-- `clearLocalData(db, userId, { discard })` replaces `discardUnsynced`. `discard` is the list of document IDs the user was shown and confirmed.
+- `clearLocalData(db, userId, { agreed })` replaces `discardUnsynced`. `agreed` lists the documents the user was shown and confirmed, and whether each was shown with set-aside edits or with refused ones that couldn't be kept (5.4a, [its design](2026-12-28-sign-out-set-aside-design.md); before that it was a list of IDs, `discard`).
 - In the clearing transaction it checks, in this order:
   1. **The account.** If the device belongs to another user, it throws `UserChangedError`. If it has no user, another tab already signed out, and the clear goes ahead.
-  2. **The documents.** If any document at risk isn't in `discard`, it throws `UnsyncedChangesError`, which now carries the whole list instead of a count.
+  2. **The documents.** If any document at risk isn't in `agreed`, or has set-aside or refused edits that weren't shown, it throws `UnsyncedChangesError`, which now carries the whole list instead of a count.
 - Either error means nothing was cleared. `UserChangedError` is internal to the package today; it becomes an export, and `index.test.ts` changes with it.
-- A new edit to a document already in `discard` doesn't ask again **(call)**: the user accepted losing that document's changes.
+- A new edit to a document already in `agreed` doesn't ask again **(call)**: the user accepted losing that document's changes.
 - `bindUser` uses the same check for a switch, with no way to discard. No app code used that option.
 
 ## Signing out (`apps/web/src/auth`)
@@ -121,7 +121,7 @@ The branch review (2026-12-24) found two: someone else typing kept an open docum
 >
 > [Cancel] [Sign out anyway]
 
-- One dialog with up to four parts, each shown only when it applies. Whole documents come first and in their own part, since losing one is worse than losing its latest changes (maintainer asked for this to be clearer, 2026-12-24).
+- One dialog with up to six parts (two came with 5.4a), each shown only when it applies. Whole documents come first and in their own part, since losing one is worse than losing its latest changes (maintainer asked for this to be clearer, 2026-12-24).
 - The title is always "Sign out?" (maintainer, 2026-12-24, from the screenshots): the parts say what would be lost, and the button says "Sign out anyway".
 - The first part lists the documents with `onlyHere`: new ones that haven't synced, and ones whose create the server rejected.
 - The second says "may not have uploaded" because it can include documents in Trash that were never checked, and changes the server refused.
@@ -134,7 +134,7 @@ The branch review (2026-12-24) found two: someone else typing kept an open docum
 
 ## Tests
 
-- **`packages/sync`:** each kind of risk alone (outbox entry, content, comments, rejected create with and without content); one document at risk in several ways is listed once; opens and `rejectedChanges` don't count; a left and a purged document have no title; `onlyHere`. Clearing refuses a document missing from `discard`, accepts a full list, and clears nothing on either error. Another account's data survives; a device with no user clears. `bindUser` refuses for waiting content.
+- **`packages/sync`:** each kind of risk alone (outbox entry, content, comments, rejected create with and without content); one document at risk in several ways is listed once; opens and `rejectedChanges` don't count; a left and a purged document have no title; `onlyHere`. Clearing refuses a document missing from `agreed`, accepts a full list, and clears nothing on either error. Another account's data survives; a device with no user clears. `bindUser` refuses for waiting content.
 - **`apps/web`, session and hook:** nothing at risk signs out with no wait; changes that upload during the wait sign out without asking; offline and without a session ask at once; the wait ends at the limit, and early when only rejected creates remain; a document that becomes at risk after confirming asks again; another account's session isn't ended; leaving the screen stops it. Timers are faked, not waited for.
 - **`apps/web`, components:** each part alone and all three together; the wording for one, several and more than five; Cancel keeps everything and returns focus; the account menu and the share page both show the dialog. Existing tests that expect "You can sign out once it has" change.
 - **Playwright (`sign-out.e2e.ts`):** edit offline, sign out, see the document named, cancel and find the text still there, then confirm and land on sign-in. Edit online and sign out at once: no dialog, and the text is there after signing in again. Run at least 10 times alongside others.

@@ -22,6 +22,15 @@ export async function signIn(page: Page, user: TestUser): Promise<void> {
   });
 }
 
+/** Presses Sign out in the account menu. It may ask before it does. */
+export async function signOut(page: Page): Promise<void> {
+  await page
+    .getByRole('navigation', { name: 'Main' })
+    .getByRole('button', { name: /Account$/ })
+    .click();
+  await page.getByRole('menuitem', { name: 'Sign out' }).click();
+}
+
 /** Creates a document from the list and gives it a title, saved at once (leaving the field saves). */
 export async function createDocument(page: Page, title: string): Promise<void> {
   await page
@@ -96,6 +105,33 @@ export async function goToList(page: Page): Promise<void> {
     .getByRole('link', { name: 'All documents', exact: true })
     .click();
   await expect(page.getByRole('heading', { level: 1, name: 'All documents' })).toBeVisible();
+}
+
+/** Opens a list from the rail. */
+export async function openList(page: Page, name: string): Promise<void> {
+  await page
+    .getByRole('navigation', { name: 'Main' })
+    .getByRole('link', { name, exact: true })
+    .click();
+  await expect(page.getByRole('heading', { level: 1, name, exact: true })).toBeVisible();
+}
+
+/** A document's link in the list that is open. */
+export const rowLink = (page: Page, title: string) =>
+  page.getByRole('main').getByRole('link', { name: title, exact: true });
+
+/** Chooses an action from the menu of a document's row. */
+export async function chooseAction(page: Page, title: string, entry: string): Promise<void> {
+  await page.getByRole('button', { name: `More actions for "${title}"` }).click();
+  await page.getByRole('menuitem', { name: entry, exact: true }).click();
+}
+
+/** Chooses an action that asks first, confirms it, and waits for the row to go. */
+export async function confirmAction(page: Page, title: string, entry: string): Promise<void> {
+  await chooseAction(page, title, entry);
+  await page.getByRole('alertdialog').getByRole('button', { name: entry, exact: true }).click();
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect(rowLink(page, title)).toHaveCount(0);
 }
 
 /** Adds a line at the end of the document. */

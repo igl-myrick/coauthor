@@ -6,14 +6,19 @@ import { ADMIN_DATABASE_URL, setLocalGrant } from '@coauthor/server/local-stack'
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import {
   addLine,
+  chooseAction,
   closeShareDialog,
+  confirmAction,
   createDocument,
   editorOf,
   goToList,
   offlineSwitch,
   openFromList,
+  openList,
+  rowLink,
   shareWith,
   signIn,
+  signOut,
   whereSaved,
 } from './app';
 import { readUsers } from './users';
@@ -208,5 +213,43 @@ test('refused edits in a closed document are set aside without opening it', asyn
 
     await openFromList(pageB, title);
     await expectReset(pageB, editorB);
+  });
+});
+
+test('edits set aside from a document in Trash are kept until it is restored', async ({
+  browser,
+}) => {
+  await withBenOffline(browser, { copying: true }, async (scene) => {
+    const { pageA, pageB, editorB, title, setRole, goOnline } = scene;
+    await setRole('viewer');
+    await goOnline();
+    await expectReset(pageB, editorB);
+
+    await openList(pageA, 'All documents');
+    await confirmAction(pageA, title, 'Move to trash');
+    await expect(
+      pageB.getByText(
+        "You have unsaved changes to it on this device. If it's restored, you can save them as a new document.",
+      ),
+    ).toBeVisible({ timeout: ONE_SYNC });
+    await expect(editorB).toHaveCount(0);
+
+    await signOut(pageB);
+    const question = pageB.getByRole('alertdialog', { name: 'Sign out?' });
+    await expect(
+      question.getByRole('list', { name: /set aside from this document\. It's in Trash/ }),
+    ).toHaveText(title);
+    await question.getByRole('button', { name: 'Cancel' }).click();
+    await expect(question).toHaveCount(0);
+
+    await openList(pageA, 'Trash');
+    await chooseAction(pageA, title, 'Restore');
+    await expect(rowLink(pageA, title)).toHaveCount(0);
+    await expect(banner(pageB)).toBeVisible({ timeout: ONE_SYNC });
+    await pageB.getByRole('button', { name: 'Details' }).click();
+    await saveButton(notSavedDialog(pageB, title)).click();
+    await expect(editorOf(pageB, `Copy of ${title}`)).toContainText(REFUSED, {
+      timeout: ONE_SYNC,
+    });
   });
 });
