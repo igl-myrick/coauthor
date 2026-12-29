@@ -4,7 +4,7 @@ import { bindUser, type DocumentRecord, type LocalDatabase } from '@coauthor/syn
 import { act, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { renderApp, testDatabase } from '../test/render-app';
-import { putDocument, putGrant } from '../test/seed';
+import { putDocument, putGrant, putRefusedEdits } from '../test/seed';
 
 const AT = '2026-12-02T09:00:00.000Z';
 
@@ -69,6 +69,30 @@ test('names who trashed it', async () => {
   expect(screen.getByText('"Theirs" is in Trash. Only its owner can restore it.')).toBeDefined();
   expect(screen.getByRole('link', { name: 'Back to documents' }).getAttribute('href')).toBe('/');
   expect(screen.queryByRole('textbox', { name: 'Theirs' })).toBeNull();
+});
+
+const UNSAVED =
+  "You have unsaved changes to it on this device. If it's restored, you can save them as a new document.";
+
+test('says when changes are set aside, as soon as it shows', async () => {
+  const id = await theirs({ deletedAt: AT, deletedBy: owner });
+  await ownerProfile();
+  await putRefusedEdits(db, id, { copy: new Uint8Array([0, 0]) });
+  renderApp(db, path(id));
+
+  await heading('Moved to trash by Ana Silva');
+  expect(screen.getByText(UNSAVED)).toBeDefined();
+});
+
+test('a notice alone, or changes set aside from another document, say nothing here', async () => {
+  const id = await theirs({ deletedAt: AT, deletedBy: owner });
+  await ownerProfile();
+  await putRefusedEdits(db, id);
+  await putRefusedEdits(db, await theirs(), { copy: new Uint8Array([0, 0]) });
+  renderApp(db, path(id));
+
+  await heading('Moved to trash by Ana Silva');
+  expect(screen.queryByText(/unsaved changes/)).toBeNull();
 });
 
 test.each([

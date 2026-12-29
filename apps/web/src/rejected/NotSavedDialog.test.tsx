@@ -673,6 +673,46 @@ describe('refused edits', () => {
     expect(button('Discard').getAttribute('aria-disabled')).not.toBe('true');
   });
 
+  test.each([
+    ['online', true],
+    ['offline', false],
+  ])('in Trash and %s, saving is disabled until it is restored', async (_, online) => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(online);
+    await db.documents.update(documentId, { deletedAt: '2026-12-20T09:00:00.000Z' });
+    await keep();
+    await open(documentId);
+    expect(button(SAVE).getAttribute('aria-disabled')).toBe('true');
+    expect(describedBy(button(SAVE))).toBe(
+      `${REFUSED} Your role was changed to viewer. You can't save this while the document is in Trash`,
+    );
+    fireEvent.click(button(SAVE));
+    expect(supabase.rpc).not.toHaveBeenCalled();
+    expect(button('Discard').getAttribute('aria-disabled')).not.toBe('true');
+
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+    await act(async () => {
+      window.dispatchEvent(new Event('online'));
+      await db.documents.update(documentId, { deletedAt: null });
+    });
+    await waitFor(() => {
+      expect(button(SAVE).getAttribute('aria-disabled')).not.toBe('true');
+    });
+    fireEvent.click(button(SAVE));
+    await waitFor(() => {
+      expect(onSaved).toHaveBeenCalledOnce();
+    });
+  });
+
+  test('changes set aside from a document in Trash can be discarded', async () => {
+    await db.documents.update(documentId, { deletedAt: '2026-12-20T09:00:00.000Z' });
+    await keep();
+    await open(documentId);
+    fireEvent.click(button('Discard'));
+    fireEvent.click(within(await confirmation()).getByRole('button', { name: 'Discard' }));
+    await closed();
+    expect(await db.refusedEdits.count()).toBe(0);
+  });
+
   test('online and signed in, there is no hint', async () => {
     await keep();
     await open(documentId);
