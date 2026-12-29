@@ -758,6 +758,104 @@ describe('health', () => {
     expect(w.health).toBe('failing');
   });
 
+  it('coming back online forgets that syncing was failing', async () => {
+    const locks = fakeLocks();
+    const events = new EventTarget();
+    const pullGate = gate();
+    let failing = true;
+    const transport = fakeTransport({
+      pull: async (cursor) => {
+        if (failing) throw new Error('server down');
+        await pullGate.wait;
+        return page({ cursor });
+      },
+    });
+    const first = quiet(transport, { locks, events });
+    first.start();
+    await vi.waitFor(() => expect(transport.pulled).toHaveLength(1));
+    await first.syncNow();
+    const second = quiet(fakeTransport(), { locks });
+    second.start();
+    await becomes(second, 'failing');
+    const seen = [changes(first), changes(second)];
+
+    failing = false;
+    events.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(transport.pulled).toHaveLength(3));
+    expect(first.health).toBe('unknown');
+    await becomes(second, 'unknown');
+
+    pullGate.open();
+    await becomes(second, 'working');
+    expect(seen).toEqual([
+      ['unknown', 'working'],
+      ['unknown', 'working'],
+    ]);
+  });
+
+  it("a failure before coming back online doesn't count", async () => {
+    const { transport, pulled, fail } = server();
+    const events = new EventTarget();
+    const w = quiet(transport, { events, retryMs: 200 });
+    w.start();
+    await becomes(w, 'working');
+    const before = pulled.length;
+    const runsAtChange: number[] = [];
+    w.onHealthChange(() => runsAtChange.push(pulled.length - before));
+
+    fail();
+    await w.syncNow();
+    events.dispatchEvent(new Event('online'));
+    // The failure before, the run on coming online, and that run's retry.
+    await becomes(w, 'failing');
+    expect(runsAtChange).toEqual([3]);
+  });
+
+  it("a run in progress on coming back online doesn't count if it fails", async () => {
+    let failing = false;
+    const pullGate = gate();
+    const transport = fakeTransport({
+      pull: async (cursor) => {
+        if (!failing) return page({ cursor });
+        await pullGate.wait;
+        throw new Error('server down');
+      },
+    });
+    const events = new EventTarget();
+    const w = quiet(transport, { events });
+    w.start();
+    await becomes(w, 'working');
+
+    failing = true;
+    const run = w.syncNow();
+    await vi.waitFor(() => expect(transport.pulled).toHaveLength(2));
+    events.dispatchEvent(new Event('online'));
+    const next = w.syncNow(); // joins the run that `online` asked for
+    pullGate.open();
+    await run;
+    await next;
+    expect(transport.pulled).toHaveLength(3);
+    expect(w.health).toBe('working');
+    await w.syncNow();
+    expect(w.health).toBe('failing');
+  });
+
+  it('coming back online stays paused while the session is still refused', async () => {
+    const { transport, pulled, fail } = server();
+    const events = new EventTarget();
+    const w = quiet(transport, { events });
+    fail(new SyncAuthError());
+    w.start();
+    await becomes(w, 'paused');
+    const seen = changes(w);
+
+    events.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(pulled).toHaveLength(2));
+    await w.syncNow(); // the run above has ended once this one has
+    expect(w.health).toBe('paused');
+    expect(seen).toEqual([]);
+  });
+
   it("a refused session is paused, and isn't retried", async () => {
     const { transport, pulled, fail } = server();
     const w = quiet(transport, { retryMs: 20 });

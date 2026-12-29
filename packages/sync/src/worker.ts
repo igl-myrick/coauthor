@@ -107,8 +107,13 @@ export function createSyncWorker(
 
   let health: SyncHealth = 'unknown';
   const healthListeners = new Set<() => void>();
-  /** Failed runs in a row, since this worker got the lock. Those while offline don't count. */
+  /**
+   * Failed runs in a row, since this worker got the lock or the browser came back online.
+   * Those while offline don't count.
+   */
   let failures = 0;
+  /** The run in progress was offline for some of its time, so its failure doesn't count. */
+  let ranOffline = false;
   /** The one more try after a first failure. */
   let retry: ReturnType<typeof setTimeout> | undefined;
   /** Without the lock: when what was last heard is too old to believe. */
@@ -133,7 +138,7 @@ export function createSyncWorker(
   }
 
   /** What a run of `s` that has just ended says about how syncing is going. */
-  function record(s: Session, outcome: Outcome, beganOffline: boolean): void {
+  function record(s: Session, outcome: Outcome): void {
     // Stopped meanwhile: another tab may hold the lock by now, and speaks for itself.
     if (!s.holding || outcome === 'nothing') return;
     if (outcome === 'worked') {
@@ -142,7 +147,7 @@ export function createSyncWorker(
       setHealth('working');
     } else {
       if (outcome === 'refused') paused = true;
-      if (!beganOffline && !offline()) recordFailure();
+      if (!ranOffline && !offline()) recordFailure();
     }
     announce(s);
   }
@@ -187,9 +192,9 @@ export function createSyncWorker(
 
   function beginRun(s: Session): Promise<void> {
     clearTimeout(retry); // this run is the next try
-    const beganOffline = offline();
+    ranOffline = offline();
     const run = runOnce()
-      .then((outcome) => record(s, outcome, beganOffline))
+      .then((outcome) => record(s, outcome))
       .finally(() => {
         running = null;
         const next = followUp;
@@ -226,8 +231,19 @@ export function createSyncWorker(
     // Whatever the worker is doing: a paused one has no runs to announce.
     const announcing = setInterval(() => announce(s), announceMs);
 
+    // Failures from before may only have been the connection, noticed late. So coming back
+    // never starts with "failing": the runs from here on decide.
+    const backOnline = () => {
+      failures = 0;
+      ranOffline = true;
+      if (health === 'failing') {
+        setHealth('unknown');
+        announce(s);
+      }
+      tryRun();
+    };
     events?.addEventListener('focus', tryRun);
-    events?.addEventListener('online', tryRun);
+    events?.addEventListener('online', backOnline);
 
     // A local write, in this tab or another: an unsent entry appears that the last emission
     // didn't have. (Comparing IDs, not counts: one entry sent and another written between
@@ -256,7 +272,7 @@ export function createSyncWorker(
       clearInterval(announcing);
       clearTimeout(retry);
       events?.removeEventListener('focus', tryRun);
-      events?.removeEventListener('online', tryRun);
+      events?.removeEventListener('online', backOnline);
       subscription.unsubscribe();
       clearTimeout(debounce);
     };
