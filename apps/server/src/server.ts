@@ -12,7 +12,12 @@ import {
 } from '@coauthor/shared';
 import { checkAccess, type Access } from './access';
 import { startAccessListener, type AccessListener } from './access-listener';
-import { DEFAULT_POOL_MAX, DEFAULT_RECHECK_RETRY_DELAYS, type ServerConfig } from './config';
+import {
+  DEFAULT_POOL_MAX,
+  DEFAULT_RECHECK_RETRY_DELAYS,
+  DEFAULT_SHUTDOWN_LIMIT_MS,
+  type ServerConfig,
+} from './config';
 import { checkDatabase } from './database-check';
 import { checkPresence } from './presence';
 import { recheckDocument } from './recheck';
@@ -49,6 +54,7 @@ export type CollabServer = {
   listen(): Promise<{ port: number }>;
   /**
    * Closes the open documents' sockets, stores pending changes, then closes the database pool.
+   * Changes that still can't be stored at the shutdown limit are given up, and logged.
    */
   destroy(): Promise<void>;
 };
@@ -92,8 +98,18 @@ export function createCollabServer(config: ServerConfig): CollabServer {
     extensions: [
       new Database({
         fetch: ({ documentName }) => asCollabServer(sql, (tx) => fetchState(tx, documentName)),
-        store: ({ documentName, document }) =>
-          asCollabServer(sql, (tx) => mergeAndStore(tx, documentName, document)),
+        store: async (payload) => {
+          const { instance, documentName, document } = payload;
+          try {
+            if (hooks?.failSave?.()) throw new Error('failSave');
+            await asCollabServer(sql, (tx) => mergeAndStore(tx, documentName, document));
+          } catch (error) {
+            // Hocuspocus drops a document with no save scheduled once everyone has left, so
+            // schedule this one again. It logs the error (failed saves design).
+            if (!gaveUp) void instance.storeDocumentHooks(document, payload);
+            throw error;
+          }
+        },
       }),
     ],
     async onAuthenticate({ token, documentName, requestParameters, connectionConfig }) {
@@ -203,6 +219,24 @@ export function createCollabServer(config: ServerConfig): CollabServer {
   let listening = false;
   /** Set once the sockets close: whoever is admitted after that is sent away. */
   let stopping = false;
+  /** Set at the shutdown limit: failed saves are no longer tried again. */
+  let gaveUp = false;
+
+  /** Stores and unloads every document, or gives up at `deadline`. */
+  async function stopServer(deadline: number): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limit = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        gaveUp = true;
+        const documents = [...server.hocuspocus.documents.keys()];
+        console.error('collab: stopped with unsaved documents', { documents });
+        resolve();
+      }, deadline - Date.now());
+    });
+    await Promise.race([server.destroy(), limit]);
+    clearTimeout(timer);
+  }
+
   let listener: AccessListener | null = null;
   return {
     hocuspocus: server.hocuspocus,
@@ -238,16 +272,17 @@ export function createCollabServer(config: ServerConfig): CollabServer {
       return { port: server.address.port };
     },
     async destroy() {
+      const deadline = Date.now() + (config.shutdownLimitMs ?? DEFAULT_SHUTDOWN_LIMIT_MS);
       await listener?.stop();
       listener = null;
       queue.stop();
       // Server.destroy flushes debounced stores and waits for every document to unload.
       if (listening) {
         closeSockets();
-        await server.destroy();
+        await stopServer(deadline);
       } else server.hocuspocus.flushPendingStores();
       // Limited: after a connection was lost during a query, postgres.js would wait forever.
-      // No save is still running by now.
+      // A save still running by now is one the shutdown has given up on.
       await sql.end({ timeout: 1 });
     },
   };

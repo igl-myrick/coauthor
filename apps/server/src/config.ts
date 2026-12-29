@@ -15,6 +15,8 @@ export type ServerConfig = {
   maxDebounce?: number;
   /** Keys to verify tokens with, in place of the project's JWKS (tests). */
   keys?: JWTVerifyGetKey;
+  /** Longest a shutdown waits, in milliseconds (default `DEFAULT_SHUTDOWN_LIMIT_MS`). */
+  shutdownLimitMs?: number;
   /** Waits before each retry of a failed access re-check (default `DEFAULT_RECHECK_RETRY_DELAYS`). */
   recheckRetryDelays?: readonly number[];
   /** Tests only; `main.ts` never sets these. */
@@ -23,6 +25,8 @@ export type ServerConfig = {
     afterAdmissionCheck?: (documentId: string) => Promise<void>;
     /** Makes a re-check's access check throw while it returns true. */
     failRecheck?: () => boolean;
+    /** Makes a save throw while it returns true. */
+    failSave?: () => boolean;
   };
 };
 
@@ -32,6 +36,12 @@ export type ServerConfig = {
  * 2026-12-14).
  */
 export const DEFAULT_RECHECK_RETRY_DELAYS: readonly number[] = [1000, 2000, 4000];
+
+/**
+ * Render ends a process 30 seconds after asking it to stop, by default. This leaves time to log
+ * what wasn't stored and close the database pool (failed saves design).
+ */
+export const DEFAULT_SHUTDOWN_LIMIT_MS = 25_000;
 
 const DEFAULT_PORT = 1234;
 

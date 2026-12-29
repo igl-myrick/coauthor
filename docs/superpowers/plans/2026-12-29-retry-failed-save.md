@@ -33,7 +33,7 @@
 
 - [ ] Add `failSave` to the config and the store. Write the tests `a save that fails`: stored after the last person leaves; stored when the last person's leaving started it; stored with a later edit; tried again during a shutdown. Extend the lost-connection test to expect the edit stored.
 - [ ] Run them. Expected: they fail, with nothing stored or a timeout.
-- [ ] On an error, call `instance.storeDocumentHooks(document, payload)` without the encoded `state`, then rethrow.
+- [ ] On an error, call `instance.storeDocumentHooks(document, payload)`, then rethrow.
 - [ ] Run them. Expected: pass. Commit.
 
 ### Task 2: Shutdown limit
