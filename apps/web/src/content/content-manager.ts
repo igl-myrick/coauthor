@@ -58,6 +58,16 @@ export type ContentManager = {
   unsavedDocuments(): Uuid[];
   /** Called when `unsavedDocuments` may have changed; returns the unsubscribe function. */
   onUnsavedChange(listener: () => void): () => void;
+  /** The documents a screen in this tab has open, with their connections. */
+  openDocuments(): OpenDocument[];
+  /** Called when `openDocuments` may have changed; returns the unsubscribe function. */
+  onOpenChange(listener: () => void): () => void;
+};
+
+export type OpenDocument = {
+  documentId: Uuid;
+  content: ConnectionState;
+  comments: ConnectionState;
 };
 
 export type UploadOutcome =
@@ -196,6 +206,7 @@ export function createContentManager(options: {
   const presenceGraceMs = options.presenceGraceMs ?? PRESENCE_GRACE_MS;
   const entries = new Map<Uuid, Entry>();
   const unsavedListeners = new Set<() => void>();
+  const openListeners = new Set<() => void>();
   let userId: Uuid | null = null;
   let paused = true;
   /** Whether the app has said the session ended; until then, at start, it is just not known. */
@@ -253,8 +264,13 @@ export function createContentManager(options: {
     );
   }
 
+  function notifyOpen(): void {
+    for (const listener of openListeners) listener();
+  }
+
   function notify(entry: Entry): void {
     for (const listener of entry.listeners) listener();
+    if (entry.leases > 0) notifyOpen();
   }
 
   function eligible(entry: Entry): boolean {
@@ -333,6 +349,8 @@ export function createContentManager(options: {
     entry.content.session.close();
     entry.releaseOpenLock?.();
     if (entries.size === 0) disconnectSocket();
+    // Closed under a screen: discarded, replaced, or another user's.
+    if (entry.leases > 0) notifyOpen();
   }
 
   /** Whether a connected doc of a released entry still has, or may have, edits to hand over. */
@@ -357,6 +375,7 @@ export function createContentManager(options: {
       }, releaseGraceMs);
     }
     closeIfUnused(entry);
+    notifyOpen();
   }
 
   /**
@@ -706,6 +725,7 @@ export function createContentManager(options: {
       if (entry.presence.getLocalState() === null) entry.presence.setLocalState({});
       // Open for an upload until now, it may have been refused something already.
       entry.refusals.check();
+      if (entry.leases === 1) notifyOpen();
       let released = false;
       return {
         session: entry.content.session,
@@ -837,6 +857,21 @@ export function createContentManager(options: {
       unsavedListeners.add(listener);
       return () => {
         unsavedListeners.delete(listener);
+      };
+    },
+    openDocuments() {
+      return [...entries.values()]
+        .filter((entry) => entry.leases > 0)
+        .map((entry) => ({
+          documentId: entry.documentId,
+          content: shownState(entry, entry.content),
+          comments: shownState(entry, entry.comments),
+        }));
+    },
+    onOpenChange(listener) {
+      openListeners.add(listener);
+      return () => {
+        openListeners.delete(listener);
       };
     },
   };

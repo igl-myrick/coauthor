@@ -917,6 +917,130 @@ test('discard leaves other documents connected', async () => {
 
 const comments = (lease: ContentLease) => lease.comments.session.doc.getText('t');
 
+test('lists a document from its first lease to its last release, with its states', async () => {
+  const { port } = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const manager = managerFor(port, tokenOf(owner));
+  expect(manager.openDocuments()).toEqual([]);
+
+  const first = manager.acquire(documentId, owner.id);
+  const second = manager.acquire(documentId, owner.id);
+  const waiting = { kind: 'waiting' };
+  expect(manager.openDocuments()).toEqual([{ documentId, content: waiting, comments: waiting }]);
+
+  first.setOnServer();
+  manager.resume(owner.id);
+  await until(first, isSettled);
+  await until(first.comments, isSettled);
+  expect(manager.openDocuments()).toEqual([
+    { documentId, content: first.getState(), comments: first.comments.getState() },
+  ]);
+
+  first.release();
+  expect(manager.openDocuments()).toHaveLength(1);
+  second.release();
+  expect(manager.openDocuments()).toEqual([]);
+});
+
+/** What `openDocuments` said at each call of an `onOpenChange` listener. */
+function hearOpen(manager: ContentManager) {
+  const heard: ReturnType<ContentManager['openDocuments']>[] = [];
+  const stop = manager.onOpenChange(() => heard.push(manager.openDocuments()));
+  const last = () => heard.at(-1)?.map(({ content, comments }) => [content.kind, comments.kind]);
+  return { heard, last, stop };
+}
+
+test('tells listeners about opening, releasing, each connection change, pause, resume and closeAll', async () => {
+  const server = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const manager = managerFor(server.port, tokenOf(owner));
+  const { heard, last, stop } = hearOpen(manager);
+
+  const lease = manager.acquire(documentId, owner.id);
+  expect(last()).toEqual([['waiting', 'waiting']]);
+  lease.setOnServer();
+  manager.resume(owner.id);
+  // What was heard last is what stands: no change went untold.
+  const upToDate = () =>
+    vi.waitFor(() => {
+      expect(isSettled(lease.getState())).toBe(true);
+      expect(isSettled(lease.comments.getState())).toBe(true);
+      expect(heard.at(-1)).toEqual(manager.openDocuments());
+    });
+  await upToDate();
+  expect(heard.map(([open]) => open?.content.kind)).toContain('connecting');
+
+  manager.pause();
+  expect(last()).toEqual([['paused', 'paused']]);
+  manager.resume(owner.id);
+  await upToDate();
+  expect(last()).toEqual([['connected', 'connected']]);
+
+  await server.stop();
+  await vi.waitFor(() => {
+    expect(last()).toEqual([['offline', 'offline']]);
+  });
+
+  lease.release();
+  expect(last()).toEqual([]);
+  manager.acquire(documentId, owner.id);
+  expect(last()).toHaveLength(1);
+  manager.closeAll();
+  expect(last()).toEqual([]);
+
+  stop();
+  const calls = heard.length;
+  manager.acquire(documentId, owner.id);
+  expect(heard).toHaveLength(calls);
+});
+
+test('tells listeners when a session ends at start, and when an open document is closed for them', () => {
+  // No server: nothing here connects.
+  const manager = managerFor(1, tokenOf(owner));
+  const documentId = uuidv7();
+  const { last } = hearOpen(manager);
+  manager.acquire(documentId, owner.id);
+
+  manager.pause();
+  expect(last()).toEqual([['paused', 'paused']]);
+  manager.resume(owner.id);
+  expect(last()).toEqual([['waiting', 'waiting']]);
+
+  manager.discard(documentId);
+  expect(last()).toEqual([]);
+
+  manager.acquire(documentId, owner.id);
+  manager.resume(other.id);
+  expect(last()).toEqual([]);
+
+  // Acquired for someone else, the stale entry closes and theirs opens.
+  manager.acquire(documentId, owner.id);
+  manager.acquire(documentId, other.id);
+  expect(last()).toEqual([['waiting', 'waiting']]);
+});
+
+test("a document open only for a background upload, or lingering after its release, isn't listed", async () => {
+  const server = await startServer();
+  const uploading = await seedDocument(owner.id);
+  const { manager } = await deviceWithChanges(server.port, uploading, owner);
+  const answerUpload = server.holdBack(`doc:${uploading}:comments`);
+  const upload = manager.uploadInBackground(uploading, owner.id);
+  await untilOpen(manager, uploading, owner, isSettled);
+  expect(manager.openDocuments()).toEqual([]);
+
+  const lingering = await seedDocument(owner.id);
+  const lease = await openLive(manager, lingering, owner);
+  const answerComments = server.holdBack(`doc:${lingering}:comments`);
+  comments(lease).insert(0, 'just before closing');
+  lease.release();
+  expect(lease.session.doc.isDestroyed).toBe(false);
+  expect(manager.openDocuments()).toEqual([]);
+
+  answerUpload();
+  answerComments();
+  expect(await upload).toEqual(FINISHED);
+});
+
 test("a comment reaches another user's device, and survives a reload", async () => {
   const { port } = await startServer();
   const documentId = await seedDocument(owner.id);
