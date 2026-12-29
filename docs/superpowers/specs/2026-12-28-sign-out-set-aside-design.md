@@ -1,6 +1,6 @@
 # Sign-out and edits set aside (task 5.4a)
 
-Status: waiting for the maintainer's approval · 2026-12-28
+Status: approved by the maintainer · 2026-12-28
 
 **(call)** marks a decision the author made, not the maintainer. Builds on the [sign-out design](2026-12-24-sign-out-unsynced-design.md) and the [refused edits design](2026-12-24-refused-edits-design.md).
 
