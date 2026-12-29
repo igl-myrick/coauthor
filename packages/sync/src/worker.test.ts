@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { uuidv7, type PushBatch, type PushResults, type Uuid } from '@coauthor/shared';
 import { createLocalDatabase, type LocalDatabase } from './database';
 import { renameDocument } from './documents';
+import type { SyncHealth } from './health';
 import {
   fakeLocks,
   fakeTransport,
@@ -555,5 +556,491 @@ describe('time limit', () => {
     await first.stop();
 
     await vi.waitFor(() => expect(next.pulled.length).toBeGreaterThan(0));
+  });
+});
+
+describe('health', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** A server that works until it is told to fail. Every run pulls, so `pulled` counts runs. */
+  function server() {
+    let error: Error | null = null;
+    const transport = fakeTransport({
+      push: (batch) => Promise.resolve(acceptAll(batch)),
+      pull: (cursor) =>
+        error === null ? Promise.resolve(page({ cursor })) : Promise.reject(error),
+    });
+    return {
+      transport,
+      pulled: transport.pulled,
+      fail: (next: Error = new Error('server down')) => (error = next),
+      recover: () => (error = null),
+    };
+  }
+
+  /** A worker that runs only when asked to: no interval, outbox trigger or retry. */
+  function quiet(transport: SyncTransport, options: SyncWorkerOptions = {}): SyncWorker {
+    return worker(transport, {
+      intervalMs: NEVER,
+      debounceMs: NEVER,
+      retryMs: NEVER,
+      announceMs: NEVER,
+      ...options,
+    });
+  }
+
+  const becomes = (w: SyncWorker, health: SyncHealth) =>
+    vi.waitFor(() => expect(w.health).toBe(health));
+
+  /** Every value `health` changes to from now on. */
+  function changes(w: SyncWorker): SyncHealth[] {
+    const seen: SyncHealth[] = [];
+    w.onHealthChange(() => seen.push(w.health));
+    return seen;
+  }
+
+  /** The channel the workers share, as another tab has it. Closed by the caller. */
+  function listen(onMessage: (data: unknown) => void = () => undefined): BroadcastChannel {
+    const channel = new BroadcastChannel(`coauthor-sync:${db.name}`);
+    channel.addEventListener('message', (event: MessageEvent<unknown>) => onMessage(event.data));
+    return channel;
+  }
+
+  it('is unknown, then working after a sync', async () => {
+    const w = quiet(server().transport);
+    const seen = changes(w);
+    expect(w.health).toBe('unknown');
+    w.start();
+    await becomes(w, 'working');
+
+    await w.syncNow(); // no change, so no call
+    expect(seen).toEqual(['working']);
+  });
+
+  it('an unsubscribed listener is not called', async () => {
+    const w = quiet(server().transport);
+    const listener = vi.fn();
+    w.onHealthChange(listener)();
+    w.start();
+    await becomes(w, 'working');
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it("one failure changes nothing; the retry's failure makes it failing", async () => {
+    const { transport, pulled, fail } = server();
+    const w = quiet(transport, { retryMs: 20 });
+    w.start();
+    await becomes(w, 'working');
+    const before = pulled.length;
+    const runsAtChange: number[] = [];
+    w.onHealthChange(() => runsAtChange.push(pulled.length - before));
+
+    fail();
+    await w.syncNow();
+    await becomes(w, 'failing');
+    expect(runsAtChange).toEqual([2]);
+
+    // Five times the retry's wait: no third attempt by itself.
+    await sleep(100);
+    expect(pulled).toHaveLength(before + 2);
+    await w.syncNow();
+    await sleep(100);
+    expect(pulled).toHaveLength(before + 3);
+    expect(w.health).toBe('failing');
+  });
+
+  it('a run that starts first replaces the retry', async () => {
+    const { transport, pulled, fail, recover } = server();
+    const w = quiet(transport, { retryMs: 100 });
+    w.start();
+    await becomes(w, 'working');
+    fail();
+    await w.syncNow();
+    recover();
+    await w.syncNow();
+    const before = pulled.length;
+
+    // Past the retry's time, to show that it doesn't come.
+    await sleep(200);
+    expect(pulled).toHaveLength(before);
+  });
+
+  it('a first failure from unknown stays unknown', async () => {
+    const { transport, fail } = server();
+    fail();
+    const w = quiet(transport);
+    w.start();
+    await vi.waitFor(() => expect(w.lastError).not.toBeNull());
+    // Time for the run to end, to show that nothing changes.
+    await sleep(20);
+    expect(w.health).toBe('unknown');
+
+    await w.syncNow();
+    expect(w.health).toBe('failing');
+  });
+
+  it("a success makes it working again, and a later single failure doesn't show", async () => {
+    const { transport, fail, recover } = server();
+    const w = quiet(transport);
+    w.start();
+    await becomes(w, 'working');
+    fail();
+    await w.syncNow();
+    await w.syncNow();
+    expect(w.health).toBe('failing');
+
+    recover();
+    await w.syncNow();
+    expect(w.health).toBe('working');
+    fail();
+    await w.syncNow();
+    expect(w.health).toBe('working');
+  });
+
+  it("failures while offline don't count", async () => {
+    const { transport, pulled, fail } = server();
+    const w = quiet(transport, { retryMs: 20 });
+    w.start();
+    await becomes(w, 'working');
+
+    vi.stubGlobal('navigator', { onLine: false });
+    fail();
+    await w.syncNow();
+    await w.syncNow();
+    expect(w.health).toBe('working');
+    const before = pulled.length;
+    await sleep(100); // five times the retry's wait
+    expect(pulled).toHaveLength(before);
+  });
+
+  it("a retry doesn't run once the browser is offline", async () => {
+    const { transport, pulled, fail } = server();
+    const w = quiet(transport, { retryMs: 50 });
+    w.start();
+    await becomes(w, 'working');
+    fail();
+    await w.syncNow();
+    vi.stubGlobal('navigator', { onLine: false });
+    const before = pulled.length;
+
+    await sleep(150); // three times the retry's wait
+    expect(pulled).toHaveLength(before);
+    expect(w.health).toBe('working');
+  });
+
+  it("a failed run that began offline doesn't count", async () => {
+    let failing = false;
+    const pullGate = gate();
+    const transport = fakeTransport({
+      pull: async (cursor) => {
+        if (!failing) return page({ cursor });
+        await pullGate.wait;
+        throw new Error('server down');
+      },
+    });
+    const w = quiet(transport);
+    w.start();
+    await becomes(w, 'working');
+
+    failing = true;
+    vi.stubGlobal('navigator', { onLine: false });
+    const run = w.syncNow();
+    await vi.waitFor(() => expect(transport.pulled).toHaveLength(2));
+    vi.unstubAllGlobals();
+    pullGate.open();
+    await run;
+
+    await w.syncNow(); // the first that counts
+    expect(w.health).toBe('working');
+    await w.syncNow();
+    expect(w.health).toBe('failing');
+  });
+
+  it("a refused session is paused, and isn't retried", async () => {
+    const { transport, pulled, fail } = server();
+    const w = quiet(transport, { retryMs: 20 });
+    w.start();
+    await becomes(w, 'working');
+    fail(new SyncAuthError());
+    await w.syncNow();
+    expect(w.health).toBe('paused');
+
+    const before = pulled.length;
+    await sleep(100); // five times the retry's wait
+    expect(pulled).toHaveLength(before);
+  });
+
+  it('a session refused while offline shows only once online', async () => {
+    const { transport, pulled, fail } = server();
+    const events = new EventTarget();
+    const w = quiet(transport, { events });
+    w.start();
+    await becomes(w, 'working');
+
+    vi.stubGlobal('navigator', { onLine: false });
+    fail(new SyncAuthError());
+    await w.syncNow();
+    expect(w.health).toBe('working');
+
+    // Online, but the run fails for another reason: the worker is still paused.
+    vi.unstubAllGlobals();
+    fail();
+    const before = pulled.length;
+    events.dispatchEvent(new Event('online'));
+    await becomes(w, 'paused');
+    expect(pulled).toHaveLength(before + 1);
+  });
+
+  it('a sync that works ends the pause', async () => {
+    const { transport, fail, recover } = server();
+    const events = new EventTarget();
+    const w = quiet(transport, { events, debounceMs: 10 });
+    w.start();
+    await becomes(w, 'working');
+    fail(new SyncAuthError());
+    await w.syncNow();
+    expect(w.health).toBe('paused');
+
+    recover();
+    events.dispatchEvent(new Event('online'));
+    await becomes(w, 'working');
+    await renameDocument(db, docId, 'Renamed');
+    await vi.waitFor(() => expect(transport.pushed).toHaveLength(1));
+  });
+
+  it('a run after signing out, or a change of user mid-run, changes nothing', async () => {
+    let failing = true;
+    const transport = fakeTransport({
+      pull: async (cursor) => {
+        if (failing) throw new Error('server down');
+        await db.syncMeta.put({ key: 'userId', value: uuidv7() });
+        return page({ cursor });
+      },
+    });
+    const w = quiet(transport);
+    w.start();
+    await vi.waitFor(() => expect(transport.pulled).toHaveLength(1));
+    await w.syncNow();
+    expect(w.health).toBe('failing');
+    const seen = changes(w);
+
+    failing = false;
+    await w.syncNow();
+    expect(transport.pulled).toHaveLength(3);
+    await db.syncMeta.delete('userId');
+    await w.syncNow();
+    expect(transport.pulled).toHaveLength(3);
+    expect(w.health).toBe('failing');
+    expect(seen).toEqual([]);
+  });
+
+  it('another tab hears it on starting, and after each run', async () => {
+    const locks = fakeLocks();
+    const { transport, fail, recover } = server();
+    const first = quiet(transport, { locks });
+    first.start();
+    await becomes(first, 'working');
+    fail();
+    await first.syncNow();
+    await first.syncNow();
+    expect(first.health).toBe('failing');
+
+    const second = quiet(fakeTransport(), { locks });
+    second.start();
+    await becomes(second, 'failing');
+
+    recover();
+    await first.syncNow();
+    await becomes(second, 'working');
+    fail(new SyncAuthError());
+    await first.syncNow();
+    await becomes(second, 'paused');
+  });
+
+  it('another tab still hears paused after the expiry', async () => {
+    const locks = fakeLocks();
+    const { transport, fail } = server();
+    fail(new SyncAuthError());
+    const first = quiet(transport, { locks, announceMs: 20 });
+    const second = quiet(fakeTransport(), { locks, healthExpiryMs: 200 });
+    first.start();
+    second.start();
+    await becomes(second, 'paused');
+
+    // Fifteen announcements take longer than the expiry.
+    const heard: { data: unknown; second: SyncHealth }[] = [];
+    const channel = listen((data) => heard.push({ data, second: second.health }));
+    try {
+      await vi.waitFor(() => expect(heard.length).toBeGreaterThanOrEqual(15), { timeout: 5000 });
+    } finally {
+      channel.close();
+    }
+    for (const each of heard) {
+      expect(each).toEqual({ data: { type: 'health', health: 'paused' }, second: 'paused' });
+    }
+  });
+
+  it('silence makes it unknown', async () => {
+    const locks = fakeLocks();
+    const first = quiet(server().transport, { locks, healthExpiryMs: 50 });
+    first.start();
+    await becomes(first, 'working');
+    const second = quiet(fakeTransport(), { locks, healthExpiryMs: 50 });
+    const seen = changes(second);
+    second.start();
+
+    await vi.waitFor(() => expect(seen).toEqual(['working', 'unknown']));
+    // The tab that syncs knows for itself.
+    expect(first.health).toBe('working');
+  });
+
+  it('the tab that takes over keeps failing until its own sync works', async () => {
+    const locks = fakeLocks();
+    const old = server();
+    old.fail();
+    const first = quiet(old.transport, { locks });
+    first.start();
+    await vi.waitFor(() => expect(old.pulled).toHaveLength(1));
+    await first.syncNow();
+    const next = server();
+    next.fail();
+    const second = quiet(next.transport, { locks, healthExpiryMs: 500 });
+    second.start();
+    await becomes(second, 'failing');
+    const seen = changes(second);
+
+    await first.stop();
+    await vi.waitFor(() => expect(next.pulled).toHaveLength(1));
+    // Past the expiry, which is only for tabs that aren't syncing.
+    await sleep(600);
+    expect(seen).toEqual([]);
+
+    next.recover();
+    await second.syncNow();
+    expect(seen).toEqual(['working']);
+  });
+
+  it('messages that are not for this tab are ignored', async () => {
+    const locks = fakeLocks();
+    const { transport, pulled } = server();
+    const first = quiet(transport, { locks });
+    const second = quiet(fakeTransport(), { locks });
+    first.start();
+    await becomes(first, 'working');
+    second.start();
+    await becomes(second, 'working');
+    const seen = [changes(first), changes(second)];
+    const before = pulled.length;
+
+    const channel = listen();
+    try {
+      for (const message of [null, 7, 'later', {}, { type: 'health' }, { type: 'other' }]) {
+        channel.postMessage(message);
+      }
+      channel.postMessage({ type: 'health', health: 'excellent' });
+      // Only the other tabs take a state; the one that syncs has its own.
+      channel.postMessage({ type: 'health', health: 'failing' });
+      await becomes(second, 'failing');
+      // Messages arrive in order, so once this one has run, the first has seen them all.
+      channel.postMessage('sync-now');
+      await vi.waitFor(() => expect(pulled).toHaveLength(before + 1));
+      await becomes(second, 'working');
+    } finally {
+      channel.close();
+    }
+    expect(seen).toEqual([[], ['failing', 'working']]);
+  });
+
+  it('without BroadcastChannel, the other tab stays unknown', async () => {
+    vi.stubGlobal('BroadcastChannel', undefined);
+    const locks = fakeLocks();
+    const first = quiet(server().transport, { locks });
+    const second = quiet(fakeTransport(), { locks });
+    first.start();
+    second.start();
+    await becomes(first, 'working');
+    await first.syncNow();
+    await sleep(50); // time for a message, if there were a way to send one
+    expect(second.health).toBe('unknown');
+  });
+
+  it('stop ends the retry, the announcements and the expiry', async () => {
+    const locks = fakeLocks();
+    const { transport, pulled, fail, recover } = server();
+    const first = quiet(transport, { locks, retryMs: 50, announceMs: 20 });
+    const second = quiet(fakeTransport(), { locks, healthExpiryMs: 100 });
+    first.start();
+    second.start();
+    await becomes(second, 'working');
+    await second.stop();
+    // Stopped, it hears nothing, so it knows nothing.
+    expect(second.health).toBe('unknown');
+    const seen = changes(second);
+
+    let heard = 0;
+    const channel = listen(() => heard++);
+    try {
+      await vi.waitFor(() => expect(heard).toBeGreaterThan(0));
+      fail();
+      await first.syncNow();
+      await first.stop();
+      const before = pulled.length;
+      await sleep(20); // messages already sent arrive
+      const heardBefore = heard;
+      await sleep(150); // past the retry, the expiry and seven announcements
+      expect(pulled).toHaveLength(before);
+      expect(heard).toBe(heardBefore);
+      expect(seen).toEqual([]);
+    } finally {
+      channel.close();
+    }
+
+    recover();
+    first.start();
+    await becomes(first, 'working');
+  });
+
+  it('a run that ends after stop changes and says nothing', async () => {
+    const pullGate = gate();
+    const transport = fakeTransport({
+      pull: async (cursor) => {
+        await pullGate.wait;
+        return page({ cursor });
+      },
+    });
+    const w = quiet(transport);
+    const seen = changes(w);
+    w.start();
+    await vi.waitFor(() => expect(transport.pulled).toHaveLength(1));
+    const heard: unknown[] = [];
+    const channel = listen((data) => heard.push(data));
+    try {
+      const stopping = w.stop();
+      pullGate.open();
+      await stopping;
+      await sleep(20); // time for a message to arrive
+      expect(seen).toEqual([]);
+      expect(heard).toEqual([]);
+    } finally {
+      channel.close();
+    }
+  });
+
+  it('a worker started again after a refused session is not paused', async () => {
+    const { transport, pulled, fail } = server();
+    fail(new SyncAuthError());
+    const w = quiet(transport, { retryMs: 20 });
+    w.start();
+    await becomes(w, 'paused');
+    await w.stop();
+
+    fail();
+    const before = pulled.length;
+    w.start();
+    // The first failure and its retry: a paused worker wouldn't have retried.
+    await becomes(w, 'failing');
+    expect(pulled).toHaveLength(before + 2);
   });
 });
