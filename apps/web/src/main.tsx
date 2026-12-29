@@ -20,6 +20,7 @@ import { createAppRouter } from './router';
 import { createWaitingLink, tabStorage } from './share-link/waiting-link';
 import { createSupabase, readSupabaseConfig } from './supabase';
 import { startSync } from './sync/start-sync';
+import { createSyncStatus } from './sync/sync-status';
 import { stopOnUpgrade } from './upgrade/stop-on-upgrade';
 
 const root = document.getElementById('root');
@@ -47,7 +48,9 @@ const syncWorker = startSync(db, supabase);
 // Uploads what was left in documents closed before the server had it, one tab at a time; null
 // where Web Locks are missing.
 const backgroundUpload = startBackgroundUpload({ db, content });
-stopOnUpgrade(db, { syncWorker, backgroundUpload, contentAuth });
+// What the rail and the lists say about syncing.
+const syncStatus = createSyncStatus({ db, worker: syncWorker, content, sessionStatus });
+stopOnUpgrade(db, { syncWorker, backgroundUpload, contentAuth, syncStatus });
 const syncNow = () => {
   void syncWorker?.syncNow();
 };
@@ -75,6 +78,7 @@ const router = createAppRouter({
   sessionStatus,
   content,
   outdated,
+  syncStatus,
   syncNow,
   uploadNow,
   waitingLink: createWaitingLink(tabStorage()),

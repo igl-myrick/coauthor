@@ -13,6 +13,7 @@ import { createWaitingLink } from '../share-link/waiting-link';
 import { createUiStore } from '../ui-store';
 import { fakeContentManager } from './fake-content';
 import { fakeSupabase } from './fake-supabase';
+import { fakeSyncStatus } from './fake-sync-status';
 
 /** A local database, by default a fresh one with a unique name; delete it after the test. */
 export function testDatabase(name = `test-${uuidv7()}`): LocalDatabase {
@@ -49,6 +50,7 @@ export function renderApp(db: LocalDatabase, path: string, supabase = fakeSupaba
   const sessionStatus = createSessionStatusStore();
   const content = fakeContentManager(db);
   const outdated = createOutdatedStore({ storage: memoryStorage(), window: undefined });
+  const syncStatus = fakeSyncStatus();
   const syncNow = vi.fn();
   const uploadNow = vi.fn();
   const waitingLink = createWaitingLink(memoryStorage());
@@ -63,6 +65,7 @@ export function renderApp(db: LocalDatabase, path: string, supabase = fakeSupaba
       sessionStatus,
       content: content.manager,
       outdated,
+      syncStatus,
       syncNow,
       uploadNow,
       waitingLink,
@@ -88,6 +91,7 @@ export function renderApp(db: LocalDatabase, path: string, supabase = fakeSupaba
     sessionStatus,
     content,
     outdated,
+    syncStatus,
     uiStore,
     syncNow,
     uploadNow,

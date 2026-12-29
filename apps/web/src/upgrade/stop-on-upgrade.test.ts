@@ -25,13 +25,15 @@ function parts() {
     syncWorker: { stop: vi.fn(() => Promise.resolve()) },
     backgroundUpload: { stop: vi.fn(() => Promise.resolve()) },
     contentAuth: { stop: vi.fn<() => void>(), content: { closeAll: vi.fn<() => void>() } },
+    syncStatus: { stop: vi.fn<() => void>() },
   };
 }
 
 test('an upgrade stops syncing and uploading, and closes every document', async () => {
-  const { syncWorker, backgroundUpload, contentAuth } = parts();
-  stopOnUpgrade(db, { syncWorker, backgroundUpload, contentAuth });
+  const { syncWorker, backgroundUpload, contentAuth, syncStatus } = parts();
+  stopOnUpgrade(db, { syncWorker, backgroundUpload, contentAuth, syncStatus });
   const stops = [
+    syncStatus.stop,
     syncWorker.stop,
     backgroundUpload.stop,
     contentAuth.stop,
@@ -47,8 +49,8 @@ test('an upgrade stops syncing and uploading, and closes every document', async 
 });
 
 test('it works without a sync worker or background upload', async () => {
-  const { contentAuth } = parts();
-  stopOnUpgrade(db, { syncWorker: null, backgroundUpload: null, contentAuth });
+  const { contentAuth, syncStatus } = parts();
+  stopOnUpgrade(db, { syncWorker: null, backgroundUpload: null, contentAuth, syncStatus });
 
   newer = await openNative(db.name, nextVersion(db));
 
