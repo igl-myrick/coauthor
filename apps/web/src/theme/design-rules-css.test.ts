@@ -39,6 +39,7 @@ test('only what the design system names animates (§3.9)', () => {
     'DocumentStatus.css', // the syncing icon
     'Menu.css',
     'Rail.css',
+    'SyncStatusLine.css', // the syncing icon
     'ThreadCard.css',
     'ToolbarPopover.css',
   ]);

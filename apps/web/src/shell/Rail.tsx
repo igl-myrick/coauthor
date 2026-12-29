@@ -10,9 +10,8 @@ import {
   Users,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { SignInAgainNotice } from '../auth/SignInAgainNotice';
 import { DOCUMENT_LISTS } from '../documents/document-lists';
-import { StatusLine } from './StatusLine';
+import { SyncStatusLine } from './SyncStatusLine';
 import './Rail.css';
 
 /** The document lists, in order, with the design system's icons (§3.7). */
@@ -74,9 +73,7 @@ export function Rail({
         ))}
       </ul>
       <div className="rail-bottom">
-        <StatusLine>
-          <SignInAgainNotice />
-        </StatusLine>
+        <SyncStatusLine collapsed={collapsed} />
         {account}
         {onCollapsedChange !== undefined && (
           <button

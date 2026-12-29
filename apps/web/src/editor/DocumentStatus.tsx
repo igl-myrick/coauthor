@@ -1,11 +1,10 @@
-import { Check, CloudOff, RefreshCw } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { ConnectionState } from '../content/connection-state';
 import { useOnline } from '../net/use-online';
+import { STATUS_ICONS, useShownStatus, type Status } from '../shell/use-shown-status';
 import './DocumentStatus.css';
 
-export type StatusTone = 'success' | 'syncing' | 'warning';
-export type Status = { text: string; tone: StatusTone };
+export type { Status, StatusTone } from '../shell/use-shown-status';
 
 const SAVED: Status = { text: 'Saved', tone: 'success' };
 const UP_TO_DATE: Status = { text: 'Up to date', tone: 'success' };
@@ -16,9 +15,6 @@ const UNREACHABLE: Status = {
   text: "Can't reach the server · changes saved on this device",
   tone: 'warning',
 };
-
-/** How long unsynced changes last before the line says "Syncing…" (no flicker while typing). */
-const SYNCING_DELAY_MS = 1000;
 
 /** Where a document's two docs stand. The comments are `null` when they couldn't be loaded. */
 export type Connections = { content: ConnectionState; comments: ConnectionState | null };
@@ -83,42 +79,6 @@ function connectionStatus(connection: ConnectionState, online: boolean): Status 
 }
 
 /**
- * The status shown, which holds "Saved" for a second when changes become unsynced, so typing
- * doesn't make the line (and screen readers) flicker. Every other change shows at once.
- */
-function useShownStatus(status: Status | null): Status | null {
-  const [shown, setShown] = useState(status);
-  const [pending, setPending] = useState<Status | null>(null);
-
-  // Adjusted while rendering (React's pattern for state derived from a changing prop).
-  if (status !== shown && status !== pending) {
-    if (status?.tone === 'syncing' && shown?.tone === 'success') {
-      setPending(status);
-    } else {
-      setShown(status);
-      setPending(null);
-    }
-  } else if (status === shown && pending !== null) {
-    setPending(null);
-  }
-
-  useEffect(() => {
-    if (pending === null) return;
-    const timer = setTimeout(() => {
-      setShown(pending);
-      setPending(null);
-    }, SYNCING_DELAY_MS);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [pending]);
-
-  return shown;
-}
-
-const ICONS = { success: Check, syncing: RefreshCw, warning: CloudOff } as const;
-
-/**
  * The document's sync status line in the header: words and an icon (design system §5). On
  * phones only the icon shows, as a button beside the status region that reveals the words; the
  * words stay in the status region for screen readers. Always mounted, so a screen reader hears what appears in it.
@@ -142,7 +102,7 @@ export function DocumentStatus({
   );
   const [expanded, setExpanded] = useState(false);
 
-  const Icon = shown === null ? null : ICONS[shown.tone];
+  const Icon = shown === null ? null : STATUS_ICONS[shown.tone];
   return (
     <div className="document-status-wrap">
       {Icon !== null && (

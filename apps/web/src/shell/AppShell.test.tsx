@@ -138,19 +138,25 @@ test('the drawer closes when the window leaves the phone width', async () => {
 });
 
 test('the status line holds the sign-in-ended notice', async () => {
-  const { sessionStatus } = renderApp(db, '/');
+  const { syncStatus } = renderApp(db, '/');
   await screen.findByRole('link', { name: 'All documents' });
   const status = within(rail()).getByRole('status');
-  expect(status.textContent).toBe('');
+  expect(status.textContent).toBe('All changes synced');
 
   act(() => {
-    sessionStatus.setState({ hasSession: false });
+    syncStatus.set('signed-out', [uuidv7(), uuidv7()]);
   });
 
-  expect(status.textContent).toContain(
-    "Your sign-in has ended, so changes aren't syncing. They're kept on this device.",
+  expect(status.textContent).toBe(
+    "Your sign-in has ended, so changes aren't syncing. They're kept on this device. " +
+      '2 documents waiting.Sign in again',
   );
   expect(within(status).getByRole('link', { name: 'Sign in again' })).toBeDefined();
+
+  // Collapsed, the notice stays as it is: its link is in view, with no button for its words.
+  fireEvent.click(screen.getByRole('button', { name: 'Collapse navigation' }));
+  expect(within(status).getByRole('link', { name: 'Sign in again' })).toBeDefined();
+  expect(screen.queryByRole('button', { name: 'Sync status' })).toBeNull();
 });
 
 test('while the drawer is open, the page behind it is inert', async () => {
