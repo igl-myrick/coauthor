@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { Dexie, RangeSet } from 'dexie';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { uuidv7, type Uuid } from '@coauthor/shared';
 import { createLocalDatabase, type LocalDatabase } from './database';
@@ -189,16 +190,56 @@ describe('watchWaitingDocuments', () => {
   });
 
   it('watch reads at most once every everyMs', async () => {
-    const doc = await seedOwned();
+    const docs = [];
+    for (let n = 0; n < 10; n += 1) docs.push(await seedOwned());
     const { onChange } = watch({ everyMs: 200 });
     await reported(onChange, []);
 
-    for (let n = 0; n < 10; n += 1) await renameDocument(db, doc.id, `Title ${n}`);
-    const last = await waitingDocuments(db);
+    // One document each, so every rename changes what there is to report.
+    for (const doc of docs) await renameDocument(db, doc.id, 'New');
 
-    expect(last[0]?.mutationIds.length).toBeGreaterThan(0);
-    await reported(onChange, last);
+    await vi.waitFor(() => {
+      expect(onChange.mock.lastCall?.[0]).toHaveLength(docs.length);
+    });
+    expect(onChange.mock.lastCall?.[0]).toEqual(
+      expect.arrayContaining(docs.map(({ id }) => waiting(id, { mutationIds: [aMutation] }))),
+    );
     expect(onChange.mock.calls.length).toBeLessThanOrEqual(3);
+  });
+
+  it('reads again when a page comes back from the back/forward cache', async () => {
+    const doc = await seedOwned();
+    let unsaved: Uuid[] = [];
+    const { onChange } = watch({ everyMs: 0, unsaved: () => unsaved });
+    await reported(onChange, []);
+
+    unsaved = [doc.id];
+    // What Dexie fires then: anything may have changed, in any database.
+    Dexie.on.storagemutated.fire({ all: new RangeSet(-Infinity, [[]]) });
+
+    await reported(onChange, [waiting(doc.id, { unsaved: true })]);
+  });
+
+  it('gives onError what onChange throws, and ends', async () => {
+    const doc = await seedOwned();
+    const onChange = vi.fn<OnChange>(() => {
+      throw new Error('broken');
+    });
+    const onError = vi.fn<(error: unknown) => void>();
+    const watcher = watchWaitingDocuments(db, onChange, onError, { everyMs: 0 });
+    stops.push(() => {
+      watcher.stop();
+    });
+    await vi.waitFor(() => {
+      expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: 'broken' }));
+    });
+
+    await renameDocument(db, doc.id, 'New');
+    // A second watcher that has seen the change shows the first had its chance.
+    await reported(watch().onChange, [waiting(doc.id, { mutationIds: [aMutation] })]);
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledTimes(1);
   });
 
   it('reads the unsaved documents again on readAgain', async () => {

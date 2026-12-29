@@ -92,8 +92,8 @@ export function waitingDocuments(
 /**
  * Calls `onChange` with the waiting documents, now and after changes, in this tab or another,
  * reading at most once every `everyMs`: typing changes the database many times a second. A change
- * to `unsaved` alone isn't noticed, so call `readAgain` then. `onError` ends it, except that a
- * closed database only goes quiet, as Dexie's live queries do.
+ * to `unsaved` alone isn't noticed, so call `readAgain` then. `onError` ends it, also for what
+ * `onChange` throws, except that a closed database only goes quiet, as Dexie's live queries do.
  */
 export function watchWaitingDocuments(
   db: LocalDatabase,
@@ -116,21 +116,21 @@ export function watchWaitingDocuments(
     while (due && !stopped) {
       due = false;
       const pause = new Promise((resolve) => (pauseTimer = setTimeout(resolve, everyMs)));
-      let documents: WaitingDocument[] | undefined;
       try {
         // A caller's transaction, if any, isn't ours to join.
-        documents = await Dexie.ignoreTransaction(() =>
+        const documents = await Dexie.ignoreTransaction(() =>
           waitingDocuments(db, { unsaved: unsaved() }),
         );
+        // `stop` may have been called during the read.
+        if (!(stopped as boolean)) onChange(documents);
       } catch (error) {
+        // From the read or from `onChange`: neither may leave the watch silently stuck.
         const name = error instanceof Error ? error.name : '';
         if (name !== 'DatabaseClosedError' && name !== 'AbortError' && !stopped) {
           stop();
           onError(error);
         }
       }
-      // `stop` may have been called during the read.
-      if (documents !== undefined && !(stopped as boolean)) onChange(documents);
       await pause;
     }
     busy = false;
@@ -142,9 +142,11 @@ export function watchWaitingDocuments(
   };
 
   // Dexie names each changed part `idb://<database>/<table>/...`. It tells of `y-dexie`'s writes
-  // and of other tabs' too.
+  // and of other tabs' too. `all` is its word for anything, as when a page comes back from the
+  // back/forward cache.
   const listener = (parts: ObservabilitySet) => {
-    if (Object.keys(parts).some((part) => part.startsWith(`idb://${db.name}/`))) readAgain();
+    const ours = (part: string) => part === 'all' || part.startsWith(`idb://${db.name}/`);
+    if (Object.keys(parts).some(ours)) readAgain();
   };
   const stop = () => {
     stopped = true;
