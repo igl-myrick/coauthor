@@ -9,15 +9,19 @@ import type postgres from 'postgres';
 
 export const SERVER_ROLE = 'collab_server';
 
-/** Never settles, so postgres.js sends nothing more for the transaction. */
-const NEVER = new Promise<never>(() => {});
+/**
+ * Never settles, so postgres.js sends nothing more for the transaction. A new promise each time:
+ * a shared one would hold on to every call that waits for it.
+ */
+const never = () => new Promise<never>(() => {});
 
 /**
  * Runs `run` in a transaction as collab_server. If the switch fails, `run` never runs.
  *
  * When the connection is lost, postgres.js fails the transaction at once, but still sends its
  * commit or rollback once `run` settles. On a closed connection that throws where nothing can
- * catch it, which ends the process; so `run` then never settles. A query sent after waiting for
+ * catch it, which ends the process, or it goes out on the connection that replaces this one
+ * and mixes up its answers; so `run` then never settles. A query sent after waiting for
  * something other than the last query can still hit this: don't wait for anything else in `run`.
  */
 export async function asCollabServer<T>(
@@ -31,9 +35,9 @@ export async function asCollabServer<T>(
       // SET takes no parameters, so the name is spelled out; it must stay equal to SERVER_ROLE.
       await tx`set local role collab_server`;
       const result = await run(tx);
-      return failed ? await NEVER : result;
+      return failed ? await never() : result;
     } catch (error) {
-      if (failed || isConnectionClosed(error)) return await NEVER;
+      if (failed || isConnectionLost(error)) return await never();
       throw error;
     }
   });
@@ -43,8 +47,14 @@ export async function asCollabServer<T>(
   return (await transaction) as T;
 }
 
-function isConnectionClosed(error: unknown): boolean {
-  return error instanceof Error && 'code' in error && error.code === 'CONNECTION_CLOSED';
+/**
+ * Closed, or failed in the network (a reset or timeout, a system error with a `syscall`), when
+ * postgres.js reports that before the close. Nothing else: the transaction fails by itself only
+ * when its connection goes, and any other error must still roll back.
+ */
+function isConnectionLost(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return 'syscall' in error || ('code' in error && error.code === 'CONNECTION_CLOSED');
 }
 
 export class ServerRoleError extends Error {

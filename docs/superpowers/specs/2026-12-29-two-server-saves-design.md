@@ -49,13 +49,13 @@ The merge carries the origin `{ source: 'local', skipStoreHooks: true }`, so Hoc
 
 **Always encoded after the merge (call).** Hocuspocus's Database extension encodes the state before calling `store`. That copy isn't used, even when the merge brought nothing: an edit can arrive while the save waits for the lock, and the stored state may already have it. The cost is a second encoding.
 
-**The holder is limited, not whoever waits (maintainer, 2026-12-29).** A save that gave up waiting would be tried again only at the next edit, and at a shutdown never. Instead, the save's transaction sets `idle_in_transaction_session_timeout` to 30 seconds: if a server freezes or loses its network while it holds the lock, Postgres ends that transaction and the other server's save goes on. Without it, Postgres might not notice for hours, and each waiting save holds one of the server's four database connections. A server that recovers after that finds its own save failed; the document stays in its memory until the next edit saves it.
+**The holder is limited, not whoever waits (maintainer, 2026-12-29).** A save that gave up waiting would be tried again only at the next edit, and at a shutdown never. Instead, the save's transaction sets `idle_in_transaction_session_timeout` to 30 seconds: if a server freezes or loses its network while it holds the lock, Postgres ends that transaction and the other server's save goes on. Without it, Postgres might not notice for hours, and each waiting save holds one of the server's four database connections. A server that recovers after that finds its own save failed (see Limits).
 
 ## Losing a database connection (added while building)
 
 Testing the 30-second limit showed two problems the server already had with postgres.js:
 
-- **A connection lost during a transaction crashed the server.** postgres.js still sends the commit or rollback, and throws where nothing can catch it. `asCollabServer` now stops it from sending either, so only that call fails.
+- **A connection lost during a transaction crashed the server.** postgres.js still sends the commit or rollback, and throws where nothing can catch it. `asCollabServer` now stops it from sending either, so only that call fails. A connection that was reset, not closed, left its place in the pool stuck for good, for the same reason and with the same fix.
 - **A connection lost during a query kept the server from shutting down.** Closing the pool waited forever. It now has a limit of 1 second, like the server's other pools.
 
 ## Cost
@@ -65,6 +65,8 @@ Merging 20,000 paragraphs (1.9 MB) took 72 ms and encoding them 18 ms, during wh
 ## Limits
 
 - During the overlap, each side sees the other's edits only once the other server has saved and their own server saves after that.
+- A save that fails isn't tried again until the next edit, as before 5.14. If the last person leaves before then, the edit is gone from the server until they open the document again. If nobody is connected any more, the document stays in memory and the server can't finish shutting down until the host ends it. Left for a task of its own.
+- The 30 seconds count only while Postgres waits for the server. One that freezes while it is being sent a large stored state keeps its lock until the network gives up.
 - The release that ships this still has the risk once, because the old server saves without the lock or the merge.
 
 ## Tests
@@ -75,7 +77,7 @@ Vitest against local Supabase:
 - Two saves at once of a document with nothing stored yet: both are kept.
 - A deletion one server saved isn't undone by the other's save.
 - A server that goes silent while saving: its lock is released, and the other's save goes on.
-- A database connection lost during a query, or before the commit, fails only that call, and the server can still shut down.
+- A database connection lost during a query, or before the commit, fails only that call. The pool goes on, and closing it doesn't hang.
 - A merge doesn't save again, and a shutdown whose last save merges something finishes without waiting.
 - Trash: the existing test still passes. Purged: a save writes nothing.
 

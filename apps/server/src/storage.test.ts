@@ -111,9 +111,11 @@ it('a deletion another server saved stays deleted', async () => {
 
 it('a server that goes silent while saving loses its lock', async () => {
   const name = documentName(await seedDocument(ownerId), 'content');
-  const silent = heldSave(name, copy('ANA '), 200);
+  // Long enough that a slow machine doesn't end it between its own queries.
+  const silent = heldSave(name, copy('ANA '), 1000);
   try {
-    await silent.holding;
+    // Or its error, if it fails before then.
+    await Promise.race([silent.holding, silent.done]);
     await save(name, copy('BEN '));
     expect(await storedText(name)).toBe('BEN ');
   } finally {
