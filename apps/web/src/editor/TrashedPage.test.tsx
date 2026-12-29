@@ -2,9 +2,9 @@ import 'fake-indexeddb/auto';
 import { uuidv7, type Uuid } from '@coauthor/shared';
 import { bindUser, type DocumentRecord, type LocalDatabase } from '@coauthor/sync';
 import { act, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { renderApp, testDatabase } from '../test/render-app';
-import { putDocument, putGrant } from '../test/seed';
+import { putDocument, putGrant, putRefusedEdits } from '../test/seed';
 
 const AT = '2026-12-02T09:00:00.000Z';
 
@@ -20,6 +20,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await db.delete();
 });
 
@@ -69,6 +70,57 @@ test('names who trashed it', async () => {
   expect(screen.getByText('"Theirs" is in Trash. Only its owner can restore it.')).toBeDefined();
   expect(screen.getByRole('link', { name: 'Back to documents' }).getAttribute('href')).toBe('/');
   expect(screen.queryByRole('textbox', { name: 'Theirs' })).toBeNull();
+});
+
+const UNSAVED =
+  "You have unsaved changes to it on this device. If it's restored, you can save them as a new document.";
+
+test('says when changes are set aside, as soon as it shows', async () => {
+  const id = await theirs({ deletedAt: AT, deletedBy: owner });
+  await ownerProfile();
+  await putRefusedEdits(db, id, { copy: new Uint8Array([0, 0]) });
+  renderApp(db, path(id));
+
+  await heading('Moved to trash by Ana Silva');
+  expect(screen.getByText(UNSAVED)).toBeDefined();
+});
+
+test('nothing shows until it knows whether changes are set aside', async () => {
+  const id = await theirs({ deletedAt: AT, deletedBy: owner });
+  await ownerProfile();
+  const edits = await putRefusedEdits(db, id, { copy: new Uint8Array([0, 0]) });
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const reading = vi.spyOn(db.refusedEdits, 'where').mockReturnValue({
+    equals: () => ({ sortBy: () => held.then(() => [edits]) }),
+  } as never);
+  const naming = vi.spyOn(db.profiles, 'get');
+  renderApp(db, path(id));
+  await waitFor(() => {
+    expect(reading).toHaveBeenCalled();
+    expect(naming).toHaveBeenCalledWith(owner);
+  });
+  // The name is in, so without the wait the page would show.
+  await act(async () => {
+    await naming.mock.results[0]!.value;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+
+  release();
+  await heading('Moved to trash by Ana Silva');
+  expect(screen.getByText(UNSAVED)).toBeDefined();
+});
+
+test('a notice alone, or changes set aside from another document, say nothing here', async () => {
+  const id = await theirs({ deletedAt: AT, deletedBy: owner });
+  await ownerProfile();
+  await putRefusedEdits(db, id);
+  await putRefusedEdits(db, await theirs(), { copy: new Uint8Array([0, 0]) });
+  renderApp(db, path(id));
+
+  await heading('Moved to trash by Ana Silva');
+  expect(screen.queryByText(/unsaved changes/)).toBeNull();
 });
 
 test.each([

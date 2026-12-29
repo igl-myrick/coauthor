@@ -1,5 +1,11 @@
 import type { Uuid } from '@coauthor/shared';
-import { UnsyncedChangesError, UserChangedError, type DocumentAtRisk } from '@coauthor/sync';
+import {
+  noticesWithoutCopy,
+  UnsyncedChangesError,
+  UserChangedError,
+  type Agreed,
+  type DocumentAtRisk,
+} from '@coauthor/sync';
 import { useRouteContext, useRouter } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { signOut as signOutDevice } from './session';
@@ -10,7 +16,7 @@ type Step =
   /** Reading what is at risk, or clearing the device. */
   | { kind: 'working' }
   | { kind: 'waiting' }
-  | { kind: 'asking'; documents: readonly DocumentAtRisk[] };
+  | { kind: 'asking'; documents: readonly DocumentAtRisk[]; knownNotices: readonly Uuid[] };
 
 export type SignOut = {
   signOut: () => Promise<void>;
@@ -56,16 +62,16 @@ export function useSignOut(userId: Uuid): SignOut {
     setStep({ kind: 'idle' });
   };
 
-  const clear = async (discard: readonly Uuid[]) => {
+  const clear = async (agreed: readonly Agreed[], knownNotices: readonly Uuid[]) => {
     setStep({ kind: 'working' });
     try {
-      await signOutDevice(supabase, db, content, userId, discard);
+      await signOutDevice(supabase, db, content, userId, { agreed, knownNotices });
       // The route's guard now finds no user and sends this tab to sign-in.
       await router.invalidate();
     } catch (error) {
       if (error instanceof UnsyncedChangesError) {
         // Something else is at risk since the user was asked, or since the wait.
-        setStep({ kind: 'asking', documents: error.documents });
+        setStep({ kind: 'asking', documents: error.documents, knownNotices });
       } else if (error instanceof UserChangedError) {
         // Another tab switched accounts: the guard shows the new one.
         setStep({ kind: 'idle' });
@@ -79,8 +85,11 @@ export function useSignOut(userId: Uuid): SignOut {
     setMessage(null);
     setStep({ kind: 'working' });
     const { signal } = (wait.current = new AbortController());
+    let knownNotices: Uuid[];
     let left: DocumentAtRisk[];
     try {
+      // One from before was on its document all along, so only a newer one is asked about.
+      knownNotices = await noticesWithoutCopy(db);
       left = await waitForUploads({
         db,
         content,
@@ -90,14 +99,15 @@ export function useSignOut(userId: Uuid): SignOut {
         onWaiting: () => {
           setStep({ kind: 'waiting' });
         },
+        knownNotices,
         signal,
       });
     } catch (error) {
       if (!signal.aborted) fail(error);
       return;
     }
-    if (left.length > 0) setStep({ kind: 'asking', documents: left });
-    else await clear([]);
+    if (left.length > 0) setStep({ kind: 'asking', documents: left, knownNotices });
+    else await clear([], knownNotices);
   };
 
   return {
@@ -110,7 +120,7 @@ export function useSignOut(userId: Uuid): SignOut {
         ? {
             documents: step.documents,
             confirm: () => {
-              void clear(step.documents.map(({ documentId }) => documentId));
+              void clear(step.documents, step.knownNotices);
             },
             cancel: () => {
               setStep({ kind: 'idle' });

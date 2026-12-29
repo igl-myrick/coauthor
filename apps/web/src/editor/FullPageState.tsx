@@ -14,11 +14,14 @@ export function FullPageState({
   icon,
   heading,
   line,
+  note,
   action,
 }: {
   icon: ReactNode;
   heading: string;
   line: ReactNode;
+  /** A second line, when there is more to know. */
+  note?: string | undefined;
   action: ReactNode;
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -37,6 +40,7 @@ export function FullPageState({
           {heading}
         </h1>
         <p className="text-secondary">{line}</p>
+        {note !== undefined && <p className="text-secondary">{note}</p>}
         {action}
       </div>
     </div>

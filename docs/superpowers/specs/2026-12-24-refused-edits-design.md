@@ -98,8 +98,8 @@ It is local to the device. A document can have several, if this happens more tha
 - **Copying off:** nothing is kept, only the notice. The local `allowCopies` decides, as fresh as the role.
 - **Revoked, left or purged:** removed with the document (`removeDocumentLocally`), as the spec says.
 - **Leaving warns first.** The spec (§2) has Leave warn about unsynced edits, but today a viewer is never warned. The confirmation now also warns, for any role, when a copy is set aside for the document.
-- **In Trash:** kept. It shows again if the document is restored.
-- **Signing out:** a kept copy counts as at risk. Waiting can't save it, so it doesn't hold up the sign-out. The dialog names these documents under their own line: `You have unsaved changes set aside from this document. Signing out loses them:` A notice without a copy doesn't count.
+- **In Trash:** kept. It shows again if the document is restored, and the "Moved to trash" page says so ([5.4a](2026-12-28-sign-out-set-aside-design.md)).
+- **Signing out:** a kept copy counts as at risk. Waiting can't save it, so it doesn't hold up the sign-out. The dialog names these documents under their own line: `You have unsaved changes set aside from this document. Signing out loses them:` A notice without a copy doesn't count, unless it appeared during the sign-out. Documents in Trash have a line of their own (both [5.4a](2026-12-28-sign-out-set-aside-design.md)).
 
 ## 4. Comments on refused text
 
@@ -136,7 +136,7 @@ Changes not saved to "Q4 plan"                        ✕
 
 - **Each set-aside copy has its own buttons**, since others may be listed beside it **(call)**. Dismiss shows only when there are other lines, and never removes a copy. With two or more copies, each also says when it was set aside: `Set aside Dec 24, 3:05 PM.`
 - **Save as a new document** asks the server first (`authorize_copy`), like Make a copy. It then creates "Copy of {title}" and deletes the record in one transaction, and opens the new document. Its content is what the person last saw: their edits together with what others had changed.
-  - Offline or signed out, it is disabled, with "You need to be online to save this" or "Sign in again to save this".
+  - Offline or signed out, it is disabled, with "You need to be online to save this" or "Sign in again to save this". In Trash too, for an owner: "You can't save this while the document is in Trash" (5.4a).
   - If the owner has turned copying off since, it says `The owner has turned off copying`. The copy stays until discarded.
 - **Discard** asks first, in the danger tone: `Discard your changes to "{title}"?` `This can't be undone.`
 - **Copying off:** `Couldn't save your offline changes to this document.` `Your role was changed to {role}. The owner has turned off copying, so your changes can't be saved as a new document.` Dismiss only.

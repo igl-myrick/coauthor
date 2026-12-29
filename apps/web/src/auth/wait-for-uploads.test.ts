@@ -50,6 +50,7 @@ function start() {
     uploadNow,
     sessionStatus,
     onWaiting,
+    knownNotices: [],
     signal: abort.signal,
   }).then(
     (documents) => {
@@ -141,6 +142,22 @@ test('with only changes set aside, it ends at once', async () => {
   expect(onWaiting).not.toHaveBeenCalled();
   expect(syncNow).not.toHaveBeenCalled();
   expect(uploadNow).not.toHaveBeenCalled();
+});
+
+test('it ends once only a new notice is left, and lists it', async () => {
+  const id = await renamed();
+  const state = await startWaiting();
+  await db.refusedEdits.add({
+    id: uuidv7(),
+    documentId: id,
+    kind: 'comments',
+    role: 'viewer',
+    refusedAt: new Date().toISOString(),
+    copy: null,
+    comments: 1,
+  });
+  await db.outbox.clear();
+  await endsWith(state, [id]);
 });
 
 test('it ends once only changes set aside are left', async () => {

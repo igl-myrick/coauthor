@@ -224,6 +224,7 @@ export function NotSavedDialog({
                     hasSession={hasSession}
                     edits={edits}
                     title={document?.title ?? ''}
+                    trashed={document != null && document.deletedAt !== null}
                     dated={edits.copy !== null && copies.length > 1}
                     announce={say}
                     onSaved={saved}

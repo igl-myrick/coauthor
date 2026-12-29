@@ -4,22 +4,25 @@
 
 import { clearAllPersistence, contentTables } from '@coauthor/editor/persistence';
 import type { Uuid } from '@coauthor/shared';
-import { documentsAtRisk } from './at-risk';
+import { documentsAtRisk, type Agreed } from './at-risk';
 import { signedInUserId } from './context';
 import type { LocalDatabase } from './database';
 import { UnsyncedChangesError, UserChangedError } from './errors';
 
 export type ClearOptions = {
   /**
-   * Documents the user was shown and agreed to lose changes to (sign-out design). Without them,
-   * a document at risk refuses the clear.
+   * What the user was shown and agreed to lose (sign-out design). A document at risk that isn't
+   * here refuses the clear, and so does a copy set aside, or a new notice, that wasn't shown.
+   * Anything else new in a document that is here doesn't.
    */
-  discard?: readonly Uuid[];
+  agreed?: readonly Agreed[];
   /**
    * The open documents with edits that failed to save (`documentsAtRisk`), read inside the
    * transaction.
    */
   unsaved?: () => readonly Uuid[];
+  /** `noticesWithoutCopy` from when the sign-out began. Without it, no notice refuses. */
+  knownNotices?: readonly Uuid[];
 };
 
 /**
@@ -32,17 +35,24 @@ function metadataTables(db: LocalDatabase) {
 }
 
 /**
- * Clears every table, unless a document at risk isn't in `discard`. Content goes through
+ * Clears every table, unless something at risk isn't in `agreed`. Content goes through
  * `clearAllPersistence` (`CLAUDE.md`).
  */
 async function clearAll(
   db: LocalDatabase,
-  { discard = [], unsaved = () => [] }: ClearOptions,
+  { agreed = [], unsaved = () => [], knownNotices }: ClearOptions,
 ): Promise<void> {
-  const atRisk = await documentsAtRisk(db, unsaved());
-  if (atRisk.some(({ documentId }) => !discard.includes(documentId))) {
-    throw new UnsyncedChangesError(atRisk);
-  }
+  const atRisk = await documentsAtRisk(db, {
+    unsaved: unsaved(),
+    ...(knownNotices && { knownNotices }),
+  });
+  const shown = new Map(agreed.map((document) => [document.documentId, document]));
+  const wasShown = ({ documentId, setAside, refused }: Agreed) => {
+    const document = shown.get(documentId);
+    if (document === undefined) return false;
+    return (document.setAside || !setAside) && (document.refused || !refused);
+  };
+  if (!atRisk.every(wasShown)) throw new UnsyncedChangesError(atRisk);
   await Promise.all(metadataTables(db).map((table) => table.clear()));
   await clearAllPersistence(db);
 }
@@ -51,7 +61,7 @@ async function clearAll(
  * Removes `userId`'s local data (metadata, outbox, sync cursor and every document's content) in
  * one transaction, so the device keeps nothing of theirs. Writes nothing and throws
  * `UserChangedError` if the device now belongs to someone else (another tab switched accounts),
- * or `UnsyncedChangesError` if a document at risk isn't in `discard`. With no user, another tab
+ * or `UnsyncedChangesError` if something at risk isn't in `agreed`. With no user, another tab
  * already signed out, and it goes ahead.
  */
 export async function clearLocalData(

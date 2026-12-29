@@ -23,6 +23,7 @@ const FUNCTIONS = [
   'clearLocalData',
   'signedInUserId',
   'documentsAtRisk',
+  'noticesWithoutCopy',
   'watchDocumentsAtRisk',
   'createSyncWorker',
   'SyncAuthError',

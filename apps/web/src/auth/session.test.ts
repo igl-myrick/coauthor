@@ -208,6 +208,9 @@ describe('startAuthSession', () => {
   });
 });
 
+/** The user was shown the document, with nothing set aside or refused. */
+const agreed = (documentId: Uuid) => ({ documentId, setAside: false, refused: false });
+
 /** Stands in for the content manager; `calls` records what `signOut` asked of it, in order. */
 function recordingContent(unsaved: () => Uuid[] = () => []) {
   const calls: string[] = [];
@@ -267,7 +270,7 @@ describe('signOut', () => {
     expect(await db.documents.count()).toBe(1);
     expect(calls).toEqual(['pause', `resume:${userId}`]);
 
-    await signOut(supabase.client, db, content, userId, [id]);
+    await signOut(supabase.client, db, content, userId, { agreed: [agreed(id)] });
     expect(await db.documents.count()).toBe(0);
   });
 
@@ -277,7 +280,7 @@ describe('signOut', () => {
     const id = await createDocument(db, { title: 'Draft' });
     const { content, calls } = recordingContent();
 
-    await signOut(supabase.client, db, content, userId, [id]);
+    await signOut(supabase.client, db, content, userId, { agreed: [agreed(id)] });
 
     expect(await db.documents.count()).toBe(0);
     expect(supabase.auth.signOut).toHaveBeenCalledWith({ scope: 'local' });
@@ -290,9 +293,9 @@ describe('signOut', () => {
     const id = await createDocument(db, { title: 'Theirs' });
     const { content, calls } = recordingContent();
 
-    await expect(signOut(supabase.client, db, content, uuidv7(), [id])).rejects.toBeInstanceOf(
-      UserChangedError,
-    );
+    await expect(
+      signOut(supabase.client, db, content, uuidv7(), { agreed: [agreed(id)] }),
+    ).rejects.toBeInstanceOf(UserChangedError);
 
     expect(await signedInUserId(db)).toBe(current);
     expect(await db.documents.count()).toBe(1);
@@ -303,7 +306,7 @@ describe('signOut', () => {
   test('another tab already signed out: this one finishes signing out', async () => {
     const { content, calls } = recordingContent();
 
-    await signOut(supabase.client, db, content, uuidv7(), [uuidv7()]);
+    await signOut(supabase.client, db, content, uuidv7(), { agreed: [agreed(uuidv7())] });
 
     expect(calls).toEqual(['pause', 'closeAll']);
   });

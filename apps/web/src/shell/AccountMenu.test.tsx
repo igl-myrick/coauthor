@@ -4,6 +4,7 @@ import {
   createDocument,
   renameDocument,
   signedInUserId,
+  type DocumentRecord,
   type LocalDatabase,
   type ProfileRecord,
 } from '@coauthor/sync';
@@ -266,6 +267,93 @@ test('a document at risk since the dialog opened is asked about too', async () =
   expect(items.map((item) => item.textContent)).toEqual(['First', 'Second']);
   expect(await db.documents.count()).toBe(2);
   expect(supabase.auth.signOut).not.toHaveBeenCalled();
+});
+
+/** What the server's refusal leaves behind: a copy set aside, or only a notice. */
+const refuse = (documentId: Uuid, copy: Uint8Array | null) =>
+  db.refusedEdits.add({
+    id: uuidv7(),
+    documentId,
+    kind: 'content',
+    role: 'viewer',
+    refusedAt: new Date().toISOString(),
+    copy,
+    comments: 0,
+  });
+
+test('changes set aside while the dialog is open are asked about, in a document it names', async () => {
+  goOffline();
+  const { id } = await putDocument(db);
+  await renameDocument(db, id, 'Trip plan');
+  const { router, supabase } = renderApp(db, '/');
+  await pressSignOut();
+  await screen.findByRole('alertdialog');
+  await act(() => refuse(id, new Uint8Array([0, 0])));
+
+  press('Sign out anyway');
+
+  expect(await screen.findByRole('list', { name: /set aside from this document/ })).toBeDefined();
+  expect(await db.refusedEdits.count()).toBe(1);
+  expect(supabase.auth.signOut).not.toHaveBeenCalled();
+
+  press('Sign out anyway');
+  await waitFor(() => {
+    expect(router.state.location.pathname).toBe('/sign-in');
+  });
+});
+
+test('changes refused during the wait, with nothing kept, are told', async () => {
+  const { router } = await renderWaiting();
+  const [document] = await db.documents.toArray();
+  await pressSignOut();
+  await signingOut();
+  await act(async () => {
+    await refuse((document as DocumentRecord).id, null);
+    await db.outbox.clear();
+  });
+
+  const list = await screen.findByRole('list', { name: /couldn't be saved/ });
+  expect(within(list).getByRole('listitem').textContent).toBe('Renamed');
+  expect(await signedInUserId(db)).toBe(userId);
+
+  fireEvent.click(
+    within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Sign out' }),
+  );
+  await waitFor(() => {
+    expect(router.state.location.pathname).toBe('/sign-in');
+  });
+});
+
+test('changes refused while the dialog is open, with nothing kept, are told once', async () => {
+  goOffline();
+  const { id } = await putDocument(db);
+  await renameDocument(db, id, 'Trip plan');
+  const { router } = renderApp(db, '/');
+  await pressSignOut();
+  await screen.findByRole('alertdialog');
+  await act(() => refuse(id, null));
+  press('Sign out anyway');
+  expect(await screen.findByRole('list', { name: /couldn't be saved/ })).toBeDefined();
+
+  press('Cancel');
+  await act(() => db.outbox.clear());
+  await pressSignOut();
+
+  await waitFor(() => {
+    expect(router.state.location.pathname).toBe('/sign-in');
+  });
+});
+
+test('a notice from before is not asked about', async () => {
+  const { id } = await putDocument(db);
+  await refuse(id, null);
+  const { router } = renderApp(db, '/');
+
+  await pressSignOut();
+
+  await waitFor(() => {
+    expect(router.state.location.pathname).toBe('/sign-in');
+  });
 });
 
 test('another tab switched accounts: the new account shows, and nothing of theirs is lost', async () => {

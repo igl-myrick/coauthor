@@ -21,7 +21,7 @@ export const UPLOAD_WAIT_MS = 10_000;
 /**
  * Syncs and uploads, and resolves with the documents still at risk: none as soon as everything
  * is in, or whatever is left when the time is up or waiting can't help (offline, no session,
- * only rejected creates and changes set aside).
+ * only rejected creates, changes set aside and refused ones).
  */
 export async function waitForUploads({
   db,
@@ -30,6 +30,7 @@ export async function waitForUploads({
   uploadNow,
   sessionStatus,
   onWaiting,
+  knownNotices,
   signal,
 }: {
   db: LocalDatabase;
@@ -39,6 +40,8 @@ export async function waitForUploads({
   sessionStatus: SessionStatusStore;
   /** Called once, only if there is something to wait for. */
   onWaiting: () => void;
+  /** `noticesWithoutCopy` from when the sign-out began: a newer one is listed. */
+  knownNotices: readonly Uuid[];
   /** Aborting rejects with the signal's reason. */
   signal: AbortSignal;
 }): Promise<DocumentAtRisk[]> {
@@ -48,7 +51,8 @@ export async function waitForUploads({
     documents.some(({ unsent, rejected }) => unsent && !rejected);
 
   const unsaved = () => content.unsavedDocuments();
-  const first = await documentsAtRisk(db, unsaved());
+  const atRisk = () => documentsAtRisk(db, { unsaved: unsaved(), knownNotices });
+  const first = await atRisk();
   signal.throwIfAborted();
   if (!canHelp(first)) return first;
 
@@ -94,10 +98,10 @@ export async function waitForUploads({
         onlyHere = now;
         if (arrived) uploadNow();
       };
-      stops.push(watchDocumentsAtRisk(db, onDocuments, reject, unsaved));
+      stops.push(watchDocumentsAtRisk(db, onDocuments, reject, { unsaved, knownNotices }));
       stops.push(
         content.onUnsavedChange(() => {
-          documentsAtRisk(db, unsaved()).then((documents) => {
+          atRisk().then((documents) => {
             if (!canHelp(documents)) resolve();
           }, reject);
         }),
@@ -111,7 +115,7 @@ export async function waitForUploads({
     for (const stop of stops) stop();
   }
   // Read again: a database that closed meanwhile only went quiet, and rejects here.
-  const left = await documentsAtRisk(db, unsaved());
+  const left = await atRisk();
   signal.throwIfAborted();
   return left;
 }

@@ -20,6 +20,7 @@ export function SetAsideItem({
   hasSession,
   edits,
   title,
+  trashed,
   dated,
   announce,
   onSaved,
@@ -31,6 +32,8 @@ export function SetAsideItem({
   edits: RefusedEdits;
   /** The document's, as stored. */
   title: string;
+  /** The document is in Trash, and one in Trash can't be copied (spec §7.3). */
+  trashed: boolean;
   /** Says when the edits were set aside, to tell this copy from another of the document. */
   dated: boolean;
   announce: (text: string) => void;
@@ -57,11 +60,13 @@ export function SetAsideItem({
     };
   }, []);
 
-  const hint = !online
-    ? 'You need to be online to save this'
-    : !hasSession
-      ? 'Sign in again to save this'
-      : null;
+  const hint = trashed
+    ? "You can't save this while the document is in Trash"
+    : !online
+      ? 'You need to be online to save this'
+      : !hasSession
+        ? 'Sign in again to save this'
+        : null;
 
   const save = async () => {
     if (running.current || hint !== null) return;

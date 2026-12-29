@@ -3,7 +3,7 @@
 // database, connection and dialogs.
 import { randomBytes } from 'node:crypto';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { createDocument, editorOf, offlineSwitch, shareWith, signIn } from './app';
+import { createDocument, editorOf, offlineSwitch, shareWith, signIn, signOut } from './app';
 import { readUsers } from './users';
 
 // One metadata sync: the worker pulls on start, on focus and every 30 seconds.
@@ -21,14 +21,6 @@ async function savedDocument(page: Page, title: string): Promise<Locator> {
   await page.keyboard.type('First words');
   await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: ONE_SYNC });
   return editor;
-}
-
-async function signOut(page: Page): Promise<void> {
-  await page
-    .getByRole('navigation', { name: 'Main' })
-    .getByRole('button', { name: /Account$/ })
-    .click();
-  await page.getByRole('menuitem', { name: 'Sign out' }).click();
 }
 
 /** Records every dialog that asks something, even one that shows for a moment. */
