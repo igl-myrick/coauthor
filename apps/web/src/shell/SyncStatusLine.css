@@ -69,10 +69,6 @@
 
 .app-shell:not([data-tooltips-dismissed])
   .rail[data-collapsed='true']
-  .sync-status[data-expanded='false']:hover
-  .sync-status-text,
-.app-shell:not([data-tooltips-dismissed])
-  .rail[data-collapsed='true']
   .sync-status[data-expanded='false']
   .sync-status-toggle:focus-visible
   + .status-line
@@ -80,4 +76,16 @@
   width: auto;
   height: auto;
   clip-path: none;
+}
+
+/* Only where there is hover: a touch browser keeps :hover on the last tapped element. */
+@media (hover: hover) {
+  .app-shell:not([data-tooltips-dismissed])
+    .rail[data-collapsed='true']
+    .sync-status[data-expanded='false']:hover
+    .sync-status-text {
+    width: auto;
+    height: auto;
+    clip-path: none;
+  }
 }

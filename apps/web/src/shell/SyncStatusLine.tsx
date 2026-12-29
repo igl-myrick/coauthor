@@ -17,6 +17,8 @@ export function SyncStatusLine({ collapsed }: { collapsed: boolean }) {
     fromEmpty: true,
   });
   const [expanded, setExpanded] = useState(false);
+  // Pressed open lasts only while the button is there: it doesn't come back open unpressed.
+  if (expanded && (!collapsed || kind === 'signed-out')) setExpanded(false);
 
   const Icon = shown === null ? null : STATUS_ICONS[shown.tone];
   const icon = Icon === null ? null : <Icon size={18} strokeWidth={1.75} aria-hidden />;

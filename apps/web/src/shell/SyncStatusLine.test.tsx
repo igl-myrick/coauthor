@@ -1,5 +1,6 @@
 import { uuidv7 } from '@coauthor/shared';
 import { act, fireEvent, screen } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { fakeSupabase } from '../test/fake-supabase';
 import { fakeSyncStatus } from '../test/fake-sync-status';
@@ -123,6 +124,48 @@ test('collapsed, a "Sync status" button outside the status region opens and clos
 
   fireEvent.click(button);
   expect(button.getAttribute('aria-expanded')).toBe('false');
+});
+
+test('words pressed open are closed again after the rail was expanded', async () => {
+  function Line() {
+    const [collapsed, setCollapsed] = useState(true);
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => {
+            setCollapsed((value) => !value);
+          }}
+        >
+          Toggle rail
+        </button>
+        <SyncStatusLine collapsed={collapsed} />
+      </>
+    );
+  }
+  await renderWithContext(() => <Line />);
+  fireEvent.click(screen.getByRole('button', { name: 'Sync status' }));
+
+  fireEvent.click(screen.getByRole('button', { name: 'Toggle rail' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Toggle rail' }));
+
+  expect(toggle()?.getAttribute('aria-expanded')).toBe('false');
+  expect(wrapper()?.dataset.expanded).toBe('false');
+});
+
+test('words pressed open are closed again after the sign-in notice', async () => {
+  const syncStatus = await renderLine(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Sync status' }));
+
+  act(() => {
+    syncStatus.set('signed-out');
+  });
+  act(() => {
+    syncStatus.set('synced');
+  });
+
+  expect(toggle()?.getAttribute('aria-expanded')).toBe('false');
+  expect(wrapper()?.dataset.expanded).toBe('false');
 });
 
 test('expanded, there is no button', async () => {

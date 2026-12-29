@@ -69,7 +69,9 @@ test('every tooltip stays hidden after Escape dismisses it', () => {
   // the shell is marked dismissed (AppShell, WCAG 1.4.13).
   const sheets = { railCss, newDocumentCss, listHeadingCss, syncStatusCss };
   for (const [name, css] of Object.entries(sheets)) {
-    const showRules = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((rule) =>
+    // Without the media queries' openers, which would read as the first rule's selector.
+    const rules = css.replace(/@media[^{]*\{/g, '');
+    const showRules = [...rules.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((rule) =>
       /clip-path:\s*none/.test(rule[2] ?? ''),
     );
     expect(showRules.length, name).toBeGreaterThan(0);
@@ -83,4 +85,14 @@ test('every tooltip stays hidden after Escape dismisses it', () => {
       }
     }
   }
+});
+
+test('the sync words show on hover only where there is hover', () => {
+  // A touch browser keeps :hover on the last tapped element, so a second press would not close them.
+  const hovering = /@media \(hover: hover\)\s*\{([\s\S]*?)\n\}/.exec(syncStatusCss);
+  expect(hovering?.[1]).toMatch(/:hover/);
+  const rest = syncStatusCss.replace(hovering?.[0] ?? '', '').replace(/\/\*[\s\S]*?\*\//g, '');
+  expect(rest).not.toMatch(/:hover/);
+  // The keyboard shows them on every device.
+  expect(rest).toMatch(/:focus-visible/);
 });
