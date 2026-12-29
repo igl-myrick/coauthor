@@ -49,7 +49,7 @@ The merge carries the origin `{ source: 'local', skipStoreHooks: true }`, so Hoc
 
 **Always encoded after the merge (call).** Hocuspocus's Database extension encodes the state before calling `store`. That copy isn't used, even when the merge brought nothing: an edit can arrive while the save waits for the lock, and the stored state may already have it. The cost is a second encoding.
 
-**No limit on waiting for the lock (call).** It is held for one read and one write, and ends with its transaction or connection. A save that gave up would be tried again only at the next edit.
+**The holder is limited, not whoever waits (maintainer, 2026-12-29).** A save that gave up waiting would be tried again only at the next edit, and at a shutdown never. Instead, the save's transaction sets `idle_in_transaction_session_timeout` to 30 seconds: if a server freezes or loses its network while it holds the lock, Postgres ends that transaction and the other server's save goes on. Without it, Postgres might not notice for hours, and each waiting save holds one of the server's four database connections. A server that recovers after that finds its own save failed; the document stays in its memory until the next edit saves it.
 
 ## Cost
 
@@ -67,6 +67,7 @@ Vitest against local Supabase:
 - Two servers, for content and for comments: Ana edits on one and leaves, Ben edits on the other. Both edits are stored, and Ben sees Ana's.
 - Two saves at once of a document with nothing stored yet: both are kept.
 - A deletion one server saved isn't undone by the other's save.
+- A server that goes silent while saving: its lock is released, and the other's save goes on.
 - A merge doesn't save again, and a shutdown whose last save merges something finishes without waiting.
 - Trash: the existing test still passes. Purged: a save writes nothing.
 

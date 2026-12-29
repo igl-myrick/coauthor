@@ -15,6 +15,7 @@
 - No dependency, migration, document schema or Electron change. No change to `apps/web`.
 - The save stays one transaction, through `asCollabServer`, and writes only through `store_document_content`.
 - The lock: `pg_advisory_xact_lock(hashtextextended(<document name>, 0))`, in a statement before the read.
+- The save's transaction sets `idle_in_transaction_session_timeout` to 30 s, in the lock's statement.
 - The merge's origin: `{ source: 'local', skipStoreHooks: true }`.
 - Tests: no fixed waits; before asserting that something is absent, wait for a sign that it could have appeared.
 - The tests need `pnpm supabase start`. Only one test run that uses the local Supabase at a time.
@@ -44,6 +45,8 @@ export async function mergeAndStore(
   sql: postgres.TransactionSql,
   documentName: string,
   document: Y.Doc,
+  /** Tests shorten it: how long this server may go silent before its lock is released. */
+  silentLimitMs?: number, // 30_000
 ): Promise<void>;
 ```
 
@@ -84,6 +87,8 @@ expect(await storedText(name)).toBe('BEN keep');
 expect(text(ben)).toBe('BEN keep');
 ```
 
+`it('a server that goes silent while saving loses its lock')`: `ana`'s save, with a limit of 200 ms, waits after `mergeAndStore` as above and is never let go before the assertions. `ben`'s save resolves and `'BEN '` is stored; `ana`'s rejects.
+
 `it('writes nothing for a purged document')`: save, then `purgeDocument`, then insert and save again: `document_content` has no row for it (count through `adminSql`).
 
 `it('ignores a name that is not a document')`: resolves for `'other'`, without a query failing.
@@ -100,7 +105,7 @@ In order: parse the name (return if it isn't one of ours); lock; `fetchState`; `
 - [ ] **Step 4: Run the tests, then take the lock out for one run**
 
 Run: `pnpm --filter @coauthor/server exec vitest run src/storage.test.ts`
-Expected: PASS. Without the lock's statement, `two saves at once` must FAIL. Put it back: PASS.
+Expected: PASS. Without the lock's statement, `two saves at once` must FAIL; with a limit of 0 (none), `a server that goes silent` must. Put it back: PASS.
 
 - [ ] **Step 5: Commit**
 
