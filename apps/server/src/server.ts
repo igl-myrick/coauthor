@@ -47,7 +47,9 @@ export type CollabServer = {
   settled(): Promise<void>;
   /** Starts listening. Resolves with the port, which matters when the config asked for 0. */
   listen(): Promise<{ port: number }>;
-  /** Stores pending changes, closes every connection, then closes the database pool. */
+  /**
+   * Closes the open documents' sockets, stores pending changes, then closes the database pool.
+   */
   destroy(): Promise<void>;
 };
 
@@ -56,6 +58,11 @@ class RefusedError extends Error {
   constructor(readonly reason: RefusalReason) {
     super(reason);
   }
+}
+
+/** Tells an app the server is restarting: it shows offline, and reconnects by itself. */
+function closeForRestart(socket: { close(code?: number, reason?: string): void }): void {
+  socket.close(1012, 'Service Restart');
 }
 
 export function createCollabServer(config: ServerConfig): CollabServer {
@@ -146,6 +153,12 @@ export function createCollabServer(config: ServerConfig): CollabServer {
     },
     // Hocuspocus says only "readonly"; this tells an outdated client why (ADR 0004).
     connected({ context, connection }) {
+      // Admission was under way as the sockets closed. Left connected, they would keep the
+      // server from finishing, and edit on a server that is leaving.
+      if (stopping) {
+        closeForRestart(connection.webSocket);
+        return Promise.resolve();
+      }
       // Fallback for a notification between admission and joining the document: the
       // re-check it caused didn't see this connection.
       if (queue.generation() !== context.seen) queue.recheck(context.documentId);
@@ -172,7 +185,24 @@ export function createCollabServer(config: ServerConfig): CollabServer {
     for (const id of ids) queue.recheck(id);
   }
 
+  /**
+   * Hocuspocus's own shutdown closes each document, with a reason apps can't tell from an error,
+   * and leaves the sockets open until the process ends. Closed first, they read as offline, and
+   * apps resume as soon as they reconnect (server restart design).
+   */
+  function closeSockets(): void {
+    stopping = true;
+    const sockets = new Set(
+      [...server.hocuspocus.documents.values()].flatMap((document) =>
+        document.getConnections().map((connection) => connection.webSocket),
+      ),
+    );
+    for (const socket of sockets) closeForRestart(socket);
+  }
+
   let listening = false;
+  /** Set once the sockets close: whoever is admitted after that is sent away. */
+  let stopping = false;
   let listener: AccessListener | null = null;
   return {
     hocuspocus: server.hocuspocus,
@@ -212,8 +242,10 @@ export function createCollabServer(config: ServerConfig): CollabServer {
       listener = null;
       queue.stop();
       // Server.destroy flushes debounced stores and waits for every document to unload.
-      if (listening) await server.destroy();
-      else server.hocuspocus.flushPendingStores();
+      if (listening) {
+        closeSockets();
+        await server.destroy();
+      } else server.hocuspocus.flushPendingStores();
       await sql.end();
     },
   };

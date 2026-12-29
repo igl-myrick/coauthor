@@ -79,7 +79,7 @@ The server alone is not enough. Hocuspocus has no message that tells a client it
 ### Web (`apps/web/src/content/content-connection.ts`)
 
 - Handle the provider's `onClose`. It fires both for the server's per-document Close (code 1000, the server's reason) and for the shared socket's own close (the browser's event, which may also be code 1000), so the code doesn't tell them apart: a socket close is recognised by the socket's status and keeps today's `onStatus` handling.
-- A server Close with any reason the app doesn't know (Hocuspocus's own "Reset Connection", "Unauthorized" from token sync, "Server closed the connection", `unavailable`) → handled as `unavailable`: provider destroyed, retried on the usual delays (maintainer, 2026-12-14). The document never shows `connected` while nothing syncs, and the delay prevents a tight loop.
+- A server Close with any reason the app doesn't know (Hocuspocus's own "Reset Connection", "Unauthorized" from token sync, "Server closed the connection", `unavailable`) → handled as `unavailable`: provider destroyed, retried on the usual delays (maintainer, 2026-12-14). The document never shows `connected` while nothing syncs, and the delay prevents a tight loop. Since 5.11 (2026-12-28) a server shutting down closes the sockets first, which shows as offline, so "Reset Connection" now means an error ([design](2026-12-28-server-restart-design.md)).
 - Final refusal reason → `onRefused(reason)`, unchanged handling.
 - `reconnect` → `dropProvider()` then `connect()` immediately, with `retryIndex` untouched. The `sessionAwareness` routing key (editor live design) keeps the new provider clear of the old one.
 - `access_changed` → `setConnected({ readOnly: true })`. A later reconnect's scope replaces it.
