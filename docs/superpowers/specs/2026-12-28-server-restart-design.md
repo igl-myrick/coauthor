@@ -39,20 +39,20 @@ Hocuspocus sends the same reason when handling a message throws. There the wait 
 
 `destroy()` in `apps/server/src/server.ts`, when the server is listening, does this before Hocuspocus's own shutdown:
 
-1. Stops accepting connections, so an app that reconnects never reaches the server that is leaving.
-2. Closes the socket of every open document, once per socket, with code 1012, "Service Restart" **(call)**.
+1. Closes the socket of every open document, once per socket, with code 1012, "Service Restart" **(call)**.
+2. From then on, closes the socket of anyone still being admitted, as soon as they are (added from the review, 2026-12-28). Left connected, they kept the server from finishing until the host killed it.
 
-Hocuspocus's shutdown then runs as before. It sends no Close on a socket that is closing, stores what is pending and waits for every document to unload.
+Hocuspocus's shutdown then runs as before, in the same step, starting by taking no new connections. It sends no Close on a socket that is closing, stores what is pending and waits for every document to unload.
 
 The app doesn't change. A closed socket already shows as offline, and the socket reconnects after about a second, then keeps trying with growing delays.
 
 A throwaway script against Hocuspocus 4.9.0 confirmed this order: two documents on one socket went offline within 2 ms, neither received "Reset Connection", and the pending edit was stored.
 
-**Not covered (call):** a socket on which no document has been admitted yet is not closed early. It ends with the process, as today, and shows as offline then.
+**Not covered (call):** a socket with no open document (none admitted, or all of them closed since) is not closed early. It ends with the process, as today, and shows as offline then.
 
 ## Tests
 
-- **Server:** shutdown closes a socket shared by two documents, sends neither a Close, and stores a pending edit. An app that reconnects while the server is still storing isn't admitted.
+- **Server:** shutdown closes a socket shared by two documents, sends neither a Close, and stores a pending edit. An app that reconnects while the server is still storing isn't admitted, and one that was being admitted as it shut down is sent away.
 - **Web, live against a real server:** with a retry delay of a minute, a restart shows offline, never `unavailable`, and the document resumes with an edit made meanwhile. "Reset Connection" on its own still shows `unavailable`.
 - **No Playwright test (call):** the live tests cover the app's connection against a real server, and the status line's words are already tested.
 

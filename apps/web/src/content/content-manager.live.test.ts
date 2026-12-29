@@ -159,8 +159,8 @@ async function startServer(port = 0): Promise<Watched> {
       if (stopped) return;
       stopped = true;
       await server.destroy();
-      // As when the process ends: destroying an in-process server leaves open the sockets on
-      // which nothing was admitted.
+      // As when the process ends: destroying an in-process server leaves open the sockets
+      // with no open document.
       for (const socket of watched.openSockets) socket.destroy();
     },
   };

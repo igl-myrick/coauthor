@@ -390,6 +390,58 @@ describe('collaboration server', () => {
       await stopping;
     }
   });
+
+  it('someone still being admitted as the server shuts down is sent away', async () => {
+    let admit = () => {};
+    const admitted = new Promise<void>((resolve) => (admit = resolve));
+    let held = '';
+    let holding = false;
+    await startServer({
+      debounce: 60_000,
+      maxDebounce: 60_000,
+      testHooks: {
+        afterAdmissionCheck: async (documentId) => {
+          if (documentId !== held) return;
+          holding = true;
+          await admitted;
+        },
+      },
+    });
+    const open1 = await sharedDocument();
+    held = await sharedDocument();
+    const first = connect(`doc:${open1}`, editor.token);
+    await synced(first);
+
+    // The first document's save is held too, so the shutdown is still going on.
+    let release = () => {};
+    const released = new Promise<void>((resolve) => (release = resolve));
+    server!.hocuspocus.configuration.extensions.push({ onStoreDocument: () => released });
+    first.doc.getText('t').insert(0, 'unsaved');
+    const name = `doc:${open1}`;
+    await vi.waitFor(() =>
+      expect(server!.hocuspocus.documents.get(name)?.getText('t').toJSON()).toBe('unsaved'),
+    );
+    const { socket, codes } = sharedSocket();
+    const late = connect(`doc:${held}`, editor.token, { socket });
+    await vi.waitFor(() => expect(holding).toBe(true));
+
+    let stopped = false;
+    const stopping = server!.destroy().then(() => (stopped = true));
+    server = undefined;
+    try {
+      admit();
+      await vi.waitFor(() => expect(codes[0]).toBe(1012));
+      expect(late.closes).toEqual([]);
+      release();
+      // Left connected, they would keep the server from ever finishing.
+      await vi.waitFor(() => expect(stopped).toBe(true));
+    } finally {
+      admit();
+      release();
+      socket.destroy();
+      await stopping;
+    }
+  });
 });
 
 describe('presence', () => {

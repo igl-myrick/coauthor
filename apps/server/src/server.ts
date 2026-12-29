@@ -60,6 +60,11 @@ class RefusedError extends Error {
   }
 }
 
+/** Tells an app the server is restarting: it shows offline, and reconnects by itself. */
+function closeForRestart(socket: { close(code?: number, reason?: string): void }): void {
+  socket.close(1012, 'Service Restart');
+}
+
 export function createCollabServer(config: ServerConfig): CollabServer {
   const sql = postgres(config.databaseUrl, {
     max: config.databasePoolMax ?? DEFAULT_POOL_MAX,
@@ -148,6 +153,12 @@ export function createCollabServer(config: ServerConfig): CollabServer {
     },
     // Hocuspocus says only "readonly"; this tells an outdated client why (ADR 0004).
     connected({ context, connection }) {
+      // Admission was under way as the sockets closed. Left connected, they would keep the
+      // server from finishing, and edit on a server that is leaving.
+      if (stopping) {
+        closeForRestart(connection.webSocket);
+        return Promise.resolve();
+      }
       // Fallback for a notification between admission and joining the document: the
       // re-check it caused didn't see this connection.
       if (queue.generation() !== context.seen) queue.recheck(context.documentId);
@@ -180,17 +191,18 @@ export function createCollabServer(config: ServerConfig): CollabServer {
    * apps resume as soon as they reconnect (server restart design).
    */
   function closeSockets(): void {
-    // First, so an app that reconnects at once doesn't come back to this server.
-    server.httpServer.close();
+    stopping = true;
     const sockets = new Set(
       [...server.hocuspocus.documents.values()].flatMap((document) =>
         document.getConnections().map((connection) => connection.webSocket),
       ),
     );
-    for (const socket of sockets) socket.close(1012, 'Service Restart');
+    for (const socket of sockets) closeForRestart(socket);
   }
 
   let listening = false;
+  /** Set once the sockets close: whoever is admitted after that is sent away. */
+  let stopping = false;
   let listener: AccessListener | null = null;
   return {
     hocuspocus: server.hocuspocus,
