@@ -7,11 +7,17 @@ import { signedInUserId, type LocalDatabase } from '@coauthor/sync';
 import type { ContentManager } from './content-manager';
 
 export type BackgroundUpload = {
-  /** Looks for work now, if this tab holds the lock; joins a round in progress. */
+  /**
+   * Looks for work now, or asks the tab that holds the lock to. A round in progress is followed by
+   * one more.
+   */
   uploadNow(): void;
   /** Starts no more uploads and releases the lock. */
   stop(): Promise<void>;
 };
+
+/** What tabs send each other: "look for work now". Anything else is another version's. */
+const UPLOAD_NOW = 'upload-now';
 
 /** What a refused doc looked like. While it all holds, the server would refuse it again. */
 type Refusal = {
@@ -25,7 +31,7 @@ type Refusal = {
 /** Starts it. `null`, with one warning, without Web Locks. */
 export function startBackgroundUpload(options: {
   db: LocalDatabase;
-  content: Pick<ContentManager, 'uploadInBackground'>;
+  content: Pick<ContentManager, 'uploadInBackground' | 'onReleased'>;
   locks?: Pick<LockManager, 'request' | 'query'> | undefined;
   events?: EventTarget; // default window
   intervalMs?: number; // default 30_000
@@ -135,10 +141,22 @@ export function startBackgroundUpload(options: {
   }
 
   function uploadNow(): void {
-    if (!holding || stopped || locks === undefined) return;
-    if (running) again = true;
+    if (stopped || locks === undefined) return;
+    if (!holding) channel?.postMessage(UPLOAD_NOW);
+    else if (running) again = true;
     else void runRounds(locks);
   }
+
+  const channel = openChannel(`coauthor-upload:${db.name}`);
+  channel?.addEventListener('message', ({ data }: MessageEvent<unknown>) => {
+    // The one that holds the lock looks; the others would only pass it on.
+    if (holding && data === UPLOAD_NOW) uploadNow();
+  });
+  // Closed soon after typing, a document still counts as waiting, though the server may have it
+  // all: only an upload finds out. Offline, coming back online looks.
+  const stopListening = content.onReleased(() => {
+    if (navigator.onLine) uploadNow();
+  });
 
   const abort = new AbortController();
   let release: () => void = () => undefined;
@@ -180,9 +198,17 @@ export function startBackgroundUpload(options: {
     stop() {
       stopped = true;
       abort.abort();
+      stopListening();
+      channel?.close();
       removeTriggers();
       release();
       return lock;
     },
   };
+}
+
+/** Some browsers, and some test environments, have no `BroadcastChannel`. */
+function openChannel(name: string): BroadcastChannel | null {
+  const Channel = (globalThis as Partial<typeof globalThis>).BroadcastChannel;
+  return Channel === undefined ? null : new Channel(name);
 }

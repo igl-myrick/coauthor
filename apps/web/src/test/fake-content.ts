@@ -45,6 +45,7 @@ export function fakeContentManager(db: LocalDatabase): {
   let unsaved: Uuid[] = [];
   const unsavedListeners = new Set<() => void>();
   const openListeners = new Set<() => void>();
+  const releasedListeners = new Set<() => void>();
 
   function notifyOpen(): void {
     for (const listener of openListeners) listener();
@@ -58,6 +59,11 @@ export function fakeContentManager(db: LocalDatabase): {
     entry.comments.close();
     entry.session.close();
     notifyOpen();
+    // As the real manager: edits that weren't saved go with it.
+    if (unsaved.includes(documentId)) {
+      unsaved = unsaved.filter((each) => each !== documentId);
+      for (const listener of unsavedListeners) listener();
+    }
   }
 
   const manager: ContentManager = {
@@ -119,7 +125,10 @@ export function fakeContentManager(db: LocalDatabase): {
           calls.push(`release:${documentId}`);
           held.leases -= 1;
           // As the real manager with nothing left to send: the last release closes it.
-          if (held.leases === 0 && entries.get(documentId) === held) close(documentId, held);
+          if (held.leases === 0 && entries.get(documentId) === held) {
+            close(documentId, held);
+            for (const listener of releasedListeners) listener();
+          }
         },
       };
     },
@@ -181,6 +190,12 @@ export function fakeContentManager(db: LocalDatabase): {
         content: state,
         comments: commentsState ?? state,
       })),
+    onReleased(listener) {
+      releasedListeners.add(listener);
+      return () => {
+        releasedListeners.delete(listener);
+      };
+    },
     onOpenChange(listener) {
       openListeners.add(listener);
       return () => {

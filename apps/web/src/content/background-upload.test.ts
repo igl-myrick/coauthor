@@ -107,7 +107,14 @@ function scriptedContent(answer: (documentId: Uuid) => UploadOutcome | undefined
   const calls: { documentId: Uuid; userId: Uuid; finish: (outcome: UploadOutcome) => void }[] = [];
   let active = 0;
   let peak = 0;
+  const releasedListeners = new Set<() => void>();
   const content = {
+    onReleased(listener: () => void) {
+      releasedListeners.add(listener);
+      return () => {
+        releasedListeners.delete(listener);
+      };
+    },
     uploadInBackground(documentId: Uuid, owner: Uuid): Promise<UploadOutcome> {
       peak = Math.max(peak, ++active);
       return new Promise<UploadOutcome>((resolve) => {
@@ -123,6 +130,10 @@ function scriptedContent(answer: (documentId: Uuid) => UploadOutcome | undefined
   };
   return {
     content,
+    /** As when a screen closes a document. */
+    release: () => {
+      for (const listener of releasedListeners) listener();
+    },
     calls,
     peak: () => peak,
     uploaded: () => calls.map((call) => call.documentId),
@@ -244,6 +255,133 @@ test('looks again on focus, online, uploadNow and the interval', async () => {
   await uploads(6);
 });
 
+test('looks as soon as a document closes, and leaves it alone when nothing waits', async () => {
+  const { content, release, uploaded } = scriptedContent();
+  const reads = vi.spyOn(db.syncMeta, 'get');
+  start(content);
+  await vi.waitFor(() => {
+    expect(reads).toHaveBeenCalledTimes(1);
+  });
+  // Closed with nothing waiting.
+  await putDocument(db, { id: nextId() });
+  release();
+  await vi.waitFor(() => {
+    expect(reads).toHaveBeenCalledTimes(2);
+  });
+
+  const documentId = await waitingDocument();
+  release();
+
+  await vi.waitFor(() => {
+    expect(uploaded()).toEqual([documentId]);
+  });
+});
+
+test('offline, a document that closes waits for the connection', async () => {
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  const { content, release, uploaded } = scriptedContent();
+  const reads = vi.spyOn(db.syncMeta, 'get');
+  const events = new EventTarget();
+  start(content, { events });
+  await vi.waitFor(() => {
+    expect(reads).toHaveBeenCalledTimes(1);
+  });
+  const documentId = await waitingDocument();
+
+  release();
+  // A round reads who is signed in as soon as it starts.
+  expect(reads).toHaveBeenCalledTimes(1);
+  online.mockReturnValue(true);
+  events.dispatchEvent(new Event('online'));
+
+  await vi.waitFor(() => {
+    expect(uploaded()).toEqual([documentId]);
+  });
+});
+
+test('a tab without the lock asks the one that has it', async () => {
+  const { locks } = fakeLocks();
+  const holder = scriptedContent();
+  const other = scriptedContent();
+  start(holder.content, { locks });
+  const asking = start(other.content, { locks });
+  const documentId = await waitingDocument();
+
+  other.release();
+  await vi.waitFor(() => {
+    expect(holder.uploaded()).toEqual([documentId]);
+  });
+  asking.uploadNow();
+  await vi.waitFor(() => {
+    expect(holder.uploaded()).toEqual([documentId, documentId]);
+  });
+  expect(other.calls).toHaveLength(0);
+});
+
+test('a stopped one ignores other tabs, and closing documents', async () => {
+  const { content, release } = scriptedContent();
+  const uploader = start(content);
+  const closed = vi.spyOn(BroadcastChannel.prototype, 'close');
+  await uploader.stop();
+  expect(closed).toHaveBeenCalledTimes(1);
+  await waitingDocument();
+  const reads = vi.spyOn(db.syncMeta, 'get');
+  const channels = [0, 1].map(() => new BroadcastChannel(`coauthor-upload:${db.name}`));
+  const [from, to] = channels;
+  const heard = vi.fn<() => void>();
+  if (to !== undefined) to.onmessage = heard;
+
+  release();
+  from?.postMessage('upload-now');
+  // Delivered to every channel of that name, so to the stopped one's too if it were open.
+  await vi.waitFor(() => {
+    expect(heard).toHaveBeenCalled();
+  });
+  for (const channel of channels) channel.close();
+
+  expect(reads).not.toHaveBeenCalled();
+});
+
+test('it ignores messages it doesn’t know', async () => {
+  const { content, uploaded } = scriptedContent();
+  const reads = vi.spyOn(db.syncMeta, 'get');
+  start(content);
+  await vi.waitFor(() => {
+    expect(reads).toHaveBeenCalledTimes(1);
+  });
+  const documentId = await waitingDocument();
+  const channel = new BroadcastChannel(`coauthor-upload:${db.name}`);
+
+  channel.postMessage({ type: 'from another version' });
+  channel.postMessage('upload-now');
+  await vi.waitFor(() => {
+    expect(uploaded()).toEqual([documentId]);
+  });
+  channel.close();
+
+  expect(reads.mock.calls.length).toBe(3); // a round reads it twice for one upload
+});
+
+test('works without BroadcastChannel', async () => {
+  vi.stubGlobal('BroadcastChannel', undefined);
+  try {
+    const { locks } = fakeLocks();
+    const { content, release, uploaded } = scriptedContent();
+    const holder = start(content, { locks });
+    const other = start(scriptedContent().content, { locks });
+    const documentId = await waitingDocument();
+
+    other.uploadNow();
+    release();
+    await vi.waitFor(() => {
+      expect(uploaded()).toContain(documentId);
+    });
+    await holder.stop();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 test('skips a document whose create hasn’t synced, or was rejected', async () => {
   await waitingDocument({ changeSeq: null, version: 0, syncState: 'pending' });
   await waitingDocument({ changeSeq: null, version: 0, syncState: 'conflict' });
@@ -358,6 +496,7 @@ test('one that never answers, is unreadable or throws doesn’t stop the others'
     return documentId === interrupted ? INTERRUPTED : FINISHED;
   });
   const content = {
+    ...scripted.content,
     uploadInBackground(documentId: Uuid, owner: Uuid) {
       const outcome = scripted.content.uploadInBackground(documentId, owner);
       return documentId === throwing

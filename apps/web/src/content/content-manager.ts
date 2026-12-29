@@ -58,6 +58,12 @@ export type ContentManager = {
   unsavedDocuments(): Uuid[];
   /** Called when `unsavedDocuments` may have changed; returns the unsubscribe function. */
   onUnsavedChange(listener: () => void): () => void;
+  /**
+   * Called when a document has closed because no screen needs it any more, once its open lock is
+   * free and what the server has is recorded: a background upload started then finds it closed and
+   * takes only what is still waiting. Returns the unsubscribe function.
+   */
+  onReleased(listener: () => void): () => void;
   /** The documents a screen in this tab has open, with their connections. */
   openDocuments(): OpenDocument[];
   /** Called when `openDocuments` may have changed; returns the unsubscribe function. */
@@ -169,8 +175,8 @@ type Entry = {
   closeTimer: ReturnType<typeof setTimeout> | null;
   /** Settles once every `markUploaded` started so far has; never rejects. */
   marked: Promise<void>;
-  /** Lets go of the open lock; `null` until the entry first has a lease. */
-  releaseOpenLock: (() => void) | null;
+  /** `null` until the entry first has a lease. `freed` settles once the lock is let go. */
+  openLock: { release: () => void; freed: Promise<void> } | null;
 };
 
 // One object, so `getState` stays stable for useSyncExternalStore while paused.
@@ -207,6 +213,7 @@ export function createContentManager(options: {
   const entries = new Map<Uuid, Entry>();
   const unsavedListeners = new Set<() => void>();
   const openListeners = new Set<() => void>();
+  const releasedListeners = new Set<() => void>();
   let userId: Uuid | null = null;
   let paused = true;
   /** Whether the app has said the session ended; until then, at start, it is just not known. */
@@ -306,16 +313,17 @@ export function createContentManager(options: {
    * leaves such documents alone (background upload design).
    */
   function holdOpenLock(entry: Entry): void {
-    if (locks === undefined || entry.releaseOpenLock !== null) return;
+    if (locks === undefined || entry.openLock !== null) return;
     // Released before it is granted, the lock is let go as soon as it is.
-    const released = new Promise<void>((resolve) => {
-      entry.releaseOpenLock = resolve;
-    });
-    locks
+    let release = () => {};
+    const released = new Promise<void>((resolve) => (release = resolve));
+    // The request settles only once the browser has let go of the lock.
+    const freed = locks
       .request(`coauthor-open:${db.name}:${entry.documentId}`, { mode: 'shared' }, () => released)
       .catch((error: unknown) => {
         console.warn('Holding the lock of an open document failed', error);
       });
+    entry.openLock = { release, freed };
   }
 
   /** Records what the server has of one of the entry's docs. Never throws. */
@@ -334,6 +342,7 @@ export function createContentManager(options: {
 
   function closeEntry(entry: Entry): void {
     if (entry.closed) return;
+    const hadUnsaved = hasUnsaved(entry);
     entry.closed = true;
     if (entry.closeTimer !== null) clearTimeout(entry.closeTimer);
     entries.delete(entry.documentId);
@@ -347,10 +356,12 @@ export function createContentManager(options: {
     entry.presence.destroy();
     entry.comments.session.close();
     entry.content.session.close();
-    entry.releaseOpenLock?.();
+    entry.openLock?.release();
     if (entries.size === 0) disconnectSocket();
     // Closed under a screen: discarded, replaced, or another user's.
     if (entry.leases > 0) notifyOpen();
+    // Those edits went with it.
+    if (hadUnsaved) notifyUnsaved();
   }
 
   /** Whether a connected doc of a released entry still has, or may have, edits to hand over. */
@@ -384,9 +395,20 @@ export function createContentManager(options: {
    * its grace period ends.
    */
   function closeIfUnused(entry: Entry): void {
-    if (entry.leases > 0 || entry.hold !== null || entry.swapping) return;
+    if (entry.closed || entry.leases > 0 || entry.hold !== null || entry.swapping) return;
     if (entry.closeTimer !== null && hasEditsInFlight(entry)) return;
     closeEntry(entry);
+    void tellReleased(entry);
+  }
+
+  /**
+   * Only for one that had a lease: a background upload closing its own must not ask for another.
+   * Never rejects.
+   */
+  async function tellReleased(entry: Entry): Promise<void> {
+    if (entry.openLock === null) return;
+    await Promise.all([entry.openLock.freed, entry.marked]);
+    for (const listener of [...releasedListeners]) listener();
   }
 
   function startHold(entry: Entry): Hold {
@@ -650,7 +672,7 @@ export function createContentManager(options: {
       closed: false,
       closeTimer: null,
       marked: Promise.resolve(),
-      releaseOpenLock: null,
+      openLock: null,
     };
     for (const channel of [entry.content, entry.comments]) {
       channel.connection.subscribe(() => {
@@ -857,6 +879,12 @@ export function createContentManager(options: {
       unsavedListeners.add(listener);
       return () => {
         unsavedListeners.delete(listener);
+      };
+    },
+    onReleased(listener) {
+      releasedListeners.add(listener);
+      return () => {
+        releasedListeners.delete(listener);
       };
     },
     openDocuments() {

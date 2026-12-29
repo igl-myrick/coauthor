@@ -23,6 +23,7 @@ import { afterEach, beforeAll, expect, test, vi } from 'vitest';
 import * as Y from 'yjs';
 import type { ConnectionState } from './connection-state';
 import type { AskDelays } from './content-connection';
+import { startBackgroundUpload } from './background-upload';
 import { createContentManager, type ContentLease, type ContentManager } from './content-manager';
 import { putDocument, putGrant } from '../test/seed';
 import { createOutdatedStore, type OutdatedStore } from './outdated-store';
@@ -1473,6 +1474,26 @@ test('an edit that failed to save is listed until the server has it', async () =
   expect(await serverText(server.port, documentId)).toBe('only in the open document');
 });
 
+test('an edit that failed to save is gone from the list once its document closes', async () => {
+  const documentId = uuidv7();
+  const db = newDatabase();
+  // Never on the server, so nothing connects.
+  const manager = managerFor(1, tokenOf(owner), {}, db);
+  const lease = manager.acquire(documentId, owner.id);
+  await lease.session.loaded;
+  fillDevice(db);
+  lease.session.doc.getText('t').insert(0, 'only in the open document');
+  await vi.waitFor(() => {
+    expect(manager.unsavedDocuments()).toEqual([documentId]);
+  });
+  const listed: string[][] = [];
+  manager.onUnsavedChange(() => listed.push(manager.unsavedDocuments()));
+
+  lease.release();
+
+  expect(listed).toEqual([[]]);
+});
+
 test('an edit that failed to save stays listed where the server refuses it', async () => {
   const { port } = await startServer();
   const documentId = await seedDocument(owner.id);
@@ -1781,6 +1802,110 @@ test.each([
 });
 
 // Uploading a closed document (background upload design, 5.8).
+
+/** An uploader as the app starts it, on Node's own locks. Its interval never comes in a test. */
+function uploaderFor(db: LocalDatabase, content: ContentManager): void {
+  // Node doesn't say whether it is online.
+  if (!('onLine' in navigator)) Object.defineProperty(navigator, 'onLine', { value: true });
+  const uploader = startBackgroundUpload({
+    db,
+    content,
+    locks: navigator.locks,
+    events: new EventTarget(),
+    intervalMs: 10_000_000,
+  });
+  cleanups.push(() => uploader?.stop());
+}
+
+/** What the server has is recorded too late for a document closed right after typing. */
+const LATE_RECORD = {
+  locks: navigator.locks,
+  askDelays: { again: [0, 50], afterChange: 60_000, afterReceived: 50 },
+};
+
+test.each(['the tab that uploads', 'another tab'])(
+  'closed right after typing in %s, a document is uploaded at once',
+  async (tab) => {
+    const server = await startServer();
+    const documentId = await seedDocument(owner.id);
+    const db = newDatabase();
+    await bindUser(db, owner.id);
+    await putDocument(db, { id: documentId });
+    const holder = managerFor(server.port, tokenOf(owner), LATE_RECORD, db);
+    holder.resume(owner.id);
+    uploaderFor(db, holder);
+    let manager = holder;
+    if (tab === 'another tab') {
+      manager = managerFor(server.port, tokenOf(owner), LATE_RECORD, db);
+      uploaderFor(db, manager);
+    }
+    const uploads = vi.spyOn(holder, 'uploadInBackground');
+    const lease = await openLive(manager, documentId, owner);
+    await until(lease, isSettled);
+    lease.session.doc.getText('t').insert(0, 'just before closing');
+    await vi.waitFor(async () => {
+      expect(await waitingKinds(db)).toEqual(['content']);
+    });
+
+    lease.release();
+
+    await vi.waitFor(
+      async () => {
+        expect(await waitingContent(db)).toEqual([]);
+      },
+      { timeout: 5000 },
+    );
+    expect(uploads).toHaveBeenCalledTimes(1);
+  },
+);
+
+test('an upload that closes its own document tells nobody, so it starts no new round', async () => {
+  const { port } = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const { locks } = watchLocks();
+  const { manager } = await deviceWithChanges(port, documentId, owner, { locks });
+  // Closing it after writing has been told of.
+  await sleep(0);
+  const released = vi.fn<() => void>();
+  manager.onReleased(released);
+
+  expect(await manager.uploadInBackground(documentId, owner.id)).toEqual(FINISHED);
+
+  expect(manager.observe(documentId, owner.id)).toBeNull();
+  // It has no lock to wait for, so it would have told within the microtasks before this.
+  await sleep(0);
+  expect(released).not.toHaveBeenCalled();
+});
+
+test('a document closing is told of once its lock is free, and what the server has is recorded', async () => {
+  const { locks, held } = watchLocks();
+  const db = newDatabase();
+  const manager = managerFor(1, tokenOf(owner), { locks }, db);
+  const heldThen: string[][] = [];
+  manager.onReleased(() => heldThen.push([...held]));
+  const documentId = uuidv7();
+  const first = manager.acquire(documentId, owner.id);
+  const second = manager.acquire(documentId, owner.id);
+  await vi.waitFor(() => {
+    expect(held).toHaveLength(1);
+  });
+  // A lease is left; and nobody closes these.
+  first.release();
+  manager.acquire(uuidv7(), owner.id);
+  const discarded = uuidv7();
+  manager.acquire(discarded, owner.id);
+  manager.discard(discarded);
+
+  second.release();
+
+  await vi.waitFor(() => {
+    expect(heldThen).toHaveLength(1);
+  });
+  expect(heldThen[0]).not.toContain(`coauthor-open:${db.name}:${documentId}`);
+  manager.closeAll();
+  await sleep(0);
+  expect(heldThen).toHaveLength(1);
+});
 
 /** Writes to a document that isn't connected yet, as when offline, and closes it again. */
 async function writeOffline(
