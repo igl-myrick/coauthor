@@ -1,6 +1,6 @@
 # Sync status
 
-Status: draft for the maintainer to approve · 2026-12-29 · task 5.2
+Status: approved by the maintainer · 2026-12-29 · task 5.2
 
 **(call)** marks a decision the author made, not the maintainer. Builds on the [sync worker](2026-12-07-sync-worker-design.md), [background upload](2026-12-23-background-upload-design.md) and [open documents at risk](2026-12-24-open-documents-at-risk-design.md) designs, and fills the status slot of the [design system](2026-12-07-design-system-design.md) (§5).
 
