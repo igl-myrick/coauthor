@@ -318,6 +318,78 @@ describe('collaboration server', () => {
     server = undefined;
     expect(await storedText(docId)).toBe('unsaved');
   });
+
+  /** A socket for several clients, and the codes it was closed with. */
+  function sharedSocket(delays: { delay?: number; minDelay?: number; maxDelay?: number } = {}) {
+    const socket = new HocuspocusProviderWebsocket({
+      url: `${url}?schemaVersion=${CONTENT_SCHEMA_VERSION}`,
+      ...delays,
+    });
+    const codes: number[] = [];
+    socket.on('close', ({ event }: { event: { code: number } }) => codes.push(event.code));
+    open.push(socket);
+    return { socket, codes };
+  }
+
+  it('destroy closes the sockets, not each document', async () => {
+    await startServer({ debounce: 60_000, maxDebounce: 60_000 });
+    const docId = await sharedDocument();
+    const { socket, codes } = sharedSocket();
+    const content = connect(`doc:${docId}`, owner.token, { socket });
+    const comments = connect(`doc:${docId}:comments`, owner.token, { socket });
+    await synced(content);
+    await synced(comments);
+    content.doc.getText('t').insert(0, 'unsaved');
+    const name = `doc:${docId}`;
+    await vi.waitFor(() =>
+      expect(server!.hocuspocus.documents.get(name)?.getText('t').toJSON()).toBe('unsaved'),
+    );
+
+    await server!.destroy();
+    server = undefined;
+    // An app reads this as offline, and reconnects by itself (task 5.11).
+    await vi.waitFor(() => expect(codes[0]).toBe(1012));
+    expect(codes.filter((code) => code === 1012)).toHaveLength(1);
+    expect(content.closes).toEqual([]);
+    expect(comments.closes).toEqual([]);
+    expect(await storedText(docId)).toBe('unsaved');
+  });
+
+  it('a server shutting down admits nobody', async () => {
+    await startServer({ debounce: 60_000, maxDebounce: 60_000 });
+    const docId = await sharedDocument();
+    const { socket, codes } = sharedSocket({ delay: 50, minDelay: 50, maxDelay: 50 });
+    const client = connect(`doc:${docId}`, editor.token, { socket });
+    await synced(client);
+
+    let asked = 0;
+    let release = () => {};
+    const released = new Promise<void>((resolve) => (release = resolve));
+    server!.hocuspocus.configuration.extensions.push({
+      onConnect: () => {
+        asked += 1;
+        return Promise.resolve();
+      },
+      onStoreDocument: () => released,
+    });
+    client.doc.getText('t').insert(0, 'unsaved');
+    const name = `doc:${docId}`;
+    await vi.waitFor(() =>
+      expect(server!.hocuspocus.documents.get(name)?.getText('t').toJSON()).toBe('unsaved'),
+    );
+
+    const stopping = server!.destroy();
+    server = undefined;
+    try {
+      // The first close is the shutdown; the next is a reconnect the server didn't take.
+      await vi.waitFor(() => expect(codes.length).toBeGreaterThan(1));
+      expect(codes[0]).toBe(1012);
+      expect(asked).toBe(0);
+    } finally {
+      release();
+      await stopping;
+    }
+  });
 });
 
 describe('presence', () => {

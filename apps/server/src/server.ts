@@ -47,7 +47,9 @@ export type CollabServer = {
   settled(): Promise<void>;
   /** Starts listening. Resolves with the port, which matters when the config asked for 0. */
   listen(): Promise<{ port: number }>;
-  /** Stores pending changes, closes every connection, then closes the database pool. */
+  /**
+   * Closes the open documents' sockets, stores pending changes, then closes the database pool.
+   */
   destroy(): Promise<void>;
 };
 
@@ -172,6 +174,22 @@ export function createCollabServer(config: ServerConfig): CollabServer {
     for (const id of ids) queue.recheck(id);
   }
 
+  /**
+   * Hocuspocus's own shutdown closes each document, with a reason apps can't tell from an error,
+   * and leaves the sockets open until the process ends. Closed first, they read as offline, and
+   * apps resume as soon as they reconnect (server restart design).
+   */
+  function closeSockets(): void {
+    // First, so an app that reconnects at once doesn't come back to this server.
+    server.httpServer.close();
+    const sockets = new Set(
+      [...server.hocuspocus.documents.values()].flatMap((document) =>
+        document.getConnections().map((connection) => connection.webSocket),
+      ),
+    );
+    for (const socket of sockets) socket.close(1012, 'Service Restart');
+  }
+
   let listening = false;
   let listener: AccessListener | null = null;
   return {
@@ -212,8 +230,10 @@ export function createCollabServer(config: ServerConfig): CollabServer {
       listener = null;
       queue.stop();
       // Server.destroy flushes debounced stores and waits for every document to unload.
-      if (listening) await server.destroy();
-      else server.hocuspocus.flushPendingStores();
+      if (listening) {
+        closeSockets();
+        await server.destroy();
+      } else server.hocuspocus.flushPendingStores();
       await sql.end();
     },
   };
