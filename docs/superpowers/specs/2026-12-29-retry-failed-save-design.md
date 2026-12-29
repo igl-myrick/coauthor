@@ -24,9 +24,9 @@ Not a goal: changing when an app counts an edit as uploaded.
 
 ## Design
 
-**Retry.** When `mergeAndStore` fails, the server's `store` calls Hocuspocus's `storeDocumentHooks` for the document, then throws the error on, so Hocuspocus logs it as before. The next try comes after the usual `debounce`, 2 seconds, and so on until one works. A late save is safe, because saves merge (5.14). postgres.js waits up to 20 seconds between attempts to connect, so in a long outage the tries slow down by themselves.
+**Retry.** When `mergeAndStore` fails, the server's `store` calls Hocuspocus's `storeDocumentHooks` for the document, then throws the error on, so Hocuspocus logs it as before. The next try comes after the usual `debounce`, 2 seconds, and so on until one works. A late save is safe, because saves merge (5.14). postgres.js waits up to 20 seconds between attempts to connect, so in a long outage some tries take longer.
 
-**Shutdown limit.** `destroy()` waits at most 25 seconds, counted from when it is called, for documents to be stored. Then it logs the names of those still open, stops retrying, and closes the database pool. Render ends a process 30 seconds after asking it to stop, by default ([deploys](https://render.com/docs/deploys)).
+**Shutdown limit.** `destroy()` waits at most 25 seconds, counted from when it is called, for documents to be stored. Then it logs the names of those still open, which may be unsaved, stops retrying, and closes the database pool. Render ends a process 30 seconds after asking it to stop, by default ([deploys](https://render.com/docs/deploys)).
 
 ## Tests
 
@@ -37,6 +37,8 @@ Against a real server and database, with saves made to fail:
 - An edit made while saves fail is stored with the earlier one.
 - A save that fails during a shutdown is tried again, and the shutdown finishes.
 - Saves that never work: the shutdown ends at its limit and names the document.
+- A save that never ends: the shutdown ends at its limit.
+- A document trashed while its save waits: nothing is stored, and it leaves memory.
 - A database connection lost during a save: the edit is stored.
 
 ## Limits
@@ -44,4 +46,5 @@ Against a real server and database, with saves made to fail:
 - If the database is down for the whole shutdown, or the server crashes, edits it hasn't stored are gone from the server until someone who has them opens the document again on that device.
 - If the database comes back during a shutdown, postgres.js may notice too late.
 - During an outage, unsaved documents stay in memory, and each failed try is logged.
+- If the database still answers but can't store anything, for example with a full disk, each unsaved document is read, merged and tried again about every 2 seconds, even with nobody connected. Many large ones would slow the server. Growing pauses would need timers of our own, so they were left out.
 - With `debounce: 0`, which only tests use, a failed save is tried again without a pause.

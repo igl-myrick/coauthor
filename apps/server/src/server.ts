@@ -219,7 +219,7 @@ export function createCollabServer(config: ServerConfig): CollabServer {
   let listening = false;
   /** Set once the sockets close: whoever is admitted after that is sent away. */
   let stopping = false;
-  /** Set at the shutdown limit: failed saves are no longer tried again. */
+  /** Set at the shutdown limit, or as the pool closes: failed saves are no longer tried again. */
   let gaveUp = false;
 
   /** Stores and unloads every document, or gives up at `deadline`. */
@@ -229,7 +229,7 @@ export function createCollabServer(config: ServerConfig): CollabServer {
       timer = setTimeout(() => {
         gaveUp = true;
         const documents = [...server.hocuspocus.documents.keys()];
-        console.error('collab: stopped with unsaved documents', { documents });
+        console.error('collab: stopped with documents that may be unsaved', { documents });
         resolve();
       }, deadline - Date.now());
     });
@@ -281,6 +281,7 @@ export function createCollabServer(config: ServerConfig): CollabServer {
         closeSockets();
         await stopServer(deadline);
       } else server.hocuspocus.flushPendingStores();
+      gaveUp = true;
       // Limited: after a connection was lost during a query, postgres.js would wait forever.
       // A save still running by now is one the shutdown has given up on.
       await sql.end({ timeout: 1 });

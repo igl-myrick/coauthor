@@ -525,6 +525,24 @@ describe('two servers', () => {
   }, 10_000);
 });
 
+/** Holds a document's save lock, so its saves wait. Resolves once held, with its release. */
+async function holdLock(name: string): Promise<() => Promise<unknown>> {
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let held = () => {};
+  const holding = new Promise<void>((resolve) => (held = resolve));
+  const lock = adminSql.begin(async (tx) => {
+    await tx`select pg_advisory_xact_lock(hashtextextended(${name}, 0))`;
+    held();
+    await released;
+  });
+  await Promise.race([holding, lock]);
+  return () => {
+    release();
+    return lock;
+  };
+}
+
 // Hocuspocus keeps a document only while a save is scheduled (failed saves design).
 describe('a save that fails', () => {
   let failing = true;
@@ -610,13 +628,47 @@ describe('a save that fails', () => {
     expect(await storedText(docId)).toBe('edit');
   });
 
+  it('stores nothing once the document is trashed', async () => {
+    const { docId, name } = await edited({ debounce: 100 });
+    await vi.waitFor(() => expect(failures).toBeGreaterThan(0));
+    await trashDocument(docId);
+    failing = false;
+    for (const o of open.splice(0)) o.destroy();
+    await vi.waitFor(() => expect(server!.hocuspocus.documents.has(name)).toBe(false));
+    expect(await storedText(docId)).toBe('');
+  });
+
+  it('that never ends keeps a shutdown waiting only up to its limit', async () => {
+    failing = false;
+    const docId = await sharedDocument();
+    const name = `doc:${docId}`;
+    const release = await holdLock(name);
+    try {
+      await startServer({ debounce: 60_000, maxDebounce: 60_000, shutdownLimitMs: 300 });
+      const client = connect(name, editor.token);
+      await synced(client);
+      client.doc.getText('t').insert(0, 'edit');
+      await vi.waitFor(() =>
+        expect(server!.hocuspocus.documents.get(name)?.getText('t').toJSON()).toBe('edit'),
+      );
+      const stopping = server!.destroy();
+      server = undefined;
+      await stopping;
+      expect(errors).toHaveBeenCalledWith('collab: stopped with documents that may be unsaved', {
+        documents: [name],
+      });
+    } finally {
+      await release();
+    }
+  });
+
   it('keeps a shutdown waiting only up to its limit', async () => {
     const { docId, name } = await edited({ debounce: 100, shutdownLimitMs: 300 });
     const stopping = server!.destroy();
     server = undefined;
     await stopping;
     expect(await storedText(docId)).toBe('');
-    expect(errors).toHaveBeenCalledWith('collab: stopped with unsaved documents', {
+    expect(errors).toHaveBeenCalledWith('collab: stopped with documents that may be unsaved', {
       documents: [name],
     });
   });
@@ -624,9 +676,7 @@ describe('a save that fails', () => {
 
 it('a database connection lost during a save loses nothing, and the server can stop', async () => {
   const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-  let release = () => {};
-  const released = new Promise<void>((resolve) => (release = resolve));
-  let locking: Promise<unknown> = Promise.resolve();
+  let release: () => Promise<unknown> = () => Promise.resolve();
   try {
     await startServer({ debounce: 100, maxDebounce: 60_000 });
     const docId = await sharedDocument();
@@ -634,13 +684,9 @@ it('a database connection lost during a save loses nothing, and the server can s
     const client = connect(name, editor.token);
     await synced(client);
     // Holds the document's lock, so the save is still under way when its connection goes.
-    let locked = false;
-    locking = adminSql.begin(async (tx) => {
-      await tx`select pg_advisory_xact_lock(hashtextextended(${name}, 0))`;
-      locked = true;
-      await released;
-    });
-    await vi.waitFor(() => expect(locked).toBe(true));
+    release = await holdLock(name);
+    // An earlier test's server may still have logged something.
+    errors.mockClear();
     client.doc.getText('t').insert(0, 'x');
     await vi.waitFor(async () => {
       const killed = await adminSql`
@@ -651,15 +697,14 @@ it('a database connection lost during a save loses nothing, and the server can s
     });
     await vi.waitFor(() => expect(errors).toHaveBeenCalled());
     // The save is tried again, and would wait for the lock.
-    release();
+    await release();
 
     const stopping = server!.destroy();
     server = undefined;
     await stopping;
     expect(await storedText(docId)).toBe('x');
   } finally {
-    release();
-    await locking;
+    await release();
     errors.mockRestore();
   }
 }, 10_000);
