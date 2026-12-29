@@ -18,7 +18,7 @@ import { checkPresence } from './presence';
 import { recheckDocument } from './recheck';
 import { createRecheckQueue } from './recheck-queue';
 import { asCollabServer, checkServerRole } from './server-role';
-import { fetchState, storeState } from './storage';
+import { fetchState, mergeAndStore } from './storage';
 import { createKeys, verifyToken } from './token';
 
 /** What a connection carries after it is admitted. */
@@ -92,8 +92,8 @@ export function createCollabServer(config: ServerConfig): CollabServer {
     extensions: [
       new Database({
         fetch: ({ documentName }) => asCollabServer(sql, (tx) => fetchState(tx, documentName)),
-        store: ({ documentName, state }) =>
-          asCollabServer(sql, (tx) => storeState(tx, documentName, state)),
+        store: ({ documentName, document }) =>
+          asCollabServer(sql, (tx) => mergeAndStore(tx, documentName, document)),
       }),
     ],
     async onAuthenticate({ token, documentName, requestParameters, connectionConfig }) {
@@ -246,7 +246,9 @@ export function createCollabServer(config: ServerConfig): CollabServer {
         closeSockets();
         await server.destroy();
       } else server.hocuspocus.flushPendingStores();
-      await sql.end();
+      // Limited: after a connection was lost during a query, postgres.js would wait forever.
+      // No save is still running by now.
+      await sql.end({ timeout: 1 });
     },
   };
 }

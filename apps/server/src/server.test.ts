@@ -63,6 +63,8 @@ function connect(
     socket?: HocuspocusProviderWebsocket;
     /** Reuses another client's Yjs client ID (and so its presence client ID). */
     clientId?: number;
+    /** Another server than the one `startServer` started. */
+    url?: string;
   } = {},
 ): Client {
   const version =
@@ -70,10 +72,11 @@ function connect(
   const doc = new Y.Doc();
   if (opts.clientId !== undefined) doc.clientID = opts.clientId;
   const client: Client = { doc, stateless: [], closes: [], provider: undefined as never };
+  const base = opts.url ?? url;
   const socket =
     opts.socket ??
     new HocuspocusProviderWebsocket({
-      url: version === null ? url : `${url}?schemaVersion=${encodeURIComponent(version)}`,
+      url: version === null ? base : `${base}?schemaVersion=${encodeURIComponent(version)}`,
     });
   client.provider = new HocuspocusProvider({
     websocketProvider: socket,
@@ -443,6 +446,111 @@ describe('collaboration server', () => {
     }
   });
 });
+
+// During a deploy the old server and the new one both run (two-server saves design).
+describe('two servers', () => {
+  it.each(['content', 'comments'] as const)("keep each other's saves: %s", async (kind) => {
+    await startServer();
+    const docId = await sharedDocument();
+    const name = kind === 'content' ? `doc:${docId}` : `doc:${docId}:comments`;
+    const next = createCollabServer({
+      databaseUrl: serverDatabaseUrl,
+      supabaseUrl,
+      port: 0,
+      debounce: 0,
+      maxDebounce: 0,
+    });
+    try {
+      const { port } = await next.listen();
+      const ana = connect(name, owner.token);
+      const ben = connect(name, editor.token, { url: `ws://127.0.0.1:${port}` });
+      await Promise.all([synced(ana), synced(ben)]);
+
+      ana.doc.getText('t').insert(0, 'ANA ');
+      await vi.waitFor(async () => expect(await storedText(docId, kind)).toBe('ANA '));
+      ana.provider.destroy();
+      await server!.destroy();
+      server = undefined;
+
+      ben.doc.getText('t').insert(0, 'BEN ');
+      await vi.waitFor(async () => expect(await storedText(docId, kind)).toContain('BEN'));
+      expect(await storedText(docId, kind)).toContain('ANA');
+      await vi.waitFor(() => expect(ben.doc.getText('t').toJSON()).toContain('ANA'));
+    } finally {
+      await next.destroy();
+    }
+  });
+
+  it('a shutdown whose last save merges something does not wait for another', async () => {
+    await startServer({ debounce: 60_000, maxDebounce: 60_000 });
+    const docId = await sharedDocument();
+    const client = connect(`doc:${docId}`, editor.token);
+    await synced(client);
+    const elsewhere = new Y.Doc();
+    elsewhere.getText('t').insert(0, 'ELSEWHERE ');
+    await adminSql`select public.store_document_content(
+      ${docId}, 'content', ${Buffer.from(Y.encodeStateAsUpdate(elsewhere))})`;
+    let saves = 0;
+    server!.hocuspocus.configuration.extensions.push({
+      afterStoreDocument: () => {
+        saves += 1;
+        return Promise.resolve();
+      },
+    });
+    client.doc.getText('t').insert(0, 'HERE ');
+    await vi.waitFor(() =>
+      expect(server!.hocuspocus.documents.get(`doc:${docId}`)?.getText('t').toJSON()).toContain(
+        'HERE',
+      ),
+    );
+
+    const stopping = server!.destroy();
+    server = undefined;
+    await stopping;
+    expect(await storedText(docId)).toContain('ELSEWHERE');
+    expect(await storedText(docId)).toContain('HERE');
+    expect(saves).toBe(1);
+  }, 10_000);
+});
+
+it('a database connection lost during a save leaves the server able to stop', async () => {
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let locking: Promise<unknown> = Promise.resolve();
+  try {
+    await startServer();
+    const docId = await sharedDocument();
+    const name = `doc:${docId}`;
+    const client = connect(name, editor.token);
+    await synced(client);
+    // Holds the document's lock, so the save is still under way when its connection goes.
+    let locked = false;
+    locking = adminSql.begin(async (tx) => {
+      await tx`select pg_advisory_xact_lock(hashtextextended(${name}, 0))`;
+      locked = true;
+      await released;
+    });
+    await vi.waitFor(() => expect(locked).toBe(true));
+    client.doc.getText('t').insert(0, 'x');
+    await vi.waitFor(async () => {
+      const killed = await adminSql`
+        select pg_terminate_backend(pid) from pg_locks
+        where locktype = 'advisory' and not granted
+          and ((classid::bigint << 32) | objid::bigint) = hashtextextended(${name}, 0)`;
+      expect(killed).toHaveLength(1);
+    });
+    await vi.waitFor(() => expect(errors).toHaveBeenCalled());
+
+    const stopping = server!.destroy();
+    server = undefined;
+    await stopping;
+  } finally {
+    release();
+    await locking;
+    errors.mockRestore();
+  }
+}, 10_000);
 
 describe('presence', () => {
   const cursor = (clock: number) => ({
