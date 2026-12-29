@@ -1,6 +1,6 @@
 # Sync status
 
-Status: draft for the maintainer · 2026-12-29 · task 5.2
+Status: draft for the maintainer to approve · 2026-12-29 · task 5.2
 
 **(call)** marks a decision the author made, not the maintainer. Builds on the [sync worker](2026-12-07-sync-worker-design.md), [background upload](2026-12-23-background-upload-design.md) and [open documents at risk](2026-12-24-open-documents-at-risk-design.md) designs, and fills the status slot of the [design system](2026-12-07-design-system-design.md) (§5).
 
@@ -72,8 +72,10 @@ The worker keeps one of these, and lets the app read it and subscribe:
 - **Failures while the browser is offline don't count.** Otherwise coming back online would start with "Can't reach the server".
 - A run that ends because the user changed or signed out says nothing.
 - A first failure from `unknown` stays `unknown`.
+- **A sync that works ends the pause (call).** Today one started by focus or by coming back online can work while the worker stays paused, so its regular syncs stay off.
+- **A token that couldn't be refreshed because the server is unreachable is an ordinary failure**, not `paused`. The Supabase transport treats both as a refused session today; it will tell them apart with `isAuthRetryableFetchError`, as `ask-session.ts` does. Otherwise a long outage would read "Not syncing" and stop the retries.
 
-**Between tabs.** The syncing tab posts its state after every run, and when asked. Other tabs ask when they start, and take what they hear. A tab that takes over the lock runs at once, so it announces soon. Older versions of the app ignore the new messages. Without `BroadcastChannel`, tabs that aren't syncing stay `unknown`.
+**Between tabs.** The syncing tab posts its state after every run, every minute whatever it is doing (a paused worker has no runs), and when asked. Other tabs ask when they start, and take what they hear. A tab that takes over the lock runs at once, so it announces soon. Older versions of the app ignore the new messages. Without `BroadcastChannel`, tabs that aren't syncing stay `unknown`.
 
 Where Web Locks are missing there is no worker, and the rail says "Not syncing" (§3).
 
@@ -83,21 +85,23 @@ This covers titles, sharing and lists, which go through Supabase. **Text goes th
 
 The first that applies:
 
-|     | When                                                                                                 | Words                                                                        | Icon                  |
-| --- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- | --------------------- |
-| 1   | No session                                                                                           | Today's sign-in notice, then "2 documents waiting." if any                   | warning               |
-| 2   | The browser is offline                                                                               | "Offline · 2 documents waiting", or "Offline · changes saved on this device" | `CloudOff`            |
-| 3   | `paused`, or no worker                                                                               | "Not syncing · 2 documents waiting", or "Not syncing"                        | `CloudOff`            |
-| 4   | `failing`                                                                                            | "Can't reach the server · 2 documents waiting", or "Can't reach the server"  | `CloudOff`            |
-| 5   | A document is stuck                                                                                  | "2 documents waiting"                                                        | `CloudOff`            |
-| 6   | A document is waiting, or the state has been `unknown` for less than 30 seconds since the app opened | "Syncing…"                                                                   | `RefreshCw`, spinning |
-| 7   | Otherwise                                                                                            | "All changes synced"                                                         | `Check`               |
+|     | When                                                                                         | Words                                                                        | Icon                  |
+| --- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- | --------------------- |
+| 1   | No session                                                                                   | Today's sign-in notice, then "2 documents waiting." if any                   | warning               |
+| 2   | The browser is offline                                                                       | "Offline · 2 documents waiting", or "Offline · changes saved on this device" | `CloudOff`            |
+| 3   | `paused`, or no worker                                                                       | "Not syncing · 2 documents waiting", or "Not syncing"                        | `CloudOff`            |
+| 4   | `failing`                                                                                    | "Can't reach the server · 2 documents waiting", or "Can't reach the server"  | `CloudOff`            |
+| 5   | A document is stuck                                                                          | "2 documents waiting"                                                        | `CloudOff`            |
+| 6   | A document is waiting, or the state is `unknown` and the app opened less than 30 seconds ago | "Syncing…"                                                                   | `RefreshCw`, spinning |
+| 7   | `working`                                                                                    | "All changes synced"                                                         | `Check`               |
+| 8   | Otherwise: nothing is waiting, but this tab doesn't know how syncing is going                | "Your changes are synced" **(call)**                                         | `Check`               |
 
 One document is "1 document waiting". Tones and icons match the document header's.
 
 - **"Syncing…" replaces "All changes synced" only after a second**, as in the header; the two share that code. Any other change shows at once. At startup the line stays empty for that second.
 - **Routine syncs show nothing**: "Syncing…" is about the user's changes, not requests.
-- **Collapsed**, only the icon shows, as a button named "Sync status". Hovering or focusing it shows the words as the rail's other tooltips do, and pressing it keeps them open, since a tablet starts collapsed and has no hover. The words stay in the status region for screen readers.
+- **Row 1 keeps today's notice**, collapsed too: its icon and its "Sign in again" link stay in view, and only its words gain the count.
+- **Collapsed, in every other row**, only the icon shows, as a button named "Sync status". Hovering or focusing it shows the words as the rail's other tooltips do, and pressing it keeps them open, since a tablet starts collapsed and has no hover. The words stay in the status region for screen readers.
 
 ## 4. List rows
 
@@ -120,9 +124,9 @@ A request given up is a failed sync: its batch stays in the outbox, and an answe
 ## Tests (each written first, and seen to fail)
 
 - **`packages/sync`, waiting documents:** each cause counts once; `touch`, rejected creates and set-aside edits don't; metadata and content are told apart.
-- **`packages/sync`, worker:** one failure stays `working`, two are `failing`, a success clears it; the retry after 5 seconds; offline failures; `paused`; a second tab hears the state on starting and after each run, and after a takeover; silence becomes `unknown`; a hung push and a hung pull are given up, the lock is released on `stop`, and a late answer writes nothing.
+- **`packages/sync`, worker:** one failure stays `working`, two are `failing`, a success clears it; the retry after 5 seconds; offline failures; `paused`; a second tab hears the state on starting, after each run and after a takeover, and still hears `paused` after 3 minutes; a sync that works ends the pause; silence becomes `unknown`; a hung push and a hung pull are given up, the lock is released on `stop`, and a late answer writes nothing.
 - **`apps/web`, unit:** every row of the table in §3 and its order; singular and plural; the open document's rules; the 30 seconds and what restarts them; at most one read a second.
-- **`apps/web`, components:** the one-second delay; collapsed, with keyboard and press; the badge, and "Not saved" over it; the transport passes the signal on.
+- **`apps/web`, components:** the one-second delay; collapsed, with keyboard and press; the badge, and "Not saved" over it; the transport passes the signal on, and tells an unreachable server from a refused session.
 - **Playwright (`sync-status.e2e.ts`):** offline, rename one document and edit another, see "Offline · 2 documents waiting" and two badges, go online and see "All changes synced" and none; Supabase blocked with the browser online shows "Can't reach the server" in two tabs, and clears in both; typing online never shows "Syncing…" in the same tab's rail. At least 10 runs alongside others.
 - The typing guard still passes.
 
@@ -130,7 +134,7 @@ A request given up is a failed sync: its batch stays in the outbox, and an answe
 
 - **Design system §5:** the words count documents; the "Can't reach the server" and "Not syncing" rail states; the "Waiting" badge.
 - **`GLOSSARY.md`:** "Waiting document".
-- **Sync worker design:** the state, the retry and the time limit.
+- **Sync worker design:** the state, the retry, the time limit, and what starts and ends a pause.
 - **Slice plan:** 5.2's row.
 
 ## Left to the builder
