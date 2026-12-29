@@ -25,6 +25,8 @@ const FUNCTIONS = [
   'documentsAtRisk',
   'noticesWithoutCopy',
   'watchDocumentsAtRisk',
+  'waitingDocuments',
+  'watchWaitingDocuments',
   'createSyncWorker',
   'SyncAuthError',
   'isRejectedCreate',
