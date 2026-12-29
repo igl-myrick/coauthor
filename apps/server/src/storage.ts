@@ -18,7 +18,7 @@ export async function fetchState(
 }
 
 /** Stores a document's full state. The database ignores it unless the document is live. */
-export async function storeState(
+async function storeState(
   sql: postgres.TransactionSql,
   documentName: string,
   state: Uint8Array,

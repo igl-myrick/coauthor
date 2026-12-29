@@ -51,6 +51,13 @@ The merge carries the origin `{ source: 'local', skipStoreHooks: true }`, so Hoc
 
 **The holder is limited, not whoever waits (maintainer, 2026-12-29).** A save that gave up waiting would be tried again only at the next edit, and at a shutdown never. Instead, the save's transaction sets `idle_in_transaction_session_timeout` to 30 seconds: if a server freezes or loses its network while it holds the lock, Postgres ends that transaction and the other server's save goes on. Without it, Postgres might not notice for hours, and each waiting save holds one of the server's four database connections. A server that recovers after that finds its own save failed; the document stays in its memory until the next edit saves it.
 
+## Losing a database connection (added while building)
+
+Testing the 30-second limit showed two problems the server already had with postgres.js:
+
+- **A connection lost during a transaction crashed the server.** postgres.js still sends the commit or rollback, and throws where nothing can catch it. `asCollabServer` now stops it from sending either, so only that call fails.
+- **A connection lost during a query kept the server from shutting down.** Closing the pool waited forever. It now has a limit of 1 second, like the server's other pools.
+
 ## Cost
 
 Merging 20,000 paragraphs (1.9 MB) took 72 ms and encoding them 18 ms, during which the server does nothing else. Typical documents are far smaller.
@@ -68,6 +75,7 @@ Vitest against local Supabase:
 - Two saves at once of a document with nothing stored yet: both are kept.
 - A deletion one server saved isn't undone by the other's save.
 - A server that goes silent while saving: its lock is released, and the other's save goes on.
+- A database connection lost during a query, or before the commit, fails only that call, and the server can still shut down.
 - A merge doesn't save again, and a shutdown whose last save merges something finishes without waiting.
 - Trash: the existing test still passes. Purged: a save writes nothing.
 

@@ -12,7 +12,8 @@ const admin = postgres(adminDatabaseUrl, { max: 1, onnotice: () => {} });
 const server = postgres(serverDatabaseUrl, { onnotice: () => {} });
 afterAll(async () => {
   await admin.end();
-  await server.end();
+  // A pool that lost a connection during a query never ends by itself.
+  await server.end({ timeout: 1 });
 });
 
 const whoAmI = async (sql: postgres.Sql | postgres.TransactionSql) => {
@@ -68,6 +69,32 @@ describe('asCollabServer', () => {
     ).rejects.toBe(boom);
     expect(await whoAmI(admin)).toBe('postgres');
   });
+
+  // Vitest fails the run on the uncaught error postgres.js throws without the guard.
+  it.each(['during a query', 'between the last query and the commit'])(
+    'a connection lost %s only fails the call',
+    async (when) => {
+      let pid = 0;
+      let finish = () => {};
+      const finished = new Promise<void>((resolve) => (finish = resolve));
+      const call = asCollabServer(server, async (tx) => {
+        const [row] = await tx<{ pid: number }[]>`select pg_backend_pid() as pid`;
+        pid = row!.pid;
+        if (when === 'during a query') await tx`select pg_sleep(20)`;
+        else await finished;
+      });
+      const failed = expect(call).rejects.toMatchObject({ code: 'CONNECTION_CLOSED' });
+      await vi.waitFor(() => expect(pid).not.toBe(0));
+      await admin`select pg_terminate_backend(${pid})`;
+      await failed;
+      finish();
+      // The pool goes on, and any uncaught error has had a round trip to show. Waited for, as
+      // postgres.js can report the loss once more to the next call on that connection.
+      await vi.waitFor(async () =>
+        expect(await asCollabServer(server, (tx) => whoAmI(tx))).toBe('collab_server'),
+      );
+    },
+  );
 
   it('is a no-op for collab_server itself', async () => {
     expect(await asCollabServer(server, (tx) => whoAmI(tx))).toBe('collab_server');
