@@ -37,6 +37,7 @@ export function createSyncStatus({
   stuckMs = 30_000,
   startingMs = 30_000,
   everyMs,
+  rereadMs = 5000,
 }: {
   db: LocalDatabase;
   /** `null` where there is none, so nothing syncs. */
@@ -51,6 +52,8 @@ export function createSyncStatus({
   startingMs?: number;
   /** At most one read of the database in this time. Default 1000 ms. */
   everyMs?: number;
+  /** How long after a failed read to try again. Default 5000 ms. */
+  rereadMs?: number;
 }): SyncStatusSource & { stop(): void } {
   const startedAt = Date.now();
   const listeners = new Set<() => void>();
@@ -122,17 +125,32 @@ export function createSyncStatus({
     for (const listener of [...listeners]) listener();
   }
 
-  const watch = watchWaitingDocuments(
-    db,
-    (read) => {
-      documents = read;
-      update();
-    },
-    (error) => {
-      console.warn('Reading which documents wait to sync failed', error);
-    },
-    { unsaved: () => content.unsavedDocuments(), everyMs },
-  );
+  /** The last read failed, and the console was told. */
+  let warned = false;
+  let reread: ReturnType<typeof setTimeout> | undefined;
+  let watch = startWatch();
+
+  function startWatch() {
+    return watchWaitingDocuments(
+      db,
+      (read) => {
+        warned = false;
+        documents = read;
+        update();
+      },
+      (error) => {
+        // The watch has ended. Without a new one, "All changes synced" could stay up for good.
+        reread = setTimeout(() => {
+          watch = startWatch();
+        }, rereadMs);
+        if (warned) return;
+        warned = true;
+        console.warn('Reading which documents wait to sync failed', error);
+      },
+      { unsaved: () => content.unsavedDocuments(), everyMs },
+    );
+  }
+
   const backOnline = () => {
     // Even if it was never seen offline, as in a tab that was frozen meanwhile.
     waits.clear();
@@ -161,6 +179,7 @@ export function createSyncStatus({
     /** Stops reading and listening; the last status stays. */
     stop() {
       watch.stop();
+      clearTimeout(reread);
       clearTimeout(check?.timer);
       events.removeEventListener('online', backOnline);
       events.removeEventListener('offline', update);

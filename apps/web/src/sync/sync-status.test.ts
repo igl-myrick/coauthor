@@ -353,20 +353,67 @@ test('the snapshot stays the same object when nothing changed', async () => {
   expect(listener).not.toHaveBeenCalled();
 });
 
-test('a failed read is told once, and the last status stays', async () => {
-  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-  const { status } = await start();
+/** Makes the source's reads fail until `mend`. */
+function breakReads(failure: Error) {
+  const broken = vi.spyOn(db, 'transaction').mockRejectedValue(failure);
+  return { reads: () => broken.mock.calls.length, mend: () => broken.mockRestore() };
+}
+
+test('after a failed read the last status stays, and it reads again later', async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  const { status, becomes } = await start({ stuckMs: 60_000, rereadMs: 20 });
   const snapshot = status.getSnapshot();
-  const failure = new Error('broken');
-  vi.spyOn(db, 'transaction').mockRejectedValue(failure);
-
-  content.setUnsaved([documentId]);
-
+  const { reads, mend } = breakReads(new Error('broken'));
+  content.setUnsaved([]);
+  // The second is the new watch's.
   await until(() => {
-    expect(warn).toHaveBeenCalledWith(expect.any(String), failure);
+    expect(reads()).toBeGreaterThan(1);
   });
   expect(status.getSnapshot()).toBe(snapshot);
-  expect(warn).toHaveBeenCalledTimes(1);
+
+  mend();
+  await renameDocument(db, documentId, 'New');
+
+  await becomes('syncing');
+});
+
+test('failed reads in a row warn once, and one after a good read warns again', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  const { becomes } = await start({ stuckMs: 60_000, rereadMs: 20 });
+  const failure = new Error('broken');
+  const first = breakReads(failure);
+  content.setUnsaved([]);
+  await until(() => {
+    expect(first.reads()).toBeGreaterThan(3);
+  });
+  expect(warn.mock.calls).toEqual([[expect.any(String), failure]]);
+
+  first.mend();
+  await renameDocument(db, documentId, 'New');
+  await becomes('syncing');
+  breakReads(failure);
+  content.setUnsaved([]);
+
+  await until(() => {
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+});
+
+test('after stop, a failed read is not tried again', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  const { status } = await start({ rereadMs: 20 });
+  const { reads } = breakReads(new Error('broken'));
+  content.setUnsaved([]);
+  await until(() => {
+    expect(warn).toHaveBeenCalled();
+  });
+
+  status.stop();
+  const before = reads();
+  // As below: nothing says "no read is coming", and a slow computer can't make this fail.
+  await new Promise((resolve) => setTimeout(resolve, 100));
+
+  expect(reads()).toBe(before);
 });
 
 test('after stop, nothing is read', async () => {
