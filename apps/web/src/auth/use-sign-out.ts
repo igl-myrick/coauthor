@@ -1,5 +1,10 @@
 import type { Uuid } from '@coauthor/shared';
-import { UnsyncedChangesError, UserChangedError, type DocumentAtRisk } from '@coauthor/sync';
+import {
+  UnsyncedChangesError,
+  UserChangedError,
+  type Agreed,
+  type DocumentAtRisk,
+} from '@coauthor/sync';
 import { useRouteContext, useRouter } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { signOut as signOutDevice } from './session';
@@ -56,10 +61,10 @@ export function useSignOut(userId: Uuid): SignOut {
     setStep({ kind: 'idle' });
   };
 
-  const clear = async (discard: readonly Uuid[]) => {
+  const clear = async (agreed: readonly Agreed[]) => {
     setStep({ kind: 'working' });
     try {
-      await signOutDevice(supabase, db, content, userId, discard);
+      await signOutDevice(supabase, db, content, userId, { agreed });
       // The route's guard now finds no user and sends this tab to sign-in.
       await router.invalidate();
     } catch (error) {
@@ -110,7 +115,7 @@ export function useSignOut(userId: Uuid): SignOut {
         ? {
             documents: step.documents,
             confirm: () => {
-              void clear(step.documents.map(({ documentId }) => documentId));
+              void clear(step.documents);
             },
             cancel: () => {
               setStep({ kind: 'idle' });

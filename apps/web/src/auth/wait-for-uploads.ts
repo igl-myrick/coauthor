@@ -48,7 +48,7 @@ export async function waitForUploads({
     documents.some(({ unsent, rejected }) => unsent && !rejected);
 
   const unsaved = () => content.unsavedDocuments();
-  const first = await documentsAtRisk(db, unsaved());
+  const first = await documentsAtRisk(db, { unsaved: unsaved() });
   signal.throwIfAborted();
   if (!canHelp(first)) return first;
 
@@ -94,10 +94,10 @@ export async function waitForUploads({
         onlyHere = now;
         if (arrived) uploadNow();
       };
-      stops.push(watchDocumentsAtRisk(db, onDocuments, reject, unsaved));
+      stops.push(watchDocumentsAtRisk(db, onDocuments, reject, { unsaved }));
       stops.push(
         content.onUnsavedChange(() => {
-          documentsAtRisk(db, unsaved()).then((documents) => {
+          documentsAtRisk(db, { unsaved: unsaved() }).then((documents) => {
             if (!canHelp(documents)) resolve();
           }, reject);
         }),
@@ -111,7 +111,7 @@ export async function waitForUploads({
     for (const stop of stops) stop();
   }
   // Read again: a database that closed meanwhile only went quiet, and rejects here.
-  const left = await documentsAtRisk(db, unsaved());
+  const left = await documentsAtRisk(db, { unsaved: unsaved() });
   signal.throwIfAborted();
   return left;
 }

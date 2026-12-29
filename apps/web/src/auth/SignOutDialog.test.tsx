@@ -10,6 +10,8 @@ const changed = (title: string): DocumentAtRisk => ({
   onlyHere: false,
   rejected: false,
   setAside: false,
+  trashed: false,
+  refused: false,
   unsent: true,
 });
 const onlyHere = (title: string): DocumentAtRisk => ({ ...changed(title), onlyHere: true });

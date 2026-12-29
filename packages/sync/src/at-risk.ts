@@ -18,22 +18,46 @@ export type DocumentAtRisk = {
   rejected: boolean;
   /** A copy of refused edits is kept for the user to save or discard. Waiting can't help it. */
   setAside: boolean;
-  /** Something other than that copy is at risk. */
+  /** It is in Trash, so a copy set aside can't be saved until it is restored. */
+  trashed: boolean;
+  /**
+   * The server refused edits since `knownNotices` was read, and nothing could be kept of them.
+   * They are lost already, but the user must hear of it before the notice goes too.
+   */
+  refused: boolean;
+  /** Changes of its own are at risk: more than a copy set aside or a notice. */
   unsent: boolean;
 };
 
+export type AtRiskOptions = {
+  /**
+   * The open documents with edits that failed to save, which the database can't know about (the
+   * content manager's `unsavedDocuments`).
+   */
+  unsaved?: readonly Uuid[];
+  /** `noticesWithoutCopy` from before. Without it, a notice puts nothing at risk. */
+  knownNotices?: readonly Uuid[];
+};
+
+/** What the user was shown about a document, and agreed to lose. */
+export type Agreed = Pick<DocumentAtRisk, 'documentId' | 'setAside' | 'refused'>;
+
+/** The IDs of the refused edits nothing was kept of: each is only a notice. */
+export async function noticesWithoutCopy(db: LocalDatabase): Promise<Uuid[]> {
+  return (await db.refusedEdits.toArray()).filter(({ copy }) => copy === null).map(({ id }) => id);
+}
+
 /**
  * The documents with changes the server may not have, each once: a change in the outbox, content
- * or comments not known to be uploaded, a rejected create, or a copy set aside from refused edits.
- * `unsaved` adds the open documents with edits that failed to save, which the database can't know
- * about (the content manager's `unsavedDocuments`). Joins a surrounding transaction.
+ * or comments not known to be uploaded, a rejected create, a copy set aside from refused edits, or
+ * what `options` adds. Joins a surrounding transaction.
  *
  * Tables are read whole and filtered here: Dexie's `filter` steps through the rows one request at a
  * time, and WebKit can take about 15 ms for each.
  */
 export function documentsAtRisk(
   db: LocalDatabase,
-  unsaved: readonly Uuid[] = [],
+  { unsaved = [], knownNotices }: AtRiskOptions = {},
 ): Promise<DocumentAtRisk[]> {
   const tables = [db.documents, db.outbox, db.refusedEdits, ...contentTables(db)];
   return db.transaction('r', tables, async () => {
@@ -46,11 +70,18 @@ export function documentsAtRisk(
     const rejected = conflicts.filter(isRejectedCreate).map(({ id }) => id);
 
     // Without a copy, a record is only a notice.
-    const copies = (await db.refusedEdits.toArray()).filter(({ copy }) => copy !== null);
-    const setAside = new Set(copies.map(({ documentId }) => documentId));
+    const refusals = await db.refusedEdits.toArray();
+    const setAside = new Set(
+      refusals.filter(({ copy }) => copy !== null).map(({ documentId }) => documentId),
+    );
+    const refused = new Set(
+      refusals
+        .filter(({ id, copy }) => copy === null && knownNotices?.includes(id) === false)
+        .map(({ documentId }) => documentId),
+    );
 
     const unsent = new Set([...changed, ...waiting, ...rejected, ...unsaved]);
-    const ids = [...new Set([...unsent, ...setAside])];
+    const ids = [...new Set([...unsent, ...setAside, ...refused])];
     const rows = await db.documents.bulkGet(ids);
     const neverSent = new Set(
       entries
@@ -70,6 +101,8 @@ export function documentsAtRisk(
             onlyHere: false,
             rejected: false,
             setAside: false,
+            trashed: false,
+            refused: false,
             unsent: true,
           },
         ];
@@ -81,6 +114,8 @@ export function documentsAtRisk(
           onlyHere: row.version === 0 && row.changeSeq === null,
           rejected: isRejectedCreate(row),
           setAside: setAside.has(documentId),
+          trashed: row.deletedAt !== null,
+          refused: refused.has(documentId),
           unsent: unsent.has(documentId),
         },
       ];
@@ -98,9 +133,14 @@ export function watchDocumentsAtRisk(
   db: LocalDatabase,
   onChange: (documents: DocumentAtRisk[]) => void,
   onError: (error: unknown) => void,
-  unsaved: () => readonly Uuid[] = () => [],
+  {
+    unsaved = () => [],
+    knownNotices,
+  }: Omit<AtRiskOptions, 'unsaved'> & { unsaved?: () => readonly Uuid[] } = {},
 ): () => void {
-  const subscription = liveQuery(() => documentsAtRisk(db, unsaved())).subscribe({
+  const subscription = liveQuery(() =>
+    documentsAtRisk(db, { unsaved: unsaved(), ...(knownNotices && { knownNotices }) }),
+  ).subscribe({
     next: onChange,
     error: onError,
   });

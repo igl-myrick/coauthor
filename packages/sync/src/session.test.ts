@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { uuidv7 } from '@coauthor/shared';
+import { uuidv7, type Uuid } from '@coauthor/shared';
+import type { Agreed } from './at-risk';
 import { createLocalDatabase, type LocalDatabase } from './database';
 import { createDocument, renameDocument } from './documents';
 import { UnsyncedChangesError, UserChangedError } from './errors';
@@ -27,6 +28,9 @@ beforeEach(() => {
 afterEach(async () => {
   await db.delete();
 });
+
+/** The user was shown the document, with nothing set aside or refused. */
+const agreed = (documentId: Uuid): Agreed => ({ documentId, setAside: false, refused: false });
 
 const updateRows = () => db.table('$contents.doc_updates').count();
 
@@ -91,7 +95,7 @@ describe('clearLocalData', () => {
     const filled = await Promise.all(db.tables.map((table) => table.count()));
     expect(filled.every((count) => count > 0)).toBe(true);
 
-    await clearLocalData(db, userId, { discard: [id] });
+    await clearLocalData(db, userId, { agreed: [agreed(id)] });
 
     const left = await Promise.all(
       db.tables.map(async (table) => [table.name, await table.count()] as const),
@@ -99,13 +103,13 @@ describe('clearLocalData', () => {
     expect(left.filter(([, count]) => count > 0)).toEqual([]);
   });
 
-  it('refuses a document missing from `discard`, naming all of them, and clears nothing', async () => {
+  it('refuses a document missing from `agreed`, naming all of them, and clears nothing', async () => {
     const userId = await signIn(db);
     await seedUserData(userId);
     const first = await createDocument(db, { title: 'Draft' });
     const second = await createDocument(db, { title: 'Draft 2' });
 
-    const error = await clearLocalData(db, userId, { discard: [first] }).catch(
+    const error = await clearLocalData(db, userId, { agreed: [agreed(first)] }).catch(
       (caught: unknown) => caught,
     );
 
@@ -119,7 +123,7 @@ describe('clearLocalData', () => {
     expect(await db.contents.count()).toBe(2);
   });
 
-  it('refuses for unsaved edits in an open document, until it is in `discard`', async () => {
+  it('refuses for unsaved edits in an open document, until it is in `agreed`', async () => {
     const userId = await signIn(db);
     const { id } = await seedUserData(userId);
     const unsaved = () => [id];
@@ -132,7 +136,7 @@ describe('clearLocalData', () => {
     ]);
     expect(await db.documents.count()).toBeGreaterThan(0);
 
-    await clearLocalData(db, userId, { discard: [id], unsaved });
+    await clearLocalData(db, userId, { agreed: [agreed(id)], unsaved });
     await expectEmpty();
   });
 
@@ -155,7 +159,7 @@ describe('clearLocalData', () => {
     });
 
     await expect(clearLocalData(db, userId)).rejects.toBeInstanceOf(UnsyncedChangesError);
-    await clearLocalData(db, userId, { discard: [id] });
+    await clearLocalData(db, userId, { agreed: [agreed(id)] });
 
     await expectEmpty();
   });
@@ -166,7 +170,7 @@ describe('clearLocalData', () => {
     await renameDocument(db, doc.id, 'Confirmed');
     await writeContent(db, doc.id);
 
-    await clearLocalData(db, userId, { discard: [doc.id] });
+    await clearLocalData(db, userId, { agreed: [agreed(doc.id)] });
 
     await expectEmpty();
   });
@@ -188,7 +192,7 @@ describe('clearLocalData', () => {
     const draft = await createDocument(db, { title: 'Draft' });
 
     await expect(clearLocalData(db, previous)).rejects.toBeInstanceOf(UserChangedError);
-    await expect(clearLocalData(db, previous, { discard: [draft] })).rejects.toBeInstanceOf(
+    await expect(clearLocalData(db, previous, { agreed: [agreed(draft)] })).rejects.toBeInstanceOf(
       UserChangedError,
     );
 

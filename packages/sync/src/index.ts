@@ -20,7 +20,14 @@ export {
   UserChangedError,
 } from './errors';
 export { bindUser, clearLocalData, type BindResult, type ClearOptions } from './session';
-export { documentsAtRisk, watchDocumentsAtRisk, type DocumentAtRisk } from './at-risk';
+export {
+  documentsAtRisk,
+  noticesWithoutCopy,
+  watchDocumentsAtRisk,
+  type Agreed,
+  type AtRiskOptions,
+  type DocumentAtRisk,
+} from './at-risk';
 export { signedInUserId } from './context';
 export { createSyncWorker, type SyncWorker, type SyncWorkerOptions } from './worker';
 export { SyncAuthError, type SyncTransport } from './transport';

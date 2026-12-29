@@ -7,6 +7,7 @@ import {
   UnsyncedChangesError,
   UserChangedError,
   type BindResult,
+  type ClearOptions,
   type LocalDatabase,
 } from '@coauthor/sync';
 import type { ContentManager } from '../content/content-manager';
@@ -112,8 +113,8 @@ export function startAuthSession(
  * content, spec §5), then ends the Supabase session on this device. Works offline: the local
  * session is removed before the server is told. It changes nothing, and throws:
  *
- * - `UnsyncedChangesError`, while a document at risk isn't in `discard`, the documents the user
- *   agreed to lose changes to;
+ * - `UnsyncedChangesError`, while something at risk isn't in `agreed`, what the user was shown and
+ *   agreed to lose;
  * - `UserChangedError`, when another tab has switched accounts: the Supabase session is then the
  *   new account's.
  *
@@ -126,11 +127,11 @@ export async function signOut(
   db: LocalDatabase,
   content: Pick<ContentManager, 'pause' | 'resume' | 'closeAll' | 'unsavedDocuments'>,
   userId: Uuid,
-  discard: readonly Uuid[] = [],
+  options: Pick<ClearOptions, 'agreed' | 'knownNotices'> = {},
 ): Promise<void> {
   content.pause();
   try {
-    await clearLocalData(db, userId, { discard, unsaved: () => content.unsavedDocuments() });
+    await clearLocalData(db, userId, { ...options, unsaved: () => content.unsavedDocuments() });
   } catch (error) {
     // Nothing was cleared: carry on syncing, for whoever the device belongs to now.
     const current = error instanceof UserChangedError ? await signedInUserId(db) : userId;
