@@ -12,6 +12,7 @@ import {
   serverDocument,
   signIn,
 } from './testing';
+import { SyncTimeoutError } from './time-limit';
 import { SyncAuthError, type SyncTransport } from './transport';
 import { createSyncWorker, type SyncWorker, type SyncWorkerOptions } from './worker';
 
@@ -484,5 +485,75 @@ describe('triggers', () => {
     await sleep(150);
     expect(transport.pushed).toHaveLength(1);
     expect(transport.pulled).toHaveLength(1);
+  });
+});
+
+describe('time limit', () => {
+  const ids = (batch: PushBatch | undefined) => batch?.map((entry) => entry.mutation_id);
+
+  it('a hung push is given up, and its batch goes out again', async () => {
+    await renameDocument(db, docId, 'Renamed');
+    let hang = true;
+    const transport = fakeTransport({
+      push: (batch) => {
+        if (!hang) return Promise.resolve(acceptAll(batch));
+        hang = false;
+        return new Promise<PushResults>(() => undefined);
+      },
+    });
+    const w = worker(transport, { intervalMs: NEVER, debounceMs: NEVER, requestTimeoutMs: 50 });
+    w.start();
+    await vi.waitFor(() => expect(w.lastError).toBeInstanceOf(SyncTimeoutError));
+    expect(await outboxEntries(db)).toHaveLength(1);
+
+    await w.syncNow();
+
+    expect(transport.pushed).toHaveLength(2);
+    expect(ids(transport.pushed[1])).toEqual(ids(transport.pushed[0]));
+    expect(await outboxEntries(db)).toEqual([]);
+    expect(w.lastError).toBeNull();
+  });
+
+  it('a late answer writes nothing', async () => {
+    await renameDocument(db, docId, 'Renamed');
+    const lateGate = gate();
+    let hang = true;
+    const answeredLate = vi.fn();
+    const transport = fakeTransport({
+      push: async (batch) => {
+        if (!hang) return acceptAll(batch);
+        hang = false;
+        await lateGate.wait;
+        answeredLate();
+        return acceptAll(batch).map((result) => ({
+          ...result,
+          row: serverDocument({ id: docId, title: 'Late', version: 5 }),
+        }));
+      },
+    });
+    const w = worker(transport, { intervalMs: NEVER, debounceMs: NEVER, requestTimeoutMs: 50 });
+    w.start();
+    await vi.waitFor(() => expect(w.lastError).toBeInstanceOf(SyncTimeoutError));
+    await w.syncNow();
+
+    lateGate.open();
+    await vi.waitFor(() => expect(answeredLate).toHaveBeenCalled());
+    // Time for the late answer to be written, if anything still listened for it.
+    await sleep(50);
+    expect((await db.documents.get(docId))?.title).toBe('Renamed');
+  });
+
+  it("a hung pull doesn't keep stop waiting", async () => {
+    const locks = fakeLocks();
+    const hung = fakeTransport({ pull: () => new Promise(() => undefined) });
+    const next = fakeTransport();
+    const first = worker(hung, { locks, intervalMs: NEVER, requestTimeoutMs: 50 });
+    first.start();
+    worker(next, { locks, intervalMs: NEVER }).start();
+    await vi.waitFor(() => expect(hung.pulled).toHaveLength(1));
+
+    await first.stop();
+
+    await vi.waitFor(() => expect(next.pulled.length).toBeGreaterThan(0));
   });
 });

@@ -3,11 +3,12 @@
 
 import type { PullResponse, PushBatch, PushResults } from '@coauthor/shared';
 
+/** `signal` aborts when the worker gives the request up. */
 export type SyncTransport = {
   /** `apply_mutations`. */
-  push(batch: PushBatch): Promise<PushResults>;
+  push(batch: PushBatch, signal?: AbortSignal): Promise<PushResults>;
   /** `pull_changes`. */
-  pull(cursor: number, limit: number): Promise<PullResponse>;
+  pull(cursor: number, limit: number, signal?: AbortSignal): Promise<PullResponse>;
 };
 
 /** The server refused the session (expired or invalid token). Syncing pauses; editing does not. */

@@ -9,6 +9,7 @@ import { UserChangedError } from './errors';
 import { pullAll } from './pull';
 import { pushAll } from './push';
 import { resetAll } from './reset';
+import { withTimeLimit } from './time-limit';
 import { SyncAuthError, type SyncTransport } from './transport';
 
 export type SyncWorkerOptions = {
@@ -18,6 +19,8 @@ export type SyncWorkerOptions = {
   debounceMs?: number;
   /** The page size asked of the server. Default 500, the server's default. */
   pullLimit?: number;
+  /** How long a request may take before it is given up. Default 30 000 ms. */
+  requestTimeoutMs?: number;
   /** Default `navigator.locks`. `start()` throws if neither is available. */
   locks?: Pick<LockManager, 'request'>;
   /** Where `focus` and `online` fire. Default `globalThis` when it is an event target, else none. */
@@ -71,6 +74,7 @@ export function createSyncWorker(
   const intervalMs = options.intervalMs ?? 30_000;
   const debounceMs = options.debounceMs ?? 100;
   const pullLimit = options.pullLimit ?? 500;
+  const server = withTimeLimit(transport, options.requestTimeoutMs ?? 30_000);
   const events = options.events === undefined ? defaultEvents() : options.events;
 
   let lastError: Error | null = null;
@@ -89,10 +93,10 @@ export function createSyncWorker(
     try {
       const userId = await signedInUserId(db);
       if (userId === undefined) return;
-      await pushAll(db, transport, userId);
+      await pushAll(db, server, userId);
       // `'held'`: a protected row stopped the pull; the next trigger pulls again.
-      if ((await pullAll(db, transport, userId, pullLimit)) === 'reset') {
-        await resetAll(db, transport, userId, pullLimit);
+      if ((await pullAll(db, server, userId, pullLimit)) === 'reset') {
+        await resetAll(db, server, userId, pullLimit);
       }
       lastError = null;
     } catch (error) {
