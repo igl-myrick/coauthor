@@ -30,14 +30,15 @@ export function removalTables(db: LocalDatabase) {
     db.outbox,
     db.syncMeta,
     db.rejectedChanges,
+    db.refusedEdits,
     ...contentTables(db),
   ];
 }
 
 /**
  * Removes the document from this device: its row, every local grant on it, the user's
- * state row, its rejected changes and both of its content docs (spec §2; ADR 0005). Must run inside a
- * transaction over `removalTables(db)`. Internal to the package.
+ * state row, its rejected changes, its refused edits and both of its content docs (spec §2;
+ * ADR 0005). Must run inside a transaction over `removalTables(db)`. Internal to the package.
  */
 export async function removeDocumentLocally(
   db: LocalDatabase,
@@ -48,6 +49,7 @@ export async function removeDocumentLocally(
   await db.accessGrants.where('[resourceType+resourceId]').equals(['document', id]).delete();
   await db.documentUserState.delete([userId, id]);
   await db.rejectedChanges.where('documentId').equals(id).delete();
+  await db.refusedEdits.where('documentId').equals(id).delete();
   await clearPersistence(db, id);
 }
 

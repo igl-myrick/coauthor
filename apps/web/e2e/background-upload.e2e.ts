@@ -10,7 +10,18 @@ import {
   type Locator,
   type Page,
 } from '@playwright/test';
-import { comment, createDocument, editorOf, offlineSwitch, shareWith, signIn } from './app';
+import {
+  addLine,
+  comment,
+  createDocument,
+  editorOf,
+  goToList,
+  offlineSwitch,
+  openFromList,
+  shareWith,
+  signIn,
+  whereSaved,
+} from './app';
 import { readUsers } from './users';
 
 // One metadata sync: the worker pulls on start, on focus and every 30 seconds.
@@ -34,14 +45,6 @@ type Scene = {
 
 const benIsHere = (page: Page) =>
   page.getByRole('img', { name: `Here now: ${readUsers().ben.displayName}`, exact: true });
-
-/** Opens the document from the list. */
-async function openFromList(page: Page, title: string): Promise<void> {
-  await page
-    .getByRole('list', { name: 'All documents' })
-    .getByRole('link', { name: title })
-    .click({ timeout: ONE_SYNC });
-}
 
 /** Ana has a document open that Ben may edit; he has it open too, with everything saved. */
 async function withBen(browser: Browser, run: (scene: Scene) => Promise<void>): Promise<void> {
@@ -84,15 +87,6 @@ async function withBen(browser: Browser, run: (scene: Scene) => Promise<void>): 
   }
 }
 
-/** Adds a line at the end of the document. */
-async function addLine(page: Page, editor: Locator, line: string): Promise<void> {
-  await editor.click();
-  await page.keyboard.press('ControlOrMeta+End');
-  await page.keyboard.press('Enter');
-  await page.keyboard.insertText(line);
-  await expect(editor).toContainText(line);
-}
-
 /** Records, from now on, everyone this page shows as having the document open. */
 async function recordHereNow(page: Page): Promise<() => Promise<string[]>> {
   await page.evaluate(() => {
@@ -112,30 +106,6 @@ async function recordHereNow(page: Page): Promise<() => Promise<string[]>> {
   return () => page.evaluate(() => (window as unknown as { hereNow: string[] }).hereNow);
 }
 
-/** Whether this browser has saved `text`, put in at once, as part of a document's content. */
-function savedOnDevice(page: Page, text: string): Promise<boolean> {
-  return page.evaluate(async (wanted) => {
-    const result = <T>(request: IDBRequest<T>) =>
-      new Promise<T>((resolve, reject) => {
-        request.onsuccess = () => {
-          resolve(request.result);
-        };
-        request.onerror = () => {
-          reject(request.error ?? new Error('reading the database failed'));
-        };
-      });
-    const db = await result(indexedDB.open('coauthor'));
-    try {
-      // y-dexie's table of saved changes: `UPDATES_TABLE` in packages/editor/src/persistence.ts.
-      const store = db.transaction('$contents.doc_updates').objectStore('$contents.doc_updates');
-      const rows = (await result(store.getAll())) as { u: Uint8Array }[];
-      return rows.some(({ u }) => new TextDecoder('latin1').decode(u).includes(wanted));
-    } finally {
-      db.close();
-    }
-  }, text);
-}
-
 test('edits and a comment made offline upload after the document is closed', async ({
   browser,
 }) => {
@@ -144,11 +114,7 @@ test('edits and a comment made offline upload after the document is closed', asy
     await goOffline();
     await addLine(pageB, editorB, 'Written offline');
     await comment(pageB, editorB, 'Written offline', 'Made offline');
-    await pageB
-      .getByRole('navigation', { name: 'Main' })
-      .getByRole('link', { name: 'All documents', exact: true })
-      .click();
-    await expect(pageB.getByRole('heading', { level: 1, name: 'All documents' })).toBeVisible();
+    await goToList(pageB);
     // Presence outlives a lost connection by a few seconds. Seen before he went offline.
     await expect(benIsHere(pageA)).toHaveCount(0, { timeout: ONE_SYNC });
     await expect(editorA).not.toContainText('Written offline');
@@ -182,7 +148,7 @@ test('another tab uploads what a closed tab left', async ({ browser }) => {
     await goOffline();
     await addLine(pageB, editorB, 'Left behind');
     // Saving goes on after the page shows the text; closing the tab sooner could lose it.
-    await expect.poll(() => savedOnDevice(pageB, 'Left behind')).toBe(true);
+    await expect.poll(() => whereSaved(pageB, 'Left behind')).not.toBe('nowhere');
     await pageB.close();
     await expect(editorA).not.toContainText('Left behind');
 

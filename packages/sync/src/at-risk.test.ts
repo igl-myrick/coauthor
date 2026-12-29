@@ -6,11 +6,14 @@ import { documentsAtRisk, watchDocumentsAtRisk, type DocumentAtRisk } from './at
 import { createLocalDatabase, type LocalDatabase } from './database';
 import { createDocument, purgeDocument, renameDocument } from './documents';
 import { leaveDocument, shareDocument } from './grants';
+import { UnsyncedChangesError } from './errors';
 import type { DocumentRecord } from './records';
+import { clearLocalData } from './session';
 import {
   markAllUploaded,
   seedDocument,
   seedGrant,
+  seedRefusedEdits,
   seedRejectedChange,
   signIn,
   writeContent,
@@ -41,6 +44,8 @@ const known = (doc: DocumentRecord): DocumentAtRisk => ({
   title: doc.title,
   onlyHere: false,
   rejected: false,
+  setAside: false,
+  unsent: true,
 });
 
 const gone = (documentId: Uuid): DocumentAtRisk => ({
@@ -48,6 +53,8 @@ const gone = (documentId: Uuid): DocumentAtRisk => ({
   title: null,
   onlyHere: false,
   rejected: false,
+  setAside: false,
+  unsent: true,
 });
 
 describe('documentsAtRisk', () => {
@@ -119,7 +126,14 @@ describe('documentsAtRisk', () => {
     const documentId = await createDocument(db, { title: 'Draft' });
 
     expect(await documentsAtRisk(db)).toEqual([
-      { documentId, title: 'Draft', onlyHere: true, rejected: false },
+      {
+        documentId,
+        title: 'Draft',
+        onlyHere: true,
+        rejected: false,
+        setAside: false,
+        unsent: true,
+      },
     ]);
   });
 
@@ -179,6 +193,42 @@ describe('documentsAtRisk', () => {
     await seedRejectedChange(db, doc.id);
 
     expect(await documentsAtRisk(db)).toEqual([]);
+  });
+
+  it('lists a document with a copy set aside, once', async () => {
+    const doc = await seedOwned();
+    await seedRefusedEdits(db, doc.id);
+    await seedRefusedEdits(db, doc.id);
+
+    expect(await documentsAtRisk(db)).toEqual([{ ...known(doc), setAside: true, unsent: false }]);
+  });
+
+  it('leaves out refused edits without a copy', async () => {
+    const doc = await seedOwned();
+    await seedRefusedEdits(db, doc.id, { copy: null });
+
+    expect(await documentsAtRisk(db)).toEqual([]);
+  });
+
+  it('tells a copy set aside from an edit that waits', async () => {
+    const doc = await seedOwned();
+    await seedRefusedEdits(db, doc.id);
+    await writeContent(db, doc.id);
+
+    expect(await documentsAtRisk(db)).toEqual([{ ...known(doc), setAside: true, unsent: true }]);
+  });
+});
+
+describe('clearLocalData with a copy set aside', () => {
+  it('refuses until the document is in `discard`', async () => {
+    const doc = await seedOwned();
+    await seedRefusedEdits(db, doc.id);
+
+    await expect(clearLocalData(db, userId)).rejects.toBeInstanceOf(UnsyncedChangesError);
+    expect(await db.refusedEdits.count()).toBe(1);
+
+    await clearLocalData(db, userId, { discard: [doc.id] });
+    expect(await db.refusedEdits.count()).toBe(0);
   });
 });
 

@@ -1,4 +1,5 @@
-// A document's rejected changes, read live from Dexie (rejected changes design).
+// A document's rejected changes and refused edits, read live from Dexie (rejected changes design;
+// refused edits design, §5).
 
 import type { Uuid } from '@coauthor/shared';
 import {
@@ -6,26 +7,32 @@ import {
   type DocumentRecord,
   type LocalDatabase,
   type ProfileRecord,
+  type RefusedEdits,
   type RejectedChange,
 } from '@coauthor/sync';
 import { useKeyedLiveQuery } from '../data/use-keyed-live-query';
 import { personFor } from '../sharing/collaborators';
 import { wordsFor, type RejectedWords } from './rejected-words';
 
-/** What a document has to say: its create was rejected, some changes were, or nothing. */
+/** What a document has to say: its create was rejected, some changes or edits were, or nothing. */
 export type NotSaved = 'create' | 'changes' | null;
 
-/** `NotSaved` from a row and whether it has rejected changes. A rejected create comes first. */
-export function notSavedOf(document: DocumentRecord, hasRejectedChanges: boolean): NotSaved {
+/**
+ * `NotSaved` from a row and whether it has rejected changes or refused edits. A rejected create
+ * comes first.
+ */
+export function notSavedOf(document: DocumentRecord, hasChanges: boolean): NotSaved {
   if (isRejectedCreate(document)) return 'create';
-  return hasRejectedChanges ? 'changes' : null;
+  return hasChanges ? 'changes' : null;
 }
 
 /** An open document's `NotSaved`, kept live. While the first read runs, only its row counts. */
 export function useNotSaved(db: LocalDatabase, document: DocumentRecord): NotSaved {
   const count = useKeyedLiveQuery(
     document.id,
-    () => db.rejectedChanges.where('documentId').equals(document.id).count(),
+    async () =>
+      (await db.rejectedChanges.where('documentId').equals(document.id).count()) +
+      (await db.refusedEdits.where('documentId').equals(document.id).count()),
     [db],
   );
   return notSavedOf(document, (count ?? 0) > 0);
@@ -44,6 +51,15 @@ export function useRejectedChanges(
   documentId: Uuid,
 ): RejectedChanges | undefined {
   return useKeyedLiveQuery(documentId, () => readRejectedChanges(db, documentId), [db]);
+}
+
+/** A document's refused edits, kept live, oldest first. `undefined` while the first read runs. */
+export function useRefusedEdits(db: LocalDatabase, documentId: Uuid): RefusedEdits[] | undefined {
+  return useKeyedLiveQuery(
+    documentId,
+    () => db.refusedEdits.where('documentId').equals(documentId).sortBy('refusedAt'),
+    [db],
+  );
 }
 
 async function readRejectedChanges(db: LocalDatabase, documentId: Uuid): Promise<RejectedChanges> {

@@ -1,5 +1,5 @@
 // Keeps track of where each comment thread, and the text a new comment is about, is as the document and its comments change (comments
-// design, "Where a highlight is"). It writes nothing: the anchors stay as they were made, and
+// design, "Where a highlight is"). It writes nothing: following text never changes an anchor, and
 // the record of moves leads from them to the text (docs/adr/0006).
 
 import { Extension } from '@tiptap/core';

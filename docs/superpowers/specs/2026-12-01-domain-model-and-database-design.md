@@ -91,7 +91,7 @@ Editors cannot share (maintainer decision, 2026-12-02). With one owner this make
 
 **Revoking a user's access** is the deliberate way to cut someone off: the server rejects their connections (so offline edits never land) and their device clears metadata and local content on its next pull.
 
-**Leaving** is a user revoking their own grant. It behaves exactly like revocation for that user: the document disappears from their lists, local metadata and content are cleared immediately (not waiting for sync), and any unsynced edits are discarded. The UI confirms first, and warns if there are unsynced edits. The owner cannot leave or be revoked; they must transfer ownership first (after which they are an editor and may leave), or trash the document.
+**Leaving** is a user revoking their own grant. It behaves exactly like revocation for that user: the document disappears from their lists, local metadata and content are cleared immediately (not waiting for sync), and any unsynced edits are discarded. The UI confirms first, and warns if there are unsynced edits or a copy set aside from refused ones. The owner cannot leave or be revoked; they must transfer ownership first (after which they are an editor and may leave), or trash the document.
 
 **Transferring ownership** makes an existing collaborator the owner and the previous owner an editor, in one step. It takes effect immediately; the new owner does not have to accept.
 
@@ -115,10 +115,13 @@ A user can delete their account. It is immediate and irreversible; there is no g
 
 **After deletion,** an access token issued before the deletion stays valid until it expires. Every server path rejects a caller whose profile is a tombstone or missing (§4.2), so such a token can do nothing. Signing up again with the same OAuth account creates a new, unrelated user; pending invites addressed to their email still match it.
 
-**Losing write access while offline.** If a user's role drops below what their unsynced local changes need (an editor becomes a viewer or commenter, or a commenter becomes a viewer), the server will never accept those changes. When the client connects read-only and its local state contains updates the server lacks:
+**Losing write access while offline.** If a user's role drops below what their unsynced local changes need (an editor becomes a viewer or commenter, or a commenter becomes a viewer), the server will never accept those changes. When the client connects read-only, its local state contains updates the server lacks, and the device has the lowered role, it sets those edits aside and resets the local content or comments to the server's state at once, without waiting for the user (maintainer, 2026-12-24; `docs/superpowers/specs/2026-12-24-refused-edits-design.md`):
 
-- if `allow_copies` is on, it offers "Save your changes as a new document" (the normal copy flow, §7.3, using the local state), then resets the local content to the server's state;
-- if `allow_copies` is off, it offers no copy: it warns that the unsynced changes cannot be saved, then resets the local content to the server's state.
+- if `allow_copies` is on, a finished copy of the content is kept on the device, outside the document. The "Not saved" notice offers "Save as a new document" (the normal copy flow, §7.3, using that copy) and Discard;
+- if `allow_copies` is off, no copy is kept: the notice says that the changes cannot be saved;
+- refused comments are never kept: the notice says how many of the user's own were lost, if any.
+
+If nothing visible was lost, such as a word typed and then undone, it resets without a notice.
 
 Either way the local `Y.Doc` never keeps edits the server has refused, so they cannot land later if the user's role is raised again.
 
@@ -400,8 +403,9 @@ db.version(1).stores({
 - Every synced row also has client-only `syncState: 'synced' | 'pending' | 'conflict'`. `conflict` is used only for a document whose create the server rejected (maintainer, 2026-12-16; `docs/superpowers/specs/2026-12-16-rejected-changes-design.md`).
 - `version(2)` adds `rejectedChanges: 'mutationId, documentId'`, local only: each change the server rejected, with its op, payload and reason, until the user dismisses it (same decision).
 - `version(3)` adds `contentUploads: 'key'`, local only: for each content key, the last saved change the server has. Later ones are waiting to upload (maintainer, 2026-12-23; `docs/superpowers/specs/2026-12-23-background-upload-design.md`).
+- `version(4)` adds `refusedEdits: 'id, documentId'`, local only: the edits the server refused after a role was lowered (§2), with a finished copy of the content when copying is allowed, until the user saves, discards or dismisses them. They go with their document (maintainer, 2026-12-24; `docs/superpowers/specs/2026-12-24-refused-edits-design.md`).
 - Grants are keyed locally by (resource, principal), matching the server's unique key, because the server may keep a different `id` than the client generated (for example a revived row). The client always adopts the `id` the server returns **(call)**.
-- The local DB is per signed-in user. Signing out first syncs and uploads for up to 10 seconds if online; if documents could still lose something, it names them and requires explicit confirmation before clearing the user's Dexie data, document content included. That covers waiting outbox entries, content and comments that may not have uploaded, and rejected creates; the clear checks the list again, and that the device still belongs to that user, in its own transaction. Signing in as someone else is refused while the previous user has such documents (`docs/superpowers/specs/2026-12-24-sign-out-unsynced-design.md`). Content is stored in the same Dexie database (ADR 0005), so `clearAllPersistence(db)` clears every document's content, not just that of document IDs still in Dexie's metadata. Waiting `userState.touch` entries don't count: clearing them loses only when a document was last opened (maintainer, 2026-12-15; `docs/superpowers/specs/2026-12-15-lists-design.md`).
+- The local DB is per signed-in user. Signing out first syncs and uploads for up to 10 seconds if online; if documents could still lose something, it names them and requires explicit confirmation before clearing the user's Dexie data, document content included. That covers waiting outbox entries, content and comments that may not have uploaded, rejected creates, and copies set aside from refused edits; the clear checks the list again, and that the device still belongs to that user, in its own transaction. Signing in as someone else is refused while the previous user has such documents (`docs/superpowers/specs/2026-12-24-sign-out-unsynced-design.md`). Content is stored in the same Dexie database (ADR 0005), so `clearAllPersistence(db)` clears every document's content, not just that of document IDs still in Dexie's metadata. Waiting `userState.touch` entries don't count: clearing them loses only when a document was last opened (maintainer, 2026-12-15; `docs/superpowers/specs/2026-12-15-lists-design.md`).
 - Views are local queries: **All** (live, not archived), **Recent** (by `lastOpenedAt`), **Starred**, **Archived**, and **Trash** (trashed and caller is owner). Lists can show and sort by last edited (`contentEditedAt`).
 
 ---

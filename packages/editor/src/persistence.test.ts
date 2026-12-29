@@ -10,10 +10,13 @@ import {
   CONTENT_STORES,
   CONTENT_UPLOAD_STORES,
   contentAddon,
+  contentStamp,
   contentTables,
   markUploaded,
+  replaceContent,
   saveContent,
   settleReceived,
+  storedContent,
   waitingContent,
   type ContentRow,
   type ContentUploadRow,
@@ -956,5 +959,462 @@ describe('upload records', () => {
     await markUploaded(db, id, onServer);
 
     expect(await db.contentUploads.count()).toBe(0);
+  });
+});
+
+describe('replacing', () => {
+  let id: string;
+  let server: Y.Doc;
+
+  beforeEach(async () => {
+    id = crypto.randomUUID();
+    server = new Y.Doc();
+    server.getText('t').insert(0, 'server');
+    await write(id, 'refused');
+  });
+
+  /** A doc attached to the document. `textsThen` has its text each time it heard of a replacement. */
+  const open = async (database = db) => {
+    const doc = new Y.Doc();
+    const handle = attachPersistence(database, doc, id);
+    const textsThen: string[] = [];
+    const replaced = vi.fn(() => void textsThen.push(text(doc)));
+    handle.onReplaced(replaced);
+    await handle.whenSynced;
+    return { doc, handle, replaced, textsThen };
+  };
+
+  /** Until the test ends, nothing open in `db` hears of a replacement. */
+  const keepFromHearing = () => {
+    vi.spyOn(db.contents, 'get').mockReturnValue(new Promise(() => undefined) as never);
+  };
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** Makes `edit`, which saves once, and resolves what became of the save. */
+  const saveOf = async (edit: () => void): Promise<unknown> => {
+    const add = vi.spyOn(updates(), 'add');
+    edit();
+    expect(add).toHaveBeenCalledTimes(1);
+    const save = add.mock.results[0]?.value as Promise<unknown>;
+    add.mockRestore();
+    return save.then(
+      () => 'saved',
+      (error: unknown) => error,
+    );
+  };
+  const refused = expect.objectContaining({ name: 'ReplacedError' }) as unknown;
+
+  const marker = () => db.table<object, string>('$contents.doc_updates').get(`replaced:${id}`);
+
+  const heard = (replaced: () => void) =>
+    vi.waitFor(() => expect(replaced).toHaveBeenCalledTimes(1));
+
+  const inAnotherTab = async (work: (otherTab: TestDatabase) => Promise<void>) => {
+    const otherTab = new TestDatabase(name);
+    try {
+      await work(otherTab);
+    } finally {
+      otherTab.close();
+    }
+  };
+
+  it('replaces the content and leaves the comments', async () => {
+    await write(`${id}:comments`, 'comments');
+
+    await replaceContent(db, id, server);
+
+    expect(await read(id)).toBe('server');
+    expect(await read(`${id}:comments`)).toBe('comments');
+  });
+
+  it('the replacement is not waiting', async () => {
+    expect((await contentStamp(db, id)).lastOwn).toBe((await waitingContent(db))[0]?.last);
+
+    await replaceContent(db, id, server);
+
+    expect(await waitingContent(db)).toEqual([]);
+    expect(await contentStamp(db, id)).toEqual({ replacement: 1, lastOwn: 0 });
+  });
+
+  describe('storedContent', () => {
+    /** What it reads: the text, and the stamp. */
+    const readStored = async () => {
+      const { update, ...stamp } = await storedContent(db, id);
+      const doc = new Y.Doc();
+      if (update !== null) Y.applyUpdate(doc, update);
+      return { text: text(doc), stamp };
+    };
+
+    it('gives every saved edit, with the stamp', async () => {
+      await write(id, 'not ');
+      await write(`${id}:comments`, 'a comment');
+
+      expect(await updateRowsFor(id)).toBe(2);
+      expect(await readStored()).toEqual({
+        text: 'not refused',
+        stamp: await contentStamp(db, id),
+      });
+    });
+
+    it('gives the same text after a compression', async () => {
+      await write(id, 'not ');
+      await compressYDocs(db);
+
+      expect(await updateRowsFor(id)).toBe(1);
+      expect(await readStored()).toEqual({
+        text: 'not refused',
+        stamp: await contentStamp(db, id),
+      });
+    });
+
+    it('gives only the replacement after one, and what is saved since', async () => {
+      await replaceContent(db, id, server);
+      expect(await readStored()).toEqual({
+        text: 'server',
+        stamp: { replacement: 1, lastOwn: 0 },
+      });
+
+      await write(id, 'new ');
+      expect(await readStored()).toEqual({
+        text: 'new server',
+        stamp: await contentStamp(db, id),
+      });
+    });
+
+    it('gives nothing where nothing is stored', async () => {
+      expect(await storedContent(db, crypto.randomUUID())).toEqual({
+        replacement: 0,
+        lastOwn: 0,
+        update: null,
+      });
+    });
+  });
+
+  it('counts up', async () => {
+    await replaceContent(db, id, server);
+    await replaceContent(db, id, server);
+
+    expect((await contentStamp(db, id)).replacement).toBe(2);
+    const { handle } = await open();
+    expect(handle.replacement).toBe(2);
+  });
+
+  it('with an empty doc leaves nothing, and is a replacement like any other', async () => {
+    const { replaced, textsThen } = await open();
+
+    await replaceContent(db, id, new Y.Doc());
+    await heard(replaced);
+
+    expect(textsThen).toEqual(['refused']);
+    expect(await read(id)).toBe('');
+    expect(await waitingContent(db)).toEqual([]);
+    expect(await contentStamp(db, id)).toEqual({ replacement: 1, lastOwn: 0 });
+    // What is written next is all there is.
+    await write(id, 'new');
+    expect(await read(id)).toBe('new');
+  });
+
+  it('rolls back with a surrounding transaction', async () => {
+    await expect(
+      db.transaction('rw', contentTables(db), async () => {
+        await replaceContent(db, id, server);
+        expect((await contentStamp(db, id)).replacement).toBe(1);
+        throw new Error('abort');
+      }),
+    ).rejects.toThrow('abort');
+
+    expect(await read(id)).toBe('refused');
+    expect((await contentStamp(db, id)).replacement).toBe(0);
+  });
+
+  it('rejects keys that are not a document’s', async () => {
+    await expect(replaceContent(db, 'not-a-uuid', server)).rejects.toThrow(/key/);
+  });
+
+  it('an open doc in this tab hears of it and saves nothing more', async () => {
+    const { doc, replaced, textsThen } = await open();
+
+    await replaceContent(db, id, server);
+    await heard(replaced);
+    expect(textsThen).toEqual(['refused']);
+    doc.getText('t').insert(0, 'late ');
+    // Nothing to wait for: the point is that nothing is saved, so give a wrong save time to.
+    await wait();
+
+    expect(replaced).toHaveBeenCalledTimes(1);
+    expect(text(doc)).toBe('late refused');
+    expect(await updateRowsFor(id)).toBe(1);
+    expect(await read(id)).toBe('server');
+  });
+
+  it('an open doc in another tab does too', async () => {
+    const { doc, replaced, textsThen } = await open();
+
+    await inAnotherTab(async (otherTab) => {
+      await replaceContent(otherTab, id, server);
+      await heard(replaced);
+      expect(textsThen).toEqual(['refused']);
+      doc.getText('t').insert(0, 'late ');
+      // As above.
+      await wait();
+
+      expect(replaced).toHaveBeenCalledTimes(1);
+      expect(text(doc)).toBe('late refused');
+      expect(await updateRowsFor(id)).toBe(1);
+      expect(await read(id)).toBe('server');
+    });
+  });
+
+  it('an edit made before it was heard of is never stored', async () => {
+    const { doc, handle, replaced, textsThen } = await open();
+    const failed = vi.fn();
+    handle.onSaveError(failed);
+
+    await inAnotherTab(async (otherTab) => {
+      await replaceContent(otherTab, id, server);
+      expect(replaced).not.toHaveBeenCalled();
+      const save = await saveOf(() => doc.getText('t').insert(0, 'late '));
+
+      expect(save).toEqual(refused);
+      expect(await updateRowsFor(id)).toBe(1);
+      await heard(replaced);
+      expect(textsThen).toEqual(['late refused']);
+      expect(await read(id)).toBe('server');
+      expect(await waitingContent(db)).toEqual([]);
+      // The content was replaced: that isn't a device that can't save.
+      expect(failed).not.toHaveBeenCalled();
+      expect(handle.saveFailed).toBe(false);
+    });
+  });
+
+  it('a doc that never hears of it can store nothing, whatever comes after', async () => {
+    const old = await open();
+    const failed = vi.fn();
+    old.handle.onSaveError(failed);
+
+    await inAnotherTab(async (otherTab) => {
+      keepFromHearing();
+      await replaceContent(otherTab, id, server);
+      const reopened = await open(otherTab);
+
+      const save = await saveOf(() => old.doc.getText('t').insert(0, 'late '));
+      expect(save).toEqual(refused);
+      expect(old.replaced).not.toHaveBeenCalled();
+      expect(failed).not.toHaveBeenCalled();
+      expect(old.handle.saveFailed).toBe(false);
+
+      // An edit after it, so there are rows to merge, and the late one had its chance to show.
+      reopened.doc.getText('t').insert(0, 'new ');
+      await vi.waitFor(async () => expect(await updateRowsFor(id)).toBe(2));
+      await compressYDocs(otherTab);
+      expect(await updateRowsFor(id)).toBe(1);
+
+      expect(text(reopened.doc)).toBe('new server');
+      expect(text((await open(otherTab)).doc)).toBe('new server');
+      // Nor does the old doc get what is stored now.
+      expect(text(old.doc)).toBe('late refused');
+    });
+  });
+
+  /**
+   * Holds back what `db` reads of the content's row, so that a test decides which of its two
+   * readers hears of a replacement first: the watch, or the check on what was loaded.
+   */
+  const holdReads = () => {
+    const get = db.contents.get.bind(db.contents) as (key: string) => Promise<unknown>;
+    const held: (() => void)[] = [];
+    vi.spyOn(db.contents, 'get').mockImplementation(
+      ((key: string) => new Promise((resolve) => held.push(() => resolve(get(key))))) as never,
+    );
+    return {
+      bothHeld: () => vi.waitFor(() => expect(held).toHaveLength(2)),
+      release: async (which: number) => {
+        held[which]?.();
+        // Nothing to wait for: the point is that the doc doesn't change.
+        await wait();
+      },
+    };
+  };
+
+  describe.each([
+    ['one reader hears first', 0],
+    ['the other reader hears first', 1],
+  ])('whichever reader hears first: %s', (_, first) => {
+    it('an open doc never gets the replacement', async () => {
+      const { doc, replaced, textsThen } = await open();
+      const reads = holdReads();
+
+      await inAnotherTab(async (otherTab) => {
+        await replaceContent(otherTab, id, server);
+        await reads.bothHeld();
+        await reads.release(first);
+        expect(text(doc)).toBe('refused');
+        await reads.release(1 - first);
+
+        await heard(replaced);
+        expect(textsThen).toEqual(['refused']);
+        expect(text(doc)).toBe('refused');
+      });
+    });
+
+    it('nor does one that was still loading', async () => {
+      await inAnotherTab(async (otherTab) => {
+        const transaction = db.transaction.bind(db) as (...args: unknown[]) => Promise<unknown>;
+        let reads: ReturnType<typeof holdReads> | undefined;
+        vi.spyOn(db, 'transaction').mockImplementationOnce((async (...args: unknown[]) => {
+          const row = await transaction(...args);
+          await replaceContent(otherTab, id, server);
+          reads = holdReads();
+          return row;
+        }) as never);
+        const doc = new Y.Doc();
+        const handle = attachPersistence(db, doc, id);
+        const replaced = vi.fn();
+        handle.onReplaced(replaced);
+
+        await vi.waitFor(() => expect(reads).toBeDefined());
+        await reads?.bothHeld();
+        await reads?.release(first);
+        expect(text(doc)).toBe('');
+        await reads?.release(1 - first);
+
+        await expect(handle.whenSynced).rejects.toThrow('Content was replaced');
+        expect(replaced).toHaveBeenCalledTimes(1);
+        expect(text(doc)).toBe('');
+        expect(handle.replacement).toBe(0);
+      });
+    });
+  });
+
+  it('edits in another tab still arrive, before and after a replacement', async () => {
+    await inAnotherTab(async (otherTab) => {
+      const arrive = async (before: string) => {
+        const [here, there] = [await open(), await open(otherTab)];
+        for (const letter of ['c', 'b', 'a']) there.doc.getText('t').insert(0, letter);
+        await vi.waitFor(() => expect(text(here.doc)).toBe(`abc${before}`));
+        await there.handle.detach();
+        await here.handle.detach();
+      };
+      await arrive('refused');
+      await replaceContent(db, id, server);
+      await arrive('server');
+    });
+  });
+
+  it.each([
+    ['clearPersistence', () => clearPersistence(db, id)],
+    ['clearAllPersistence', () => clearAllPersistence(db)],
+  ])('%s leaves nothing of a replacement', async (_, clear) => {
+    await write(`${id}:comments`, 'comments');
+    await replaceContent(db, id, server);
+    await replaceContent(db, `${id}:comments`, server);
+    expect(await marker()).toBeDefined();
+
+    await clear();
+
+    expect(await updates().count()).toBe(0);
+    // And saving starts over.
+    await write(id, 'again');
+    expect(await read(id)).toBe('again');
+  });
+
+  it('reopened in the same tab at once, only the replacement shows', async () => {
+    const old = await open();
+
+    await replaceContent(db, id, server);
+    const reopened = await open();
+
+    expect(text(reopened.doc)).toBe('server');
+    await heard(old.replaced);
+    await old.handle.detach();
+    // Nothing to wait for: the point is that nothing changes.
+    await wait();
+    expect(text(reopened.doc)).toBe('server');
+    expect(reopened.replaced).not.toHaveBeenCalled();
+  });
+
+  it("a doc attached after a replacement isn't told of it", async () => {
+    await replaceContent(db, id, server);
+    const { doc, handle, replaced } = await open();
+
+    doc.getText('t').insert(0, 'new ');
+    await vi.waitFor(async () => expect(await updateRowsFor(id)).toBe(2));
+    // Nothing to wait for: the point is that it isn't called.
+    await wait();
+
+    expect(replaced).not.toHaveBeenCalled();
+    await handle.detach();
+    expect(await read(id)).toBe('new server');
+  });
+
+  describe('while a compression is halfway', () => {
+    /**
+     * Compresses in another tab, which has no document open, and runs `meanwhile` here once it
+     * has read the rows and before it merges them.
+     */
+    const compressDuring = async (otherTab: TestDatabase, meanwhile: () => Promise<void>) => {
+      const transaction = otherTab.transaction.bind(otherTab) as (...args: unknown[]) => unknown;
+      let calls = 0;
+      const spy = vi.spyOn(otherTab, 'transaction').mockImplementation(((...args: unknown[]) => {
+        calls += 1;
+        // The first notes that a compression runs; the second merges the document's rows.
+        return calls === 2 ? meanwhile().then(() => transaction(...args)) : transaction(...args);
+      }) as never);
+      try {
+        await compressYDocs(otherTab);
+      } finally {
+        spy.mockRestore();
+        expect(calls).toBeGreaterThanOrEqual(2);
+      }
+    };
+
+    const stale = /old rows/;
+
+    it('a replacement stays as it is, and later compressions work', async () => {
+      await write(id, 'also ');
+      expect(await updateRowsFor(id)).toBe(2);
+
+      await inAnotherTab(async (otherTab) => {
+        const compressing = compressDuring(otherTab, () => replaceContent(db, id, server));
+        await expect(compressing).rejects.toThrow(stale);
+
+        expect(await read(id)).toBe('server');
+        expect(await waitingContent(db)).toEqual([]);
+        expect(await contentStamp(db, id)).toEqual({ replacement: 1, lastOwn: 0 });
+
+        await write(id, 'new ');
+        expect(await updateRowsFor(id)).toBe(2);
+        await compressYDocs(otherTab);
+        expect(await updateRowsFor(id)).toBe(1);
+        expect(await read(id)).toBe('new server');
+      });
+    });
+
+    it('content saved again after a clear stays as it is', async () => {
+      await inAnotherTab(async (otherTab) => {
+        const compressing = compressDuring(otherTab, async () => {
+          await clearPersistence(db, id);
+          await saveContent(db, id, server);
+        });
+        await expect(compressing).rejects.toThrow(stale);
+
+        expect(await read(id)).toBe('server');
+        await compressYDocs(otherTab);
+        expect(await read(id)).toBe('server');
+      });
+    });
+
+    it('an edit saved meanwhile is kept', async () => {
+      await inAnotherTab(async (otherTab) => {
+        await compressDuring(otherTab, () => write(id, 'not '));
+
+        expect(await read(id)).toBe('not refused');
+        await compressYDocs(otherTab);
+        expect(await updateRowsFor(id)).toBe(1);
+        expect(await read(id)).toBe('not refused');
+      });
+    });
   });
 });

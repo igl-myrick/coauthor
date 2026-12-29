@@ -19,29 +19,12 @@ import {
 import { uuidv7 } from '@coauthor/shared';
 import { createLocalDatabase } from '@coauthor/sync';
 import { Editor } from '@tiptap/react';
-import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest';
-import { builtinEnvironments } from 'vitest/runtime';
+import { afterEach, expect, test, vi } from 'vitest';
 import { createContentManager } from '../content/content-manager';
 import { createOutdatedStore } from '../content/outdated-store';
+import { addDomToNode } from '../test/dom-in-node';
 
-// Editors need a DOM, but the test kit, the network and the storage need Node's own classes: so
-// a DOM whose globals are added to Node's, and replace none.
-let removeDom: () => unknown;
-beforeAll(async () => {
-  const ofNode = Object.getOwnPropertyDescriptors(globalThis);
-  const environment = await builtinEnvironments.jsdom.setup(globalThis, {});
-  removeDom = () => environment.teardown(globalThis);
-  for (const [name, property] of Object.entries(ofNode)) {
-    if (property.configurable === true) Object.defineProperty(globalThis, name, property);
-  }
-  // Which jsdom lacks, and the read-only caret wants.
-  globalThis.ResizeObserver = class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  };
-});
-afterAll(() => removeDom());
+addDomToNode();
 
 type User = { id: string; token: string };
 

@@ -5,7 +5,7 @@ import {
 } from '@hocuspocus/provider';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import * as Y from 'yjs';
-import { createAnswerReader } from './server-answer';
+import { createAnswerReader, hasAllOfServer } from './server-answer';
 
 const SYNC = 0;
 const AWARENESS = 1;
@@ -199,4 +199,50 @@ test('a truncated message gives nothing', () => {
   // Cut short before it was framed: the lengths add up, the update doesn't.
   expect(reader.read(step1(server))).toBeNull();
   expect(reader.read(received(frame(SYNC, STEP_2, update.slice(0, -3))))).toBeNull();
+});
+
+test('a doc has all of the server’s only with every insertion and deletion', () => {
+  const server = new Y.Doc();
+  server.getText('t').insert(0, 'one two three');
+  const doc = new Y.Doc();
+  Y.applyUpdate(doc, Y.encodeStateAsUpdate(server));
+  expect(hasAllOfServer(doc, Y.snapshot(server))).toBe(true);
+  // More is fine.
+  const ahead = new Y.Doc();
+  Y.applyUpdate(ahead, Y.encodeStateAsUpdate(doc));
+  ahead.getText('t').delete(0, 5);
+  ahead.getText('t').insert(0, 'more');
+  expect(hasAllOfServer(ahead, Y.snapshot(server))).toBe(true);
+
+  // Two deletions, of which the doc gets the second first.
+  server.getText('t').delete(0, 2);
+  const first = Y.encodeStateAsUpdate(server);
+  server.getText('t').delete(6, 2);
+  doc.getText('t').delete(8, 2);
+  expect(hasAllOfServer(doc, Y.snapshot(server))).toBe(false);
+  Y.applyUpdate(doc, first);
+  expect(hasAllOfServer(doc, Y.snapshot(server))).toBe(true);
+
+  server.getText('t').insert(0, 'new');
+  expect(hasAllOfServer(doc, Y.snapshot(server))).toBe(false);
+  expect(hasAllOfServer(new Y.Doc(), Y.snapshot(server))).toBe(false);
+});
+
+test('a deletion of text the server lacks itself is not missed', () => {
+  const writer = new Y.Doc();
+  writer.getText('t').insert(0, 'one two');
+  const deletion = Y.createDeleteSet();
+  writer.getText('t').delete(2, 5);
+  for (const [client, items] of Y.snapshot(writer).ds.clients) deletion.clients.set(client, items);
+  const doc = new Y.Doc();
+  // The server has three letters, the last deleted, and a deletion that goes on past them.
+  const three = new Y.Doc();
+  three.clientID = writer.clientID;
+  three.getText('t').insert(0, 'one');
+  Y.applyUpdate(doc, Y.encodeStateAsUpdate(three));
+  const onServer = Y.createSnapshot(deletion, new Map([[writer.clientID, 3]]));
+
+  expect(hasAllOfServer(doc, onServer)).toBe(false);
+  doc.getText('t').delete(2, 1);
+  expect(hasAllOfServer(doc, onServer)).toBe(true);
 });

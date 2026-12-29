@@ -4,7 +4,8 @@
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import type { EditorState } from '@tiptap/pm/state';
 import * as Y from 'yjs';
-import { lettersOf, MAX_ANCHOR_RUNS, type Anchor, type Thread } from './comment-threads';
+import { anchorOfRuns, appendRun } from './anchor-runs';
+import { lettersOf, type Anchor, type Thread } from './comment-threads';
 import { runsOfBlocks, type DocumentLetters } from './document-letters';
 import { countBefore, type LetterRun, type TracedLetters } from './text-moves';
 import { documentText, type DocumentText } from './text-recording';
@@ -54,17 +55,11 @@ export function anchorFor(state: EditorState, range: Range): Anchor | null {
       const from = Math.max(range.from, run.pos);
       const length = Math.min(range.to, run.pos + run.length) - from;
       if (length <= 0) continue;
-      const clock = run.clock + from - run.pos;
-      const last = runs.at(-1);
-      if (last?.client === run.client && last.clock + last.length === clock) last.length += length;
-      else runs.push({ client: run.client, clock, length });
+      appendRun(runs, { client: run.client, clock: run.clock + from - run.pos, length });
     }
   }
   if (runs.length === 0) return null;
-  const half = MAX_ANCHOR_RUNS / 2;
-  const kept =
-    runs.length <= MAX_ANCHOR_RUNS ? runs : [...runs.slice(0, half), ...runs.slice(-half)];
-  return kept.flatMap(({ client, clock, length }) => [client, clock, length]);
+  return anchorOfRuns(runs);
 }
 
 /** Where a thread is. Every device with the same content and comments gives the same answer. */

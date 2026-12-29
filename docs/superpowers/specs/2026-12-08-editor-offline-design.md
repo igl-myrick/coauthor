@@ -37,7 +37,7 @@ It replaces the placeholder component at `routes/_signed-in/documents.$documentI
 - **Remembering "outdated" across restarts** and the Update action (2.3b). 2.3a's lock lasts while the editor is open.
 - **The toolbar** (4.2), **presence and cursors** (4.1), **comments and the comments `Y.Doc`** (4.10).
 - **Share button and "⋯" menu** (2.4, 4.x).
-- **The trashed view and its banner** (4.8), **access lost** (5.3).
+- **The trashed view and its banner** (4.8), **access lost** (5.3a).
 - **Recording the open in Recent** (`recordOpened`, 4.7).
 
 ## Anti-goals

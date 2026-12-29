@@ -55,6 +55,7 @@ export default defineConfig({
         'sync-tabs.e2e.ts',
         'old-tabs.e2e.ts',
         'background-upload.e2e.ts',
+        'refused-edits.e2e.ts',
         'sign-out.e2e.ts',
       ],
     },

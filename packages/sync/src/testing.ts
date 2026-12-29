@@ -21,6 +21,7 @@ import type {
   DocumentRecord,
   DocumentUserStateRecord,
   OutboxEntry,
+  RefusedEdits,
   RejectedChange,
 } from './records';
 import type { SyncTransport } from './transport';
@@ -113,6 +114,24 @@ export function seedRejectedChange(
     payload: { id: documentId, patch: { title: 'Mine' } },
     reason: 'forbidden',
     changedAt: SEEDED_AT,
+    ...overrides,
+  });
+}
+
+/** Refused edits of the document's content, with a copy set aside. Returns their `id`. */
+export function seedRefusedEdits(
+  db: LocalDatabase,
+  documentId: Uuid,
+  overrides: Partial<Omit<RefusedEdits, 'documentId'>> = {},
+): Promise<Uuid> {
+  return db.refusedEdits.put({
+    id: uuidv7(),
+    documentId,
+    kind: 'content',
+    role: 'viewer',
+    refusedAt: SEEDED_AT,
+    copy: new Uint8Array([1, 2, 3]),
+    comments: 0,
     ...overrides,
   });
 }

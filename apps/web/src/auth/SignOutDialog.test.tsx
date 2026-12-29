@@ -9,8 +9,15 @@ const changed = (title: string): DocumentAtRisk => ({
   title,
   onlyHere: false,
   rejected: false,
+  setAside: false,
+  unsent: true,
 });
 const onlyHere = (title: string): DocumentAtRisk => ({ ...changed(title), onlyHere: true });
+const setAside = (title: string): DocumentAtRisk => ({
+  ...changed(title),
+  setAside: true,
+  unsent: false,
+});
 const gone = (): DocumentAtRisk => ({ ...changed(''), title: null });
 
 function open(documents: DocumentAtRisk[]) {
@@ -28,6 +35,25 @@ const itemsOf = (name: string) =>
 const ONLY_HERE = 'These documents are only on this device. Signing out deletes them for good:';
 const CHANGED =
   'Changes to these documents may not have uploaded. Signing out loses those changes:';
+
+const SET_ASIDE_ONE =
+  'You have unsaved changes set aside from this document. Signing out loses them:';
+const SET_ASIDE_MORE =
+  'You have unsaved changes set aside from these documents. Signing out loses them:';
+
+test('one document with changes set aside, listed on its own', () => {
+  open([setAside('Trip plan')]);
+  expect(itemsOf(SET_ASIDE_ONE)).toEqual(['Trip plan']);
+  expect(screen.getAllByRole('list')).toHaveLength(1);
+});
+
+test('several with changes set aside; one with unsent changes too is in both lists', () => {
+  open([setAside('Zebra'), { ...changed('apple'), setAside: true }]);
+  expect(itemsOf(SET_ASIDE_MORE)).toEqual(['apple', 'Zebra']);
+  expect(
+    itemsOf('Changes to this document may not have uploaded. Signing out loses those changes:'),
+  ).toEqual(['apple']);
+});
 
 test('one document that is only here', () => {
   open([onlyHere('Budget')]);
@@ -77,6 +103,29 @@ test('every part together, each list in order, all of it in the description', ()
   const description = document.getElementById(dialog.getAttribute('aria-describedby') ?? '');
   const text = description?.textContent ?? '';
   const order = ['Budget', 'apple', 'You left or deleted 1'].map((part) => text.indexOf(part));
+  expect(order).not.toContain(-1);
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+});
+
+test('all four parts at once, each title only in its own list', () => {
+  const { dialog } = open([
+    setAside('Trip plan'),
+    changed('Zebra'),
+    gone(),
+    onlyHere('Meeting notes'),
+    setAside('Recipes'),
+    changed('apple'),
+    gone(),
+    onlyHere('Budget'),
+  ]);
+  expect(itemsOf(ONLY_HERE)).toEqual(['Budget', 'Meeting notes']);
+  expect(itemsOf(CHANGED)).toEqual(['apple', 'Zebra']);
+  expect(itemsOf(SET_ASIDE_MORE)).toEqual(['Recipes', 'Trip plan']);
+  expect(screen.getAllByRole('list')).toHaveLength(3);
+  const description = document.getElementById(dialog.getAttribute('aria-describedby') ?? '');
+  const text = description?.textContent ?? '';
+  const intros = [ONLY_HERE, CHANGED, SET_ASIDE_MORE, 'You left or deleted 2 documents forever'];
+  const order = intros.map((intro) => text.indexOf(intro));
   expect(order).not.toContain(-1);
   expect(order).toEqual([...order].sort((a, b) => a - b));
 });

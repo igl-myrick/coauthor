@@ -28,12 +28,37 @@ const SYNC_STEP_2 = 1;
  * made here is integrated, unless an earlier one failed to save before the document was reopened;
  * its saved change then still counts as waiting (`waitingContent`).
  */
-function hasIntegrated(onServer: Y.Snapshot, doc: Y.Doc): boolean {
+export function hasIntegrated(onServer: Y.Snapshot, doc: Y.Doc): boolean {
   const local = Y.snapshot(doc);
   for (const [client, clock] of local.sv) {
     if ((onServer.sv.get(client) ?? 0) < clock) return false;
   }
   return Y.equalDeleteSets(onServer.ds, Y.mergeDeleteSets([onServer.ds, local.ds]));
+}
+
+/**
+ * Whether `doc` has everything the server has integrated. The reverse of `hasIntegrated`: a
+ * deletion the server holds as pending, of text it lacks itself, doesn't count.
+ */
+export function hasAllOfServer(doc: Y.Doc, onServer: Y.Snapshot): boolean {
+  const { sv, ds } = Y.snapshot(doc);
+  for (const [client, clock] of onServer.sv) {
+    if ((sv.get(client) ?? 0) < clock) return false;
+  }
+  for (const [client, deletions] of onServer.ds.clients) {
+    const reached = onServer.sv.get(client) ?? 0;
+    const own = ds.clients.get(client) ?? [];
+    // Both are sorted and joined up, so one entry of `own` holds all of a deletion, or none does.
+    let at = 0;
+    for (const { clock, len } of deletions) {
+      const end = Math.min(clock + len, reached);
+      if (clock >= end) break;
+      let entry = own[at];
+      while (entry !== undefined && entry.clock + entry.len < end) entry = own[++at];
+      if (entry === undefined || entry.clock > clock) return false;
+    }
+  }
+  return true;
 }
 
 /** Collects one connection's sync messages into the server's answers. */

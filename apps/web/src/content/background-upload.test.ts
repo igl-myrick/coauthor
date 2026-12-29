@@ -615,3 +615,13 @@ test('without Web Locks it is null and warns once', () => {
     'Uploading closed documents is off: Web Locks need a secure context (HTTPS or localhost).',
   );
 });
+
+test('comments a refused upload didn’t get to are tried in the next round', async () => {
+  const documentId = await waitingDocument();
+  await saveContent(db, `${documentId}:comments`, textDoc('a comment'));
+  const { times, nextRound } = await refusing(documentId, ['content']);
+  expect(times()).toBe(1);
+
+  await nextRound();
+  expect(times()).toBe(2);
+});

@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { CONTENT_FIELD } from '@coauthor/editor';
 import { uuidv7 } from '@coauthor/shared';
-import { clearPersistence } from '@coauthor/editor/persistence';
+import { clearPersistence, contentKey, replaceContent } from '@coauthor/editor/persistence';
 import type { LocalDatabase } from '@coauthor/sync';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as Y from 'yjs';
@@ -98,4 +98,27 @@ test("keeps a document's comments apart from its content, and clears them with i
   await cleared.loaded;
   expect(cleared.doc.getMap('threads').size).toBe(0);
   cleared.close();
+});
+
+test('tells its owner when its content is replaced', async () => {
+  const documentId = uuidv7();
+  const session = openContentSession(db, documentId);
+  await session.loaded;
+  expect(session.replacement).toBe(0);
+  const replaced = vi.fn();
+  const unsubscribed = vi.fn();
+  session.onReplaced(replaced);
+  session.onReplaced(unsubscribed)();
+
+  await replaceContent(db, contentKey(documentId, 'content'), new Y.Doc());
+
+  await vi.waitFor(() => {
+    expect(replaced).toHaveBeenCalledOnce();
+  });
+  expect(unsubscribed).not.toHaveBeenCalled();
+  session.close();
+  const reopened = openContentSession(db, documentId);
+  await reopened.loaded;
+  expect(reopened.replacement).toBe(1);
+  reopened.close();
 });

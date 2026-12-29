@@ -1,5 +1,6 @@
 import {
   anchorFor,
+  anchorIn,
   createThread,
   quoteOf,
   textRange,
@@ -27,10 +28,12 @@ export function draftFromSelection(state: EditorState): ThreadDraft | null {
 
 /**
  * Starts the thread, about the text named when the composer opened: if it was deleted meanwhile
- * the thread is detached, and what was written is kept. Its ID, or null if it was refused.
+ * the thread is detached, and what was written is kept. `state` is the open editor's now: the
+ * document may have been reset since (refused edits design, §4). Its ID, or null if it was refused.
  */
 export function postThread(
   comments: Y.Doc,
+  state: EditorState,
   draft: ThreadDraft,
   body: string,
   authorId: Uuid,
@@ -41,7 +44,7 @@ export function postThread(
     commentId: uuidv7(),
     authorId,
     body,
-    anchor: draft.anchor,
+    anchor: anchorIn(state, draft.anchor),
     quote: draft.quote,
   });
   return posted ? id : null;

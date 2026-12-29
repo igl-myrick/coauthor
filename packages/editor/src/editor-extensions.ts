@@ -6,6 +6,7 @@ import { CommentHighlights } from './comment-highlights';
 import { CommentTracking, type CommentTrackingOptions } from './comment-tracking';
 import { CONTENT_FIELD, contentExtensions } from './content-extensions';
 import { PresenceCursors, type PresenceCursorsOptions } from './presence-cursors';
+import { ReadOnlyContent } from './read-only-content';
 import { ReadOnlySelection } from './read-only-selection';
 import { SelectedLines } from './selected-lines';
 import { TextRecording } from './text-recording';
@@ -25,6 +26,7 @@ export function editorExtensions(
   const extensions: Extensions = [
     ...contentExtensions,
     Collaboration.configure({ document: doc, field: CONTENT_FIELD }),
+    ReadOnlyContent,
     ReadOnlySelection,
     BlockDirection,
     SelectedLines,

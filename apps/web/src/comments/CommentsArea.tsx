@@ -230,7 +230,7 @@ export const CommentsArea = memo(function CommentsArea({
             setComments({ focusComposer: focused });
           }}
           onSubmit={(body) => {
-            const id = postThread(comments, composer, body, userId);
+            const id = postThread(comments, editor.state, composer, body, userId);
             if (id === null) return false;
             // Where there is no margin, the panel stays open to show the new thread.
             setComments({

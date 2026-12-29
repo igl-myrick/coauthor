@@ -5,6 +5,7 @@
 import type {
   AccessGrantRow,
   CamelKeys,
+  DocumentKind,
   DocumentRow,
   DocumentUserStateRow,
   MutationOp,
@@ -74,6 +75,25 @@ export type RejectedChange = {
     changedAt: Timestamp;
   };
 }[RejectableOp];
+
+/** A role that can no longer write the content, or the comments. */
+export type LoweredRole = 'viewer' | 'commenter';
+
+/**
+ * Edits the server refused because the user's role was lowered (refused edits design), until the
+ * user saves, discards or dismisses them. Only on this device.
+ */
+export type RefusedEdits = {
+  id: Uuid;
+  documentId: Uuid;
+  kind: DocumentKind;
+  role: LoweredRole;
+  refusedAt: Timestamp;
+  /** An encoded copy (`encodeCopy`); null for comments, or when copying is off. */
+  copy: Uint8Array | null;
+  /** The user's own new comments that were lost. 0 for content. */
+  comments: number;
+};
 
 /**
  * Whether the server rejected this document's create, so it has never had it. A local

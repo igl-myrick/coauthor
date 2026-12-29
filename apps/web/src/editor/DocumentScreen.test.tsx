@@ -13,6 +13,7 @@ import { fakeContentManager } from '../test/fake-content';
 import { fakeSupabase } from '../test/fake-supabase';
 import { memoryStorage, testDatabase } from '../test/render-app';
 import { putDocument, putRejectedRename } from '../test/seed';
+import { replaceContent } from '@coauthor/editor/persistence';
 import { openContentSession } from './content-session';
 import { downloadHtml } from './download-html';
 import { DocumentScreen } from './DocumentScreen';
@@ -21,9 +22,17 @@ import { createPreferencesStore, PreferencesStoreContext } from '../preferences-
 import { createUiStore, type UiStore } from '../ui-store';
 import { useState } from 'react';
 import type { Editor } from '@tiptap/react';
-import { addReply, deleteComment, createThread, readThreads } from '@coauthor/editor/comments';
+import {
+  addReply,
+  deleteComment,
+  createThread,
+  placeThread,
+  readThreads,
+} from '@coauthor/editor/comments';
 import { within } from '@testing-library/react';
 
+// The session's status comes from the router, which these tests don't have.
+vi.mock('../auth/session-status', () => ({ useHasSession: () => true }));
 vi.mock('./download-html', () => ({ downloadHtml: vi.fn() }));
 
 let db: LocalDatabase;
@@ -602,6 +611,16 @@ describe('comments', () => {
     if (dom?.editor === undefined) throw new Error('no editor');
     return dom.editor;
   };
+  /** Someone else deletes the text, and that arrives. */
+  const arrivesDeleted = (content: Y.Doc, phrase: string) => {
+    const theirs = device();
+    Y.applyUpdate(theirs.content, Y.encodeStateAsUpdate(content), 'remote');
+    theirs.editor.commands.deleteRange(theirs.find(phrase));
+    act(() => {
+      Y.applyUpdate(content, Y.encodeStateAsUpdate(theirs.content), 'remote');
+    });
+    theirs.destroy();
+  };
   const commentsButton = () => screen.getByRole('button', { name: /^Comments, \d+ open$/ });
   const openPanel = () => {
     fireEvent.click(commentsButton());
@@ -1153,6 +1172,40 @@ describe('comments', () => {
       expect(card()?.contains(composer)).toBe(true);
     });
 
+    test('a comment being written stays when the content is replaced, and posts without refused text', async () => {
+      const { document, area, lease } = await openCommented('editor');
+      const server = new Y.Doc();
+      Y.applyUpdate(server, Y.encodeStateAsUpdate(lease.session.doc));
+      act(() => {
+        currentEditor().commands.insertContentAt(1, 'Refused ');
+        currentEditor().commands.setTextSelection({ from: 1, to: 8 });
+      });
+      fireEvent.keyDown(area, { key: 'm', code: 'KeyM', ctrlKey: true, altKey: true });
+      const before = await screen.findByRole('textbox', { name: 'Comment' });
+      fireEvent.change(before, { target: { value: 'Why refused?' } });
+
+      await replaceContent(db, document.id, server);
+      act(() => {
+        fake.replace(document.id);
+      });
+      await waitFor(() => {
+        const now = screen.getByRole('textbox', { name: document.title });
+        expect(now).not.toBe(area);
+        expect(now.textContent).toBe('Hello brave new world');
+      });
+      const composer = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Comment' });
+      expect(composer.value).toBe('Why refused?');
+      expect(screen.getByText('“Refused”')).toBeDefined();
+      fireEvent.keyDown(composer, { key: 'Enter', ctrlKey: true });
+      expect(await screen.findByText('Comment posted')).toBeDefined();
+
+      const comments = fake.manager.acquire(document.id, userId).comments.session.doc;
+      const thread = readThreads(comments).find(({ quote }) => quote === 'Refused');
+      expect(thread?.comments[0]?.body).toBe('Why refused?');
+      if (thread === undefined) throw new Error('no thread');
+      expect(placeThread(currentEditor().state, thread)).toEqual({ status: 'detached' });
+    });
+
     test('someone else’s new thread opens no card', async () => {
       const { lease } = await openCommented('commenter');
       act(() => {
@@ -1206,15 +1259,12 @@ describe('comments', () => {
     });
 
     test('a card whose text is deleted closes, without moving focus', async () => {
-      const { area } = await openCommented('commenter');
+      const { area, lease } = await openCommented('commenter');
       fireEvent.click(await highlightOn('brave new'));
       expect(card()).not.toBeNull();
       const elsewhere = screen.getByRole('button', { name: /^Comments,/ });
       elsewhere.focus();
-      act(() => {
-        const editor = currentEditor();
-        editor.commands.deleteRange({ from: 7, to: 16 });
-      });
+      arrivesDeleted(lease.session.doc, 'brave new');
       await waitFor(() => {
         expect(card()).toBeNull();
       });
@@ -1224,15 +1274,13 @@ describe('comments', () => {
     });
 
     test('a card someone else deletes the text of, with focus in it, leaves focus on the text', async () => {
-      await openCommented('commenter');
+      const { lease } = await openCommented('commenter');
       fireEvent.click(await highlightOn('brave new'));
       const reply = await screen.findByRole('button', { name: 'Reply…' });
       act(() => {
         reply.focus();
       });
-      act(() => {
-        currentEditor().commands.deleteRange({ from: 7, to: 16 });
-      });
+      arrivesDeleted(lease.session.doc, 'brave new');
       await waitFor(() => {
         expect(card()).toBeNull();
       });
@@ -1435,5 +1483,74 @@ describe('After an import', () => {
     renderScreen(document);
     await screen.findByRole('textbox', { name: 'Notes' });
     expect(screen.queryByText(/Some content wasn't imported/)).toBeNull();
+  });
+});
+
+describe('When the content is replaced', () => {
+  const replace = (document: DocumentRecord) => {
+    act(() => {
+      fake.replace(document.id);
+    });
+  };
+  /** Resolves once the editor shows the content again, in a new area. */
+  const reopened = (before: HTMLElement) =>
+    waitFor(() => {
+      const area = screen.getByRole('textbox', { name: 'Notes' });
+      expect(area).not.toBe(before);
+      expect(area.textContent).toBe('Body text');
+    });
+  const body = () => window.document.querySelector('.document-body');
+
+  test('focus that was in the text stays in the page', async () => {
+    const document = await putDocument(db);
+    const area = await openEditable(document);
+    act(() => {
+      area.focus();
+    });
+    expect(window.document.activeElement).toBe(area);
+
+    replace(document);
+    expect(window.document.activeElement).toBe(body());
+    await reopened(area);
+    expect(window.document.activeElement).toBe(body());
+  });
+
+  test('focus in the title stays there', async () => {
+    const document = await putDocument(db);
+    const area = await openEditable(document);
+    const title = screen.getByRole('textbox', { name: 'Title' });
+    act(() => {
+      title.focus();
+    });
+
+    replace(document);
+    expect(window.document.activeElement).toBe(title);
+    await reopened(area);
+    expect(window.document.activeElement).toBe(title);
+  });
+
+  test('focus on a banner stays there', async () => {
+    const document = await putDocument(db);
+    await putRejectedRename(db, document.id, 'Other');
+    const area = await openEditable(document);
+    const details = await screen.findByRole('button', { name: 'Details' });
+    act(() => {
+      details.focus();
+    });
+
+    replace(document);
+    await reopened(area);
+    expect(window.document.activeElement).toBe(details);
+  });
+
+  test('the toolbar and the server connection come back for the new content', async () => {
+    const document = await putDocument(db);
+    const area = await openEditable(document);
+
+    replace(document);
+    expect(screen.queryByRole('toolbar')).toBeNull();
+    await reopened(area);
+    expect(await screen.findByRole('toolbar')).toBeDefined();
+    expect(fake.onServerCalls).toEqual([document.id, document.id]);
   });
 });

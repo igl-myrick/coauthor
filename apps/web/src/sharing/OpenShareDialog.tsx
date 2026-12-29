@@ -53,6 +53,15 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
     async () => (await db.profiles.get(userId))?.email ?? null,
     [db],
   );
+  // A record without a copy is only a notice.
+  const setAside = useKeyedLiveQuery(
+    documentId,
+    async () =>
+      (await db.refusedEdits.where('documentId').equals(documentId).toArray()).some(
+        ({ copy }) => copy !== null,
+      ),
+    [db],
+  );
   const documentSynced = document == null ? undefined : document.syncState === 'synced';
   const list = {
     userId,
@@ -212,6 +221,12 @@ export function OpenShareDialog({ documentId }: { documentId: Uuid }) {
                 <p className="share-dialog-note" data-tone="danger">
                   Some of your changes may not have reached the server yet. If you leave now, they
                   may be lost.
+                </p>
+              )}
+              {setAside && (
+                <p className="share-dialog-note" data-tone="danger">
+                  You have changes set aside from this document. If you leave now, they will be
+                  lost.
                 </p>
               )}
             </>

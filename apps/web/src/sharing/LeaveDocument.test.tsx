@@ -12,6 +12,8 @@ let documentId: Uuid;
 
 const WARNING =
   'Some of your changes may not have reached the server yet. If you leave now, they may be lost.';
+const SET_ASIDE =
+  'You have changes set aside from this document. If you leave now, they will be lost.';
 const BODY =
   "You'll lose access to this document, and it will be removed from this device. The owner can share it with you again.";
 const SETTLED: ConnectionState = {
@@ -128,6 +130,51 @@ test('no warning for a viewer', async () => {
   await sharedAs('viewer');
   await openFromDocument({ kind: 'offline' });
   expect((await askToLeave()).textContent).not.toContain(WARNING);
+});
+
+/** A record of refused edits, with a kept copy unless `copy` is null. */
+async function refused(copy: Uint8Array | null) {
+  await db.refusedEdits.add({
+    id: uuidv7(),
+    documentId,
+    kind: 'content',
+    role: 'viewer',
+    refusedAt: new Date().toISOString(),
+    copy,
+    comments: 0,
+  });
+}
+
+test('warns anyone about a copy set aside, synced or not', async () => {
+  await sharedAs('viewer');
+  await refused(new Uint8Array([0, 0]));
+  await openFromDocument(SETTLED);
+  const confirmation = await askToLeave();
+  await waitFor(() => {
+    expect(confirmation.textContent).toContain(SET_ASIDE);
+  });
+  expect(confirmation.textContent).not.toContain(WARNING);
+});
+
+test.each([
+  ['a record without a copy', () => refused(null)],
+  ['no record', () => Promise.resolve()],
+])('no set-aside warning with %s', async (_, leave) => {
+  await sharedAs('viewer');
+  await refused(new Uint8Array([0, 0]));
+  await openFromDocument(SETTLED);
+  const confirmation = await askToLeave();
+  // The records are read apart from the dialog. The warning going shows that they were read again.
+  await waitFor(() => {
+    expect(confirmation.textContent).toContain(SET_ASIDE);
+  });
+  await db.transaction('rw', db.refusedEdits, async () => {
+    await db.refusedEdits.clear();
+    await leave();
+  });
+  await waitFor(() => {
+    expect(confirmation.textContent).not.toContain(SET_ASIDE);
+  });
 });
 
 test('confirming leaves and lands on All documents', async () => {

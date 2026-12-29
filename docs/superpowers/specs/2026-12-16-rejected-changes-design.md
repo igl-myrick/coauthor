@@ -23,8 +23,8 @@ After this task the user sees that a change wasn't saved, **which change** it wa
 ## Non-goals
 
 - Trying a rejected change again, other than a create. The user repeats it themselves if they still can.
-- Content edits the server refused, and saving a copy of them (5.3).
-- Telling a user that they lost access to a document (5.3). Its rejected changes go with it.
+- Content edits the server refused, and saving a copy of them (5.3). Built since, in this badge, banner and dialog: see the [refused edits design](2026-12-24-refused-edits-design.md), §5.
+- Telling a user that they lost access to a document (5.3a). Its rejected changes go with it.
 - The rail's sync status and its count of waiting changes (5.2), and toasts (5.5).
 - A list of every rejected change across documents.
 

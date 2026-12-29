@@ -55,6 +55,8 @@ The dialog names documents rather than counting changes (maintainer, 2026-12-24)
 
 Two cases with no row on the device don't count **(call, from planning)**: a document deleted forever before its create was ever sent, which simply disappears as the user wanted, and content without a row, which nobody can open.
 
+**Set-aside edits count too (added with 5.3, [refused edits design](2026-12-24-refused-edits-design.md), §3).** A document with a kept copy of refused edits is at risk (`setAside`; `unsent` says whether anything else is). Waiting can't help it, so it doesn't hold up the sign-out, and the dialog names it in a part of its own: "You have unsaved changes set aside from this document. Signing out loses them:". A notice without a copy doesn't count.
+
 Entries in `rejectedChanges` don't count **(call)**: the server already refused those changes, so signing out loses only the notice.
 
 **Reading it takes a fixed number of database requests** when nothing is waiting, however many documents are on the device (2026-12-24). In Playwright's WebKit on Windows every request, and every step of a cursor, takes about 15 ms, so reading row by row made the dialog take 6 seconds with 200 documents, and 18 once all had been opened there. Real Safari hasn't been measured. So tables are read whole and filtered in memory, and `waitingContent` looks closer only at documents that may have newer changes than their upload record. The document list reads the same way, since sign-out can queue behind it. Tests count the requests rather than the time.
@@ -111,19 +113,24 @@ The branch review (2026-12-24) found two: someone else typing kept an open docum
 >
 > - Trip plan
 >
+> **You have unsaved changes set aside from this document. Signing out loses them:**
+>
+> - Q4 plan
+>
 > You left or deleted 1 document forever, but that hasn't synced yet. If you sign out now, it may come back.
 >
 > [Cancel] [Sign out anyway]
 
-- One dialog with up to three parts, each shown only when it applies. Whole documents come first and in their own part, since losing one is worse than losing its latest changes (maintainer asked for this to be clearer, 2026-12-24).
+- One dialog with up to four parts, each shown only when it applies. Whole documents come first and in their own part, since losing one is worse than losing its latest changes (maintainer asked for this to be clearer, 2026-12-24).
 - The title is always "Sign out?" (maintainer, 2026-12-24, from the screenshots): the parts say what would be lost, and the button says "Sign out anyway".
 - The first part lists the documents with `onlyHere`: new ones that haven't synced, and ones whose create the server rejected.
 - The second says "may not have uploaded" because it can include documents in Trash that were never checked, and changes the server refused.
+- The third lists the documents with set-aside edits (added with 5.3). One that also has changes that may not have uploaded is in both lists.
 - Titles go through `displayTitle` and are sorted by title. In each part, after five the rest become "and 3 more" **(call)**.
-- Leaving or deleting forever removes the title from the device at once, so the third part is a count **(call)**. "May", because a document made and deleted offline might never have reached the server.
+- Leaving or deleting forever removes the title from the device at once, so the last part is a count **(call)**. "May", because a document made and deleted offline might never have reached the server.
 - Each part has a singular form, such as "This document is only on this device. Signing out deletes it for good:".
 
-**Another account signing in** on this device is still undone while the first account has documents at risk. The message counts documents and doesn't name them, since a different person may be reading **(call)**: "The other account wasn't signed in: 2 documents from the account already on this device may have changes that haven't uploaded. Sign out of that account first."
+**Another account signing in** on this device is still undone while the first account has documents at risk. The message counts documents and doesn't name them, since a different person may be reading **(call)**: "The other account wasn't signed in: 2 documents from the account already on this device may have unsaved changes. Sign out of that account first." (Reworded with 5.3, since set-aside edits count too.)
 
 ## Tests
 

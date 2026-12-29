@@ -1,20 +1,40 @@
 import 'fake-indexeddb/auto';
 import { uuidv7, type Uuid } from '@coauthor/shared';
-import { bindUser, createDocument, type LocalDatabase } from '@coauthor/sync';
+import {
+  bindUser,
+  createDocument,
+  saveSetAside,
+  type LocalDatabase,
+  type RefusedEdits,
+} from '@coauthor/sync';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useRef, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { installMatchMedia } from '../test/match-media';
+import { shortDateTime } from '../sharing/short-date';
+import { fakeSupabase } from '../test/fake-supabase';
 import { testDatabase } from '../test/render-app';
-import { putDocument, putRejectedChange, putRejectedRename } from '../test/seed';
+import {
+  copyHolding,
+  putDocument,
+  putRefusedEdits,
+  putRejectedChange,
+  putRejectedRename,
+} from '../test/seed';
+import * as Y from 'yjs';
 import { NotSavedDialog } from './NotSavedDialog';
+import { saveAsNewDocument } from './save-set-aside';
+
+vi.mock('./save-set-aside', { spy: true });
 
 let db: LocalDatabase;
 let userId: Uuid;
+let supabase: ReturnType<typeof fakeSupabase>;
 
 beforeEach(async () => {
   db = testDatabase();
   userId = uuidv7();
+  supabase = fakeSupabase();
   await bindUser(db, userId);
 });
 
@@ -26,8 +46,9 @@ afterEach(async () => {
 const announce = vi.fn();
 const onClose = vi.fn();
 const onDiscard = vi.fn();
+const onSaved = vi.fn();
 
-function Harness({ documentId }: { documentId: Uuid }) {
+function Harness({ documentId, hasSession }: { documentId: Uuid; hasSession: boolean }) {
   const [open, setOpen] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   return (
@@ -45,6 +66,8 @@ function Harness({ documentId }: { documentId: Uuid }) {
       {open && (
         <NotSavedDialog
           db={db}
+          supabase={supabase.client}
+          hasSession={hasSession}
           documentId={documentId}
           announce={announce}
           onClose={() => {
@@ -52,6 +75,7 @@ function Harness({ documentId }: { documentId: Uuid }) {
             setOpen(false);
           }}
           onDiscard={onDiscard}
+          onSaved={onSaved}
           fallbackFocus={() => heading.current}
         />
       )}
@@ -59,11 +83,12 @@ function Harness({ documentId }: { documentId: Uuid }) {
   );
 }
 
-async function open(documentId: Uuid): Promise<HTMLElement> {
+async function open(documentId: Uuid, { hasSession = true } = {}): Promise<HTMLElement> {
   announce.mockClear();
   onClose.mockClear();
   onDiscard.mockClear();
-  render(<Harness documentId={documentId} />);
+  onSaved.mockClear();
+  render(<Harness documentId={documentId} hasSession={hasSession} />);
   const opener = screen.getByRole('button', { name: 'Opener' });
   opener.focus();
   fireEvent.click(opener);
@@ -340,5 +365,391 @@ describe('a rejected create', () => {
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(screen.getByRole('dialog')).toBeTruthy();
     expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
+describe('refused edits', () => {
+  const REFUSED = "Couldn't save your offline changes to this document.";
+  const SAVE = 'Save as a new document';
+  const FAILED = "Couldn't save this. Check your connection and try again.";
+  const saving = vi.mocked(saveAsNewDocument);
+  let documentId: Uuid;
+
+  beforeEach(async () => {
+    saving.mockClear();
+    documentId = (await putDocument(db, { title: 'Q4 plan' })).id;
+    supabase.rpc.mockResolvedValue({ data: true, error: null } as never);
+  });
+
+  const keep = (text = 'mine', overrides: Partial<RefusedEdits> = {}) =>
+    putRefusedEdits(db, documentId, { copy: copyHolding(text), ...overrides });
+  /** The words of each line, without its buttons. */
+  const lines = () =>
+    screen
+      .getAllByRole('listitem')
+      .map((item) => [...item.querySelectorAll('p')].map((line) => line.textContent));
+  const buttons = (within_: HTMLElement) =>
+    within(within_)
+      .queryAllByRole('button')
+      .map((each) => each.getAttribute('aria-label') ?? each.textContent);
+  /** What `aria-describedby` makes a screen reader say. */
+  const describedBy = (element: HTMLElement) =>
+    (element.getAttribute('aria-describedby') ?? '')
+      .split(' ')
+      .map((id) => document.getElementById(id)?.textContent)
+      .join(' ');
+  const confirmation = () =>
+    screen.findByRole('alertdialog', { name: 'Discard your changes to "Q4 plan"?' });
+  /** Makes the server's answer wait until it is given. */
+  function holdAnswer() {
+    let answer: (result: { data: unknown; error: unknown }) => void = () => {};
+    supabase.rpc.mockImplementation((() => new Promise((resolve) => (answer = resolve))) as never);
+    return (data: unknown, error: unknown = null) => {
+      act(() => {
+        answer({ data, error });
+      });
+    };
+  }
+  const copies = () => db.documents.filter((row) => row.title.startsWith('Copy of')).toArray();
+
+  test('a kept copy has its own buttons and no Dismiss', async () => {
+    await keep();
+    const dialog = await open(documentId);
+
+    expect(screen.getByRole('dialog', { name: 'Changes not saved to "Q4 plan"' })).toBe(dialog);
+    expect(lines()).toEqual([[REFUSED, 'Your role was changed to viewer.']]);
+    expect(buttons(dialog)).toEqual(['Close', 'Discard', SAVE]);
+    expect(buttons(screen.getByRole('listitem'))).toEqual(['Discard', SAVE]);
+    expect(document.activeElement).toBe(button(SAVE));
+  });
+
+  test('with copying off there is only a notice', async () => {
+    await putRefusedEdits(db, documentId, { role: 'commenter' });
+    const dialog = await open(documentId);
+
+    expect(lines()).toEqual([
+      [
+        REFUSED,
+        "Your role was changed to commenter. The owner has turned off copying, so your changes can't be saved as a new document.",
+      ],
+    ]);
+    expect(buttons(dialog)).toEqual(['Close', 'Dismiss']);
+    fireEvent.click(button('Dismiss'));
+    await closed();
+    expect(await db.refusedEdits.count()).toBe(0);
+    expect(announce).toHaveBeenCalledExactlyOnceWith('Dismissed');
+    expect(document.activeElement).toBe(heading());
+  });
+
+  test.each([
+    [1, "Couldn't save 1 comment."],
+    [2, "Couldn't save 2 comments."],
+    [0, "Couldn't save your changes to comments."],
+  ])('comments: %i', async (comments, words) => {
+    await putRefusedEdits(db, documentId, { kind: 'comments', comments });
+    const dialog = await open(documentId);
+    expect(lines()).toEqual([[words, 'Your role was changed to viewer.']]);
+    expect(buttons(dialog)).toEqual(['Close', 'Dismiss']);
+  });
+
+  test('Dismiss clears the other lines and leaves the copy', async () => {
+    const { id } = await keep();
+    await putRefusedEdits(db, documentId, { kind: 'comments', comments: 2 });
+    await putRejectedRename(db, documentId, 'Final');
+    const dialog = await open(documentId);
+    expect(lines()).toHaveLength(3);
+    button('Dismiss').focus();
+    fireEvent.click(button('Dismiss'));
+
+    await waitFor(() => {
+      expect(lines()).toEqual([[REFUSED, 'Your role was changed to viewer.']]);
+    });
+    expect(await db.rejectedChanges.count()).toBe(0);
+    expect(await db.refusedEdits.toCollection().primaryKeys()).toEqual([id]);
+    expect(buttons(dialog)).toEqual(['Close', 'Discard', SAVE]);
+    expect(onClose).not.toHaveBeenCalled();
+    // The button went, so the dialog has focus.
+    await waitFor(() => {
+      expect(document.activeElement).toBe(dialog);
+    });
+    // Said inside the dialog: what is outside an open one isn't read.
+    expect((await within(dialog).findByText('Dismissed')).getAttribute('role')).toBe('status');
+  });
+
+  test("a notice that arrives meanwhile isn't dismissed", async () => {
+    await putRefusedEdits(db, documentId, { kind: 'comments', comments: 1 });
+    await open(documentId);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const remove = db.refusedEdits.bulkDelete.bind(db.refusedEdits);
+    vi.spyOn(db.refusedEdits, 'bulkDelete').mockImplementation(((keys: Uuid[]) =>
+      held.then(() => remove(keys))) as never);
+    fireEvent.click(button('Dismiss'));
+    await putRefusedEdits(db, documentId, { kind: 'comments', comments: 7 });
+    await screen.findByText("Couldn't save 7 comments.");
+    act(() => {
+      release();
+    });
+
+    await waitFor(() => {
+      expect(lines()).toHaveLength(1);
+    });
+    expect(lines()[0]![0]).toBe("Couldn't save 7 comments.");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  test('two copies each have their own', async () => {
+    await keep('older', { refusedAt: '2026-12-16T09:00:00.000Z' });
+    const newer = await keep('newer', { refusedAt: '2026-12-17T09:00:00.000Z', role: 'commenter' });
+    const dialog = await open(documentId);
+    const at = (iso: string) => shortDateTime(iso, new Date());
+    const [older, later] = [at('2026-12-16T09:00:00.000Z'), at('2026-12-17T09:00:00.000Z')];
+    expect(lines().map(([, why]) => why)).toEqual([
+      `Your role was changed to viewer. Set aside ${older}.`,
+      `Your role was changed to commenter. Set aside ${later}.`,
+    ]);
+    // Read out with each button, so that it says which copy it is for.
+    expect(
+      screen.getAllByRole('listitem').map((item) =>
+        within(item)
+          .getAllByRole('button')
+          .map((each) => describedBy(each)),
+      ),
+    ).toEqual(
+      lines().map(([what, why]) => {
+        const about = `${what} ${why}`;
+        return [about, about];
+      }),
+    );
+    const [first] = screen.getAllByRole('listitem');
+    fireEvent.click(within(first!).getByRole('button', { name: 'Discard' }));
+    fireEvent.click(within(await confirmation()).getByRole('button', { name: 'Discard' }));
+
+    await waitFor(() => {
+      // Alone, it needs no date.
+      expect(lines()).toEqual([[REFUSED, 'Your role was changed to commenter.']]);
+    });
+    expect(await db.refusedEdits.toCollection().primaryKeys()).toEqual([newer.id]);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(await within(dialog).findByText('Discarded')).toBeTruthy();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(dialog);
+    });
+  });
+
+  test('a document without a title', async () => {
+    await db.documents.update(documentId, { title: '' });
+    await keep();
+    await open(documentId);
+    expect(
+      screen.getByRole('dialog', { name: 'Changes not saved to "Untitled document"' }),
+    ).toBeTruthy();
+    fireEvent.click(button('Discard'));
+    expect(
+      await screen.findByRole('alertdialog', {
+        name: 'Discard your changes to "Untitled document"?',
+      }),
+    ).toBeTruthy();
+  });
+
+  test('saving asks the server first, then opens the new document', async () => {
+    await keep();
+    const answer = holdAnswer();
+    await open(documentId);
+    fireEvent.click(button(SAVE));
+    await waitFor(() => {
+      expect(supabase.rpc).toHaveBeenCalledExactlyOnceWith('authorize_copy', {
+        p_source_id: documentId,
+      });
+    });
+    expect(await copies()).toEqual([]);
+    expect(button(SAVE).getAttribute('aria-disabled')).toBe('true');
+    expect(button('Discard').getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(button('Discard'));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+
+    answer(true);
+    await closed();
+    const [copy] = await copies();
+    expect(copy?.title).toBe('Copy of Q4 plan');
+    await waitFor(() => {
+      expect(onSaved).toHaveBeenCalledExactlyOnceWith(copy?.id);
+    });
+    expect(await db.refusedEdits.count()).toBe(0);
+  });
+
+  test('pressed twice, it makes one document', async () => {
+    await keep();
+    await open(documentId);
+    fireEvent.click(button(SAVE));
+    fireEvent.click(button(SAVE));
+
+    await waitFor(() => {
+      expect(onSaved).toHaveBeenCalledOnce();
+    });
+    expect(supabase.rpc).toHaveBeenCalledOnce();
+    expect(await copies()).toHaveLength(1);
+  });
+
+  test('it opens the new document though the dialog saw the copy go first', async () => {
+    await keep();
+    let finish = () => {};
+    const held = new Promise<void>((resolve) => (finish = resolve));
+    saving.mockImplementationOnce(async ({ edits }) => {
+      const id = await saveSetAside(db, edits.id, {
+        title: 'Copy of Q4 plan',
+        content: new Y.Doc(),
+      });
+      await held;
+      return id;
+    });
+    await open(documentId);
+    fireEvent.click(button(SAVE));
+    await closed();
+    expect(onSaved).not.toHaveBeenCalled();
+    act(() => {
+      finish();
+    });
+    await waitFor(() => {
+      expect(onSaved).toHaveBeenCalledOnce();
+    });
+  });
+
+  test('closed meanwhile, it still saves but opens nothing', async () => {
+    await keep();
+    const answer = holdAnswer();
+    await open(documentId);
+    fireEvent.click(button(SAVE));
+    await waitFor(() => {
+      expect(supabase.rpc).toHaveBeenCalled();
+    });
+    fireEvent.click(button('Close'));
+    await closed();
+    answer(true);
+
+    // What it would open the document after.
+    await act(async () => {
+      expect(await saving.mock.results[0]!.value).toEqual(expect.any(String));
+    });
+    expect(await copies()).toHaveLength(1);
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  test('saved in another tab meanwhile, it closes without opening anything', async () => {
+    const { id } = await keep();
+    const answer = holdAnswer();
+    await open(documentId);
+    fireEvent.click(button(SAVE));
+    await waitFor(() => {
+      expect(supabase.rpc).toHaveBeenCalled();
+    });
+    await act(async () => {
+      await db.refusedEdits.delete(id);
+    });
+    await closed();
+    answer(true);
+    await act(async () => {
+      expect(await saving.mock.results[0]!.value).toBeNull();
+    });
+    expect(await copies()).toEqual([]);
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['offline', false, true, 'You need to be online to save this'],
+    ['signed out', true, false, 'Sign in again to save this'],
+  ])('%s, saving is disabled and says why', async (_, online, hasSession, hint) => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(online);
+    await keep();
+    await open(documentId, { hasSession });
+    const save = button(SAVE);
+    expect(save.getAttribute('aria-disabled')).toBe('true');
+    const about = `${REFUSED} Your role was changed to viewer.`;
+    expect(describedBy(save)).toBe(`${about} ${hint}`);
+    expect(describedBy(button('Discard'))).toBe(about);
+    fireEvent.click(save);
+    expect(supabase.rpc).not.toHaveBeenCalled();
+    // Discarding needs no server.
+    expect(button('Discard').getAttribute('aria-disabled')).not.toBe('true');
+  });
+
+  test('online and signed in, there is no hint', async () => {
+    await keep();
+    await open(documentId);
+    expect(button(SAVE).getAttribute('aria-disabled')).not.toBe('true');
+    expect(describedBy(button(SAVE))).toBe(`${REFUSED} Your role was changed to viewer.`);
+  });
+
+  test.each([
+    ['refused', { data: false, error: null }, 'The owner has turned off copying'],
+    ['failed', { data: null, error: new Error('Failed to fetch') }, FAILED],
+  ])('%s, it says so and keeps the copy', async (_, answer, words) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await keep();
+    supabase.rpc.mockResolvedValueOnce(answer as never);
+    await open(documentId);
+    fireEvent.click(button(SAVE));
+
+    expect((await screen.findByRole('alert')).textContent).toBe(words);
+    expect(await db.refusedEdits.count()).toBe(1);
+    expect(await copies()).toEqual([]);
+    expect(onSaved).not.toHaveBeenCalled();
+
+    // It can be tried again.
+    fireEvent.click(button(SAVE));
+    expect(screen.queryByRole('alert')).toBeNull();
+    await waitFor(() => {
+      expect(onSaved).toHaveBeenCalledOnce();
+    });
+  });
+
+  test('Discard asks first', async () => {
+    await keep();
+    await open(documentId);
+    button('Discard').focus();
+    fireEvent.click(button('Discard'));
+    const asked = await confirmation();
+    expect(asked.textContent).toContain("This can't be undone.");
+    fireEvent.click(within(asked).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(document.activeElement).toBe(button('Discard'));
+    expect(await db.refusedEdits.count()).toBe(1);
+
+    fireEvent.click(button('Discard'));
+    fireEvent.click(within(await confirmation()).getByRole('button', { name: 'Discard' }));
+    await closed();
+    expect(await db.refusedEdits.count()).toBe(0);
+    expect(announce).toHaveBeenCalledExactlyOnceWith('Discarded');
+    expect(onDiscard).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(heading());
+  });
+
+  test('a failed discard says so', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await keep();
+    await open(documentId);
+    vi.spyOn(db.refusedEdits, 'bulkDelete').mockRejectedValueOnce(new Error('full'));
+    fireEvent.click(button('Discard'));
+    fireEvent.click(within(await confirmation()).getByRole('button', { name: 'Discard' }));
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      "Couldn't discard this. Try again.",
+    );
+    expect(announce).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  test('the confirmation goes when another tab discards the copy', async () => {
+    const { id } = await keep();
+    await open(documentId);
+    button('Discard').focus();
+    fireEvent.click(button('Discard'));
+    await confirmation();
+    await act(async () => {
+      await db.refusedEdits.delete(id);
+    });
+    await closed();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(announce).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(heading());
   });
 });
