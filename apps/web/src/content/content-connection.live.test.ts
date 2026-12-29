@@ -445,22 +445,48 @@ test('trash while open is refused as trashed', async () => {
   });
 });
 
-test('an unknown server close retries as unavailable', async () => {
+test('after a server restart it resumes with the socket, without a retry delay', async () => {
   const port = await startServer();
   const documentId = await seedDocument(owner.id);
-  const { connection } = connect(socketTo(port), documentId, tokenOf(owner), {
-    retryDelays: [50],
+  // Only the socket's own reconnect can bring it back within the test.
+  const { connection, doc } = connect(socketTo(port), documentId, tokenOf(owner), {
+    retryDelays: [60_000],
   });
   connection.start();
   await until(connection, isSynced);
   const states = recordStates(connection);
 
-  const served = current!.hocuspocus.documents.get(`doc:${documentId}`)!.getConnections();
-  expect(served).toHaveLength(1);
-  served[0]!.close({ code: 1000, reason: 'Server closed the connection' });
-  await vi.waitFor(() => expect(states.map((s) => s.kind)).toContain('unavailable'));
+  // The first cleanup stops the server.
+  await cleanups.shift()?.();
+  await until(connection, (s) => s.kind === 'offline');
+  doc.getText('t').insert(0, 'while it was down');
+  await startServer(serverDatabaseUrl, port);
+
   await until(connection, isSynced);
+  expect(states.map((s) => s.kind)).not.toContain('unavailable');
+  await expectOnServer(port, documentId, 'while it was down');
 });
+
+// Hocuspocus says "Reset Connection" when handling a message throws: reconnecting at once could loop.
+test.each(['Server closed the connection', 'Reset Connection'])(
+  'an unknown server close retries as unavailable: %s',
+  async (reason) => {
+    const port = await startServer();
+    const documentId = await seedDocument(owner.id);
+    const { connection } = connect(socketTo(port), documentId, tokenOf(owner), {
+      retryDelays: [50],
+    });
+    connection.start();
+    await until(connection, isSynced);
+    const states = recordStates(connection);
+
+    const served = current!.hocuspocus.documents.get(`doc:${documentId}`)!.getConnections();
+    expect(served).toHaveLength(1);
+    served[0]!.close({ code: 1000, reason });
+    await vi.waitFor(() => expect(states.map((s) => s.kind)).toContain('unavailable'));
+    await until(connection, isSynced);
+  },
+);
 
 /** Makes the server take `delay` ms over each sync message it is sent, so what is on its way shows. */
 function slowServer(delay: number): void {
