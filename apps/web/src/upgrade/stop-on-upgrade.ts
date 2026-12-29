@@ -28,7 +28,7 @@ export function stopOnUpgrade(
     void syncWorker?.stop();
     // Before the documents close, so it starts no upload as their holds end.
     void backgroundUpload?.stop();
-    // First, so a refreshed token can't resume the documents.
+    // Before the documents close, so a refreshed token can't resume them.
     contentAuth.stop();
     contentAuth.content.closeAll();
   });

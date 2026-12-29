@@ -17,7 +17,7 @@ import { judge, syncStatus, type SyncStatus } from './sync-rules';
 export type SyncStatusSource = {
   /** Called when the snapshot changes, and only then; returns the unsubscribe function. */
   subscribe: (listener: () => void) => () => void;
-  /** The same object until something in it changes. */
+  /** The same object until something in it changes. `counted` alone is, too. */
   getSnapshot: () => SyncStatus;
 };
 
@@ -119,9 +119,10 @@ export function createSyncStatus({
   }
 
   function update(): void {
-    const next = work();
-    if (isSame(next, snapshot)) return;
-    snapshot = next;
+    const { kind, counted } = work();
+    const sameCounted = isSame(counted, snapshot.counted);
+    if (kind === snapshot.kind && sameCounted) return;
+    snapshot = { kind, counted: sameCounted ? snapshot.counted : counted };
     for (const listener of [...listeners]) listener();
   }
 
@@ -188,10 +189,6 @@ export function createSyncStatus({
   };
 }
 
-function isSame(a: SyncStatus, b: SyncStatus): boolean {
-  return (
-    a.kind === b.kind &&
-    a.counted.size === b.counted.size &&
-    [...a.counted].every((documentId) => b.counted.has(documentId))
-  );
+function isSame(a: ReadonlySet<Uuid>, b: ReadonlySet<Uuid>): boolean {
+  return a.size === b.size && [...a].every((documentId) => b.has(documentId));
 }

@@ -287,6 +287,30 @@ test('a failed save is noticed without a database change', async () => {
   await becomes('syncing');
 });
 
+test('a failed save stops counting once its document closes', async () => {
+  const { becomes } = await start({ stuckMs: 60_000 });
+  const lease = content.manager.acquire(documentId, userId);
+  content.setUnsaved([documentId]);
+  await becomes('syncing');
+
+  // The edit goes with it: nothing is left to sync.
+  lease.release();
+
+  await becomes('synced');
+});
+
+test('the counted documents stay the same object when only the kind changes', async () => {
+  const { status, kind, becomes } = await start();
+  await renameDocument(db, documentId, 'New');
+  await becomes('waiting');
+  const { counted } = status.getSnapshot();
+
+  worker.set('failing');
+
+  expect(kind()).toBe('unreachable');
+  expect(status.getSnapshot().counted).toBe(counted);
+});
+
 test('the session, and how syncing goes, show at once', async () => {
   const { kind } = await start();
 
@@ -434,6 +458,18 @@ test('after stop, nothing is read', async () => {
 
   expect(reads()).toBe(before);
   expect(kinds).toEqual([]);
+});
+
+test('after stop, a waiting document no longer becomes stuck', async () => {
+  const { status, kinds, becomes } = await start({ stuckMs: 200 });
+  await renameDocument(db, documentId, 'New');
+  await becomes('syncing');
+
+  status.stop();
+  // As above: well past the time it would have been stuck.
+  await new Promise((resolve) => setTimeout(resolve, 400));
+
+  expect(kinds).toEqual(['syncing']);
 });
 
 test('stopOnUpgrade stops the status', async () => {
