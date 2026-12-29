@@ -65,7 +65,7 @@ Merging 20,000 paragraphs (1.9 MB) took 72 ms and encoding them 18 ms, during wh
 ## Limits
 
 - During the overlap, each side sees the other's edits only once the other server has saved and their own server saves after that.
-- A save that fails isn't tried again until the next edit, as before 5.14. If the last person leaves before then, the edit is gone from the server until they open the document again. If nobody is connected any more, the document stays in memory and the server can't finish shutting down until the host ends it. Left for a task of its own.
+- A save that fails isn't tried again until the next edit, as before 5.14. If the last person leaves before then, the edit is gone from the server until they open the document again. If nobody is connected any more, the document stays in memory and the server can't finish shutting down until the host ends it. Left for task 5.15.
 - The 30 seconds count only while Postgres waits for the server. One that freezes while it is being sent a large stored state keeps its lock until the network gives up.
 - The release that ships this still has the risk once, because the old server saves without the lock or the merge.
 
