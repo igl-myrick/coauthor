@@ -23,6 +23,7 @@ async function renderList(list: ListName, items: DocumentListItem[] | undefined,
         query={query}
         onAction={vi.fn()}
         onNotSaved={vi.fn()}
+        waiting={new Set()}
       />
     ),
   });
