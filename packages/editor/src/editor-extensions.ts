@@ -10,6 +10,7 @@ import { ReadOnlyContent } from './read-only-content';
 import { ReadOnlySelection } from './read-only-selection';
 import { SelectedLines } from './selected-lines';
 import { TextRecording } from './text-recording';
+import { UndoLastBlock } from './undo-last-block';
 
 /**
  * The extensions an editor uses: the content schema bound to `doc`'s content fragment. The
@@ -26,6 +27,7 @@ export function editorExtensions(
   const extensions: Extensions = [
     ...contentExtensions,
     Collaboration.configure({ document: doc, field: CONTENT_FIELD }),
+    UndoLastBlock,
     ReadOnlyContent,
     ReadOnlySelection,
     BlockDirection,
