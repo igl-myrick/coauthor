@@ -2,6 +2,7 @@ import { CONTENT_FIELD } from '@coauthor/editor';
 import { threadPlacements } from '@coauthor/editor/comments';
 import type { Editor } from '@tiptap/react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useCallback, useState } from 'react';
 import { expect, test, vi } from 'vitest';
 import * as Y from 'yjs';
 import { device, type Device } from '@coauthor/editor/testing';
@@ -206,6 +207,35 @@ test('unknown content on load also locks and stays locked', async () => {
 
   rerender(<ContentEditor doc={doc} editable label={LABEL} onContentError={onContentError} />);
   expect(textbox().getAttribute('contenteditable')).toBe('false');
+});
+
+// The document's screen keeps the report in its own state, which React won't have changed while the
+// editor renders.
+test('unknown content on load is reported once the editor has rendered', async () => {
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const doc = docWithParagraph('Hello');
+  Y.applyUpdate(doc, unknownNodeUpdate(doc));
+  function Screen() {
+    const [failed, setFailed] = useState(false);
+    const report = useCallback(() => {
+      setFailed(true);
+    }, []);
+    return (
+      <>
+        <p>{failed ? 'unreadable' : 'readable'}</p>
+        <ContentEditor doc={doc} editable label={LABEL} onContentError={report} />
+      </>
+    );
+  }
+
+  render(<Screen />);
+
+  // Read-only from the first moment, whenever the report comes.
+  expect(screen.getByRole('textbox').getAttribute('contenteditable')).toBe('false');
+  expect(await screen.findByText('unreadable')).toBeDefined();
+  expect(screen.getByRole('textbox').getAttribute('contenteditable')).toBe('false');
+  expect(errors).not.toHaveBeenCalled();
+  errors.mockRestore();
 });
 
 test('the undo shortcut is the Yjs one', async () => {

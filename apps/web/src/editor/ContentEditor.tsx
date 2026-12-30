@@ -68,7 +68,7 @@ export function ContentEditor({
   draft?: Draft | null;
 }) {
   const [locked, setLocked] = useState(false);
-  // The latest callback, for the editor's handler, which is created once per doc.
+  // The latest callback: a new one alone is no reason to report again.
   const onContentErrorRef = useRef(onContentError);
   useEffect(() => {
     onContentErrorRef.current = onContentError;
@@ -95,7 +95,6 @@ export function ContentEditor({
       onContentError: ({ editor: failed }) => {
         failed.setEditable(false);
         setLocked(true);
-        onContentErrorRef.current();
       },
       editorProps: {
         attributes: { role: 'textbox', 'aria-multiline': 'true', 'aria-label': label },
@@ -103,6 +102,12 @@ export function ContentEditor({
     },
     [doc, presence, ownUserId, comments],
   );
+
+  // Not from the handler above: with unreadable content it runs while this renders, when React
+  // doesn't allow changing the screen's state.
+  useEffect(() => {
+    if (locked) onContentErrorRef.current();
+  }, [locked]);
 
   // A profile arrived or changed: the carets' names and colors follow.
   useEffect(() => {
