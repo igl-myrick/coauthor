@@ -2,6 +2,12 @@ import 'fake-indexeddb/auto';
 import { CONTENT_FIELD, CONTENT_SCHEMA_VERSION } from '@coauthor/editor';
 import { uuidv7, type Role, type Uuid } from '@coauthor/shared';
 import { bindUser, type DocumentRecord, type LocalDatabase } from '@coauthor/sync';
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterContextProvider,
+} from '@tanstack/react-router';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import * as Y from 'yjs';
@@ -31,7 +37,7 @@ import {
 } from '@coauthor/editor/comments';
 import { within } from '@testing-library/react';
 
-// The session's status comes from the router, which these tests don't have.
+// The session's status comes from the app's routes, which these tests don't have.
 vi.mock('../auth/session-status', () => ({ useHasSession: () => true }));
 vi.mock('./download-html', () => ({ downloadHtml: vi.fn() }));
 
@@ -119,12 +125,19 @@ function renderScreen(
   preferences.getState().setShowAllThreads(showAll);
   selections = [];
   selectionLags = false;
+  // Only the context, which renders at once: `RouterProvider` would render the matched route.
+  const router = createRouter({
+    routeTree: createRootRoute(),
+    history: createMemoryHistory(),
+  });
   const ui = (nextRole: Role | null) => (
-    <PreferencesStoreContext value={preferences}>
-      <UiStoreProvider store={store}>
-        <Selecting document={document} role={nextRole} initial={selected} />
-      </UiStoreProvider>
-    </PreferencesStoreContext>
+    <RouterContextProvider router={router}>
+      <PreferencesStoreContext value={preferences}>
+        <UiStoreProvider store={store}>
+          <Selecting document={document} role={nextRole} initial={selected} />
+        </UiStoreProvider>
+      </PreferencesStoreContext>
+    </RouterContextProvider>
   );
   const view = render(ui(role));
   return { ...view, setRole: (next: Role | null) => view.rerender(ui(next)) };
