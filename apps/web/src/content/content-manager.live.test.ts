@@ -10,7 +10,6 @@ import {
 } from '@coauthor/editor/persistence';
 import { createCollabServer, type CollabServer } from '@coauthor/server';
 import {
-  adminSql,
   createSignedInUser,
   seedDocument,
   revokeGrant,
@@ -108,6 +107,11 @@ type Watched = {
   holdBack(documentName: string): () => void;
   /** Admits nobody to `documentName` until the result is called. */
   holdAdmission(documentName: string): () => void;
+  /**
+   * Refuses everyone, as the server does when it can't check their access, until the result is
+   * called. Only this server: others share the database.
+   */
+  refuseAll(): () => void;
   /** Closes every connection to `documentName`, and to nothing else. */
   closeConnections(documentName: string): void;
   stop(): Promise<void>;
@@ -162,6 +166,18 @@ async function startServer(port = 0): Promise<Watched> {
       });
       return () => {
         letIn();
+      };
+    },
+    refuseAll: () => {
+      let refusing = true;
+      server.hocuspocus.configuration.extensions.push({
+        onAuthenticate: () =>
+          refusing
+            ? Promise.reject(Object.assign(new Error(), { reason: 'unavailable' }))
+            : Promise.resolve(),
+      });
+      return () => {
+        refusing = false;
       };
     },
     closeConnections: (documentName) => {
@@ -729,21 +745,14 @@ test('presence returns after an unavailable retry', async () => {
   const server = await startServer();
   const { a, b } = await twoPresent(server.port);
 
-  vi.spyOn(console, 'error').mockImplementation(() => {});
-  const restore = () =>
-    adminSql`grant execute on function public.collab_access(uuid, uuid) to collab_server`;
-  await adminSql`revoke execute on function public.collab_access(uuid, uuid) from collab_server`;
-  try {
-    for (const socket of server.openSockets) socket.destroy();
-    await until(a, (state) => state.kind === 'unavailable');
-    await restore();
-    await until(a, isSynced);
-    await until(b, isSynced);
-    await seesPresence(b, owner.id);
-    await seesPresence(a, other.id);
-  } finally {
-    await restore();
-  }
+  const admitAgain = server.refuseAll();
+  for (const socket of server.openSockets) socket.destroy();
+  await until(a, (state) => state.kind === 'unavailable');
+  admitAgain();
+  await until(a, isSynced);
+  await until(b, isSynced);
+  await seesPresence(b, owner.id);
+  await seesPresence(a, other.id);
 });
 
 test('presence returns after a socket drop', async () => {
