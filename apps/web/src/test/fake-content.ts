@@ -44,6 +44,12 @@ export function fakeContentManager(db: LocalDatabase): {
   const calls: string[] = [];
   let unsaved: Uuid[] = [];
   const unsavedListeners = new Set<() => void>();
+  const openListeners = new Set<() => void>();
+  const releasedListeners = new Set<() => void>();
+
+  function notifyOpen(): void {
+    for (const listener of openListeners) listener();
+  }
 
   function close(documentId: Uuid, entry: Entry): void {
     entries.delete(documentId);
@@ -52,6 +58,12 @@ export function fakeContentManager(db: LocalDatabase): {
     entry.presence.destroy();
     entry.comments.close();
     entry.session.close();
+    notifyOpen();
+    // As the real manager: edits that weren't saved go with it.
+    if (unsaved.includes(documentId)) {
+      unsaved = unsaved.filter((each) => each !== documentId);
+      for (const listener of unsavedListeners) listener();
+    }
   }
 
   const manager: ContentManager = {
@@ -80,6 +92,7 @@ export function fakeContentManager(db: LocalDatabase): {
       }
       const held = entry;
       held.leases += 1;
+      if (held.leases === 1) notifyOpen();
       let released = false;
       return {
         session: held.session,
@@ -112,7 +125,10 @@ export function fakeContentManager(db: LocalDatabase): {
           calls.push(`release:${documentId}`);
           held.leases -= 1;
           // As the real manager with nothing left to send: the last release closes it.
-          if (held.leases === 0 && entries.get(documentId) === held) close(documentId, held);
+          if (held.leases === 0 && entries.get(documentId) === held) {
+            close(documentId, held);
+            for (const listener of releasedListeners) listener();
+          }
         },
       };
     },
@@ -167,6 +183,25 @@ export function fakeContentManager(db: LocalDatabase): {
         unsavedListeners.delete(listener);
       };
     },
+    // Every entry here has a lease: the last release closes it.
+    openDocuments: () =>
+      [...entries].map(([documentId, { state, commentsState }]) => ({
+        documentId,
+        content: state,
+        comments: commentsState ?? state,
+      })),
+    onReleased(listener) {
+      releasedListeners.add(listener);
+      return () => {
+        releasedListeners.delete(listener);
+      };
+    },
+    onOpenChange(listener) {
+      openListeners.add(listener);
+      return () => {
+        openListeners.delete(listener);
+      };
+    },
   };
 
   return {
@@ -176,12 +211,14 @@ export function fakeContentManager(db: LocalDatabase): {
       if (entry === undefined) throw new Error(`${documentId} is not held`);
       entry.state = state;
       for (const listener of entry.listeners) listener();
+      notifyOpen();
     },
     setCommentsState(documentId, state) {
       const entry = entries.get(documentId);
       if (entry === undefined) throw new Error(`${documentId} is not held`);
       entry.commentsState = state;
       for (const listener of entry.listeners) listener();
+      notifyOpen();
     },
     replace(documentId) {
       const entry = entries.get(documentId);

@@ -14,17 +14,21 @@ export function stopOnUpgrade(
     syncWorker,
     backgroundUpload,
     contentAuth,
+    syncStatus,
   }: {
     syncWorker: Pick<SyncWorker, 'stop'> | null;
     backgroundUpload: Pick<BackgroundUpload, 'stop'> | null;
     contentAuth: { stop(): void; readonly content: Pick<ContentManager, 'closeAll'> };
+    syncStatus: { stop(): void };
   },
 ): void {
   db.onUpgradedElsewhere(() => {
+    // Before the rest, whose stopping it would tell of.
+    syncStatus.stop();
     void syncWorker?.stop();
     // Before the documents close, so it starts no upload as their holds end.
     void backgroundUpload?.stop();
-    // First, so a refreshed token can't resume the documents.
+    // Before the documents close, so a refreshed token can't resume them.
     contentAuth.stop();
     contentAuth.content.closeAll();
   });

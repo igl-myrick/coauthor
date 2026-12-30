@@ -28,6 +28,8 @@ export {
   type AtRiskOptions,
   type DocumentAtRisk,
 } from './at-risk';
+export { waitingDocuments, watchWaitingDocuments, type WaitingDocument } from './waiting';
 export { signedInUserId } from './context';
+export type { SyncHealth } from './health';
 export { createSyncWorker, type SyncWorker, type SyncWorkerOptions } from './worker';
 export { SyncAuthError, type SyncTransport } from './transport';

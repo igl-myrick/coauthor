@@ -6,6 +6,7 @@ import { ListHeading } from '../list/ListHeading';
 import { NotSavedDialog } from '../rejected/NotSavedDialog';
 import { useLayout } from '../shell/layout';
 import { useAnnouncement } from '../sharing/use-announcement';
+import { useCountedDocuments } from '../sync/use-counted-documents';
 import { ConfirmRowAction } from './ConfirmRowAction';
 import { matchDocuments, useDocumentList, type DocumentListItem } from './document-list';
 import { DOCUMENT_LISTS, type ListName } from './document-lists';
@@ -26,6 +27,7 @@ export function DocumentListPage({ list }: { list: ListName }) {
   const navigate = useNavigate();
   const result = useDocumentList(db, userId, list);
   const [query, setQuery] = useState('');
+  const waiting = useCountedDocuments();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const shown = useMemo(
@@ -76,6 +78,7 @@ export function DocumentListPage({ list }: { list: ListName }) {
         list={list}
         result={result}
         query={query}
+        waiting={waiting}
         listRef={listRef}
         onAction={(action, item) => {
           if (needsConfirmation(action)) {

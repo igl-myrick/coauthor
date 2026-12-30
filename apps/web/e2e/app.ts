@@ -1,4 +1,6 @@
 // Steps a person takes in the app, found by role and accessible name.
+import { randomBytes } from 'node:crypto';
+import { createConfirmedUser, localProject } from '@coauthor/server/local-stack';
 import {
   expect,
   type BrowserContext,
@@ -8,6 +10,20 @@ import {
 } from '@playwright/test';
 import { E2E_COLLAB_PORT } from './ports';
 import type { TestUser } from './users';
+
+/**
+ * A user of this test's own. The other tests' users collect documents, and Playwright's WebKit on
+ * Windows takes about 15 ms to save or read each one, so a first sync could take over 10 seconds.
+ */
+export async function newUser(): Promise<TestUser> {
+  const user = {
+    email: `e2e-${randomBytes(6).toString('hex')}@example.com`,
+    password: randomBytes(18).toString('base64url'),
+    displayName: 'E2E user',
+  };
+  await createConfirmedUser(localProject(), user);
+  return user;
+}
 
 /** Signs in through the local-only email form and waits for the document list. */
 export async function signIn(page: Page, user: TestUser): Promise<void> {
@@ -89,6 +105,13 @@ export async function shareWith(...share: Parameters<typeof addToDocument>): Pro
 export function editorOf(page: Page, title: string) {
   return page.getByRole('textbox', { name: title, exact: true });
 }
+
+/** The open document's status line. */
+export const documentStatus = (page: Page) => page.locator('.document-status');
+
+/** The rail's status line. */
+export const railStatus = (page: Page) =>
+  page.getByRole('navigation', { name: 'Main' }).getByRole('status');
 
 /** Opens a document from All documents, once this device has it. */
 export async function openFromList(page: Page, title: string): Promise<void> {
@@ -337,7 +360,7 @@ export async function offlineSwitch(context: BrowserContext) {
     goOffline: async (page: Page) => {
       await context.setOffline(true);
       await collab.cut();
-      await expect(page.getByText('Offline · changes saved on this device')).toBeVisible();
+      await expect(documentStatus(page)).toHaveText('Offline · changes saved on this device');
     },
     goOnline: async () => {
       collab.restore();

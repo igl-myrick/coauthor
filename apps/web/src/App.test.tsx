@@ -43,12 +43,13 @@ test('a signed-in device is sent from sign-in to home', async () => {
 
 test('a signed-in user whose session ended is told, and can sign in again', async () => {
   await bindUser(db, uuidv7());
-  const { router, sessionStatus } = renderApp(db, '/');
+  const { router, sessionStatus, syncStatus } = renderApp(db, '/');
   await screen.findByRole('button', { name: /, Account$/ });
   expect(screen.queryByText(/Your sign-in has ended/)).toBeNull();
 
   act(() => {
     sessionStatus.setState({ hasSession: false });
+    syncStatus.set('signed-out');
   });
   expect((await screen.findByText(/Your sign-in has ended/)).textContent).toBe(
     "Your sign-in has ended, so changes aren't syncing. They're kept on this device.",

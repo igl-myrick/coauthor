@@ -101,6 +101,8 @@ A module beside the content manager, created in `main.tsx`.
 
 **When it looks for work (call):** on getting the lock, `online`, window focus, sign-in, and every 30 seconds while online. The interval also covers a refreshed token, documents closed in another tab and creates that have just synced. It doesn't watch the database, so typing costs nothing.
 
+**Also when a document closes** (added 2026-12-29, 5.2, [sync status design](2026-12-29-sync-status-design.md)), in any tab, once its `coauthor-open` lock is free, and not while offline: coming back online looks anyway. The tab where it closed asks the one that uploads, over a `BroadcastChannel` named after the upload lock; without `BroadcastChannel`, only documents closed in the uploading tab are looked at sooner. Why: a document closed within about 3 seconds of the last keystroke still counts as waiting, though the server may have it all, and only an upload finds out. Left to the interval, that could take 30 seconds, long enough for the rail to say "1 document waiting" while everything works.
+
 **What it uploads.** Documents that are waiting and:
 
 - belong to the device's signed-in user, who is also the manager's;
@@ -118,6 +120,14 @@ The hold ends, and the entry closes unless a lease has it, when:
 - the content is refused;
 - the connection drops, or 60 seconds pass **(call)**. The next round tries again;
 - the content can't be loaded. Logged, and not tried again until the app restarts.
+
+**Removed meanwhile** (added 2026-12-29, 5.2). Opening a document adds its `contents` rows if they are missing. If it is removed just then (left, purged, access lost, or signed out, in any tab), that would bring them back with nobody to clear them, and connecting would fill them with its text. Reading the document's row just before opening isn't enough, because the removal can begin during that read. So the manager checks again (`still-here.ts`):
+
+- It waits until both docs have loaded, or failed to. Then, in one write transaction over `documents`, `syncMeta` and the content tables, it checks that the document's row is there and that the same user is signed in. Only then does the document connect.
+- **The row is gone:** the content is cleared in that transaction, and the hold ends as `interrupted`. No document has content without a row: a copy's are saved together, and every removal clears both.
+- **The row is there, but another user is signed in:** the hold ends the same way, and nothing is cleared. The document is shared with the new user too, and the content may be theirs, with edits not yet sent.
+- The check runs even if the entry closes first (a pause, a time limit, `discard`), because its rows may already be on their way in. If the check itself fails, nothing is cleared, and nothing connects for the upload.
+- A screen that opens the document meanwhile shows it at once, and connects after the check.
 
 **Refused changes.** When a doc finishes with changes the server won't take, the uploader remembers it in memory, for content and comments separately: its highest row number, and the `changeSeq` of the document's row and of the user's own grant. It tries that doc again only when one of these differs, or after a restart **(call)**. So a restore or a role change brings a new attempt without the client working out roles, and a new comment uploads even if the content was refused. A new edit costs one more attempt, never a loop.
 
@@ -140,7 +150,8 @@ The hold ends, and the entry closes unless a lease has it, when:
   - others never see the uploader's presence;
   - opening a document mid-upload shares it, and closing it again doesn't end the upload;
   - two tabs upload once, and documents open elsewhere are skipped;
-  - pause, a user switch, `discard` and an upgrade each stop it.
+  - pause, a user switch, `discard` and an upgrade each stop it;
+  - a document left, or a sign-out, during the last check or while it loads leaves no `contents` row, and nothing connects; another user's content stays; a screen that opens it meanwhile works normally.
 - **Playwright (`background-upload.e2e.ts`):** with a document open, go offline, type and comment, return to the list, go online; a second person sees both, and never sees the first person as present. Also after closing that tab with another still open.
 - The existing typing guard (`comments-typing.e2e.ts`) still passes.
 

@@ -1,0 +1,13 @@
+.waiting-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ply-space-xs);
+  color: var(--co-warning);
+  font-size: 13px;
+}
+
+/* The row's badge slot sits above the link that covers the row, so that a button in it can be
+   pressed. This one is only words: the slot lets the click through to the link. */
+.item-row-badge:has(> .waiting-badge) {
+  pointer-events: none;
+}

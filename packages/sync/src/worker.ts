@@ -1,14 +1,16 @@
 // The sync worker: runs, triggers, pausing, and one worker per origin (sync worker design,
 // "One worker per origin", "A run", "Triggers", "Pausing on a missing session", "Errors
-// and state").
+// and state"), and how syncing is going, in every tab (sync status design, §2).
 
 import { Dexie, liveQuery } from 'dexie';
 import { signedInUserId } from './context';
 import type { LocalDatabase } from './database';
 import { UserChangedError } from './errors';
+import { parseMessage, post, type SyncHealth } from './health';
 import { pullAll } from './pull';
 import { pushAll } from './push';
 import { resetAll } from './reset';
+import { withTimeLimit } from './time-limit';
 import { SyncAuthError, type SyncTransport } from './transport';
 
 export type SyncWorkerOptions = {
@@ -18,6 +20,14 @@ export type SyncWorkerOptions = {
   debounceMs?: number;
   /** The page size asked of the server. Default 500, the server's default. */
   pullLimit?: number;
+  /** How long a request may take before it is given up. Default 30 000 ms. */
+  requestTimeoutMs?: number;
+  /** How long after a first failure to try again, once. Default 5 000 ms. */
+  retryMs?: number;
+  /** How often the worker holding the lock tells the others its `health`. Default 60 000 ms. */
+  announceMs?: number;
+  /** How long the others believe what they last heard. Default 180 000 ms. */
+  healthExpiryMs?: number;
   /** Default `navigator.locks`. `start()` throws if neither is available. */
   locks?: Pick<LockManager, 'request'>;
   /** Where `focus` and `online` fire. Default `globalThis` when it is an event target, else none. */
@@ -37,6 +47,10 @@ export type SyncWorker = {
   syncNow(): Promise<void>;
   /** The last run's error, or `null` once a run completes. A user switch is not recorded. */
   readonly lastError: Error | null;
+  /** How syncing is going, here or in the tab that syncs. `'unknown'` while stopped. */
+  readonly health: SyncHealth;
+  /** Called after each change of `health`; returns the unsubscribe function. */
+  onHealthChange(listener: () => void): () => void;
 };
 
 /** From `start()` to `stop()`. */
@@ -48,12 +62,12 @@ type Session = {
   lock: Promise<void>;
   holding: boolean;
   removeTriggers: () => void;
-  /** Where workers ask the one holding the lock to run; `null` without `BroadcastChannel`. */
+  /** Where workers talk to the one holding the lock; `null` without `BroadcastChannel`. */
   channel: BroadcastChannel | null;
 };
 
-/** The one message workers send each other: "run, as if `syncNow` had been called on you". */
-const SYNC_NOW = 'sync-now';
+/** How a run ended. `'nothing'`: signed out, or the user changed, which says nothing. */
+type Outcome = 'worked' | 'failed' | 'refused' | 'nothing';
 
 type Deferred = { promise: Promise<void>; resolve: () => void; reject: (error: unknown) => void };
 
@@ -71,10 +85,17 @@ export function createSyncWorker(
   const intervalMs = options.intervalMs ?? 30_000;
   const debounceMs = options.debounceMs ?? 100;
   const pullLimit = options.pullLimit ?? 500;
+  const server = withTimeLimit(transport, options.requestTimeoutMs ?? 30_000);
+  const retryMs = options.retryMs ?? 5_000;
+  const announceMs = options.announceMs ?? 60_000;
+  const healthExpiryMs = options.healthExpiryMs ?? 180_000;
   const events = options.events === undefined ? defaultEvents() : options.events;
 
   let lastError: Error | null = null;
-  /** Set by `SyncAuthError`: the interval and the outbox trigger do nothing until `syncNow`. */
+  /**
+   * Set by `SyncAuthError`: the interval, the outbox trigger and the retry do nothing until
+   * `syncNow`, or until a run that focus or coming online started works.
+   */
   let paused = false;
   let session: Session | null = null;
   let running: Promise<void> | null = null;
@@ -84,36 +105,105 @@ export function createSyncWorker(
    */
   let followUp: (Deferred & { tries: boolean }) | null = null;
 
+  let health: SyncHealth = 'unknown';
+  const healthListeners = new Set<() => void>();
+  /**
+   * Failed runs in a row, since this worker got the lock or the browser came back online.
+   * Those while offline don't count.
+   */
+  let failures = 0;
+  /** The run in progress was offline for some of its time, so its failure doesn't count. */
+  let ranOffline = false;
+  /** The one more try after a first failure. */
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  /** Without the lock: when what was last heard is too old to believe. */
+  let expiry: ReturnType<typeof setTimeout> | undefined;
+
+  function setHealth(next: SyncHealth): void {
+    if (next === health) return;
+    health = next;
+    for (const listener of [...healthListeners]) listener();
+  }
+
+  /** Tells the other tabs. Only the lock holder's word counts, so only it speaks. */
+  function announce(s: Session): void {
+    if (s.holding) post(s.channel, { type: 'health', health });
+  }
+
+  /** Takes the word of the tab that syncs, for a while: a browser can freeze that tab. */
+  function hear(heard: SyncHealth): void {
+    clearTimeout(expiry);
+    expiry = setTimeout(() => setHealth('unknown'), healthExpiryMs);
+    setHealth(heard);
+  }
+
+  /** What a run of `s` that has just ended says about how syncing is going. */
+  function record(s: Session, outcome: Outcome): void {
+    // Stopped meanwhile: another tab may hold the lock by now, and speaks for itself.
+    if (!s.holding || outcome === 'nothing') return;
+    if (outcome === 'worked') {
+      failures = 0;
+      paused = false;
+      setHealth('working');
+    } else {
+      if (outcome === 'refused') paused = true;
+      if (!ranOffline && !offline()) recordFailure();
+    }
+    announce(s);
+  }
+
+  function recordFailure(): void {
+    // Also when this run failed for another reason: the worker is still paused.
+    if (paused) {
+      setHealth('paused');
+      return;
+    }
+    failures += 1;
+    if (failures > 1) {
+      setHealth('failing');
+      return;
+    }
+    // One lost request shows nothing. Trying again soon tells it from an outage.
+    retry = setTimeout(() => {
+      if (!paused && !offline()) runInBackground('background');
+    }, retryMs);
+  }
+
   /** Push, then pull (and reset when the server asks). Throws only `DatabaseClosedError`. */
-  async function runOnce(): Promise<void> {
+  async function runOnce(): Promise<Outcome> {
     try {
       const userId = await signedInUserId(db);
-      if (userId === undefined) return;
-      await pushAll(db, transport, userId);
+      if (userId === undefined) return 'nothing';
+      await pushAll(db, server, userId);
       // `'held'`: a protected row stopped the pull; the next trigger pulls again.
-      if ((await pullAll(db, transport, userId, pullLimit)) === 'reset') {
-        await resetAll(db, transport, userId, pullLimit);
+      if ((await pullAll(db, server, userId, pullLimit)) === 'reset') {
+        await resetAll(db, server, userId, pullLimit);
       }
       lastError = null;
+      return 'worked';
     } catch (error) {
       if (error instanceof Dexie.DatabaseClosedError) throw error;
       // Signed out or switched user mid-run: nothing was written, and nothing went wrong.
-      if (error instanceof UserChangedError) return;
-      if (error instanceof SyncAuthError) paused = true;
+      if (error instanceof UserChangedError) return 'nothing';
       lastError = error instanceof Error ? error : new Error(String(error));
+      return error instanceof SyncAuthError ? 'refused' : 'failed';
     }
   }
 
-  function beginRun(): Promise<void> {
-    const run = runOnce().finally(() => {
-      running = null;
-      const next = followUp;
-      followUp = null;
-      if (next === null) return;
-      // Stopped meanwhile, or paused by this run with only the interval or the outbox asking.
-      if (session?.holding !== true || (paused && !next.tries)) next.resolve();
-      else beginRun().then(next.resolve, next.reject);
-    });
+  function beginRun(s: Session): Promise<void> {
+    clearTimeout(retry); // this run is the next try
+    ranOffline = offline();
+    const run = runOnce()
+      .then((outcome) => record(s, outcome))
+      .finally(() => {
+        running = null;
+        const next = followUp;
+        followUp = null;
+        if (next === null) return;
+        // Stopped meanwhile, or paused by this run with only the interval or the outbox asking.
+        if (session?.holding !== true || (paused && !next.tries)) next.resolve();
+        else beginRun(session).then(next.resolve, next.reject);
+      });
     running = run;
     return run;
   }
@@ -121,7 +211,7 @@ export function createSyncWorker(
   /** Runs now, or once after the run in progress. Does nothing without the lock. */
   function requestRun(trigger: Trigger): Promise<void> {
     if (session?.holding !== true) return Promise.resolve();
-    if (running === null) return beginRun();
+    if (running === null) return beginRun(session);
     followUp ??= { ...deferred(), tries: false };
     if (trigger === 'try') followUp.tries = true;
     return followUp.promise;
@@ -134,13 +224,26 @@ export function createSyncWorker(
 
   const tryRun = () => runInBackground('try');
 
-  function addTriggers(): () => void {
+  function addTriggers(s: Session): () => void {
     const interval = setInterval(() => {
       if (!paused && !offline()) runInBackground('background');
     }, intervalMs);
+    // Whatever the worker is doing: a paused one has no runs to announce.
+    const announcing = setInterval(() => announce(s), announceMs);
 
+    // Failures from before may only have been the connection, noticed late. So coming back
+    // never starts with "failing": the runs from here on decide.
+    const backOnline = () => {
+      failures = 0;
+      ranOffline = true;
+      if (health === 'failing') {
+        setHealth('unknown');
+        announce(s);
+      }
+      tryRun();
+    };
     events?.addEventListener('focus', tryRun);
-    events?.addEventListener('online', tryRun);
+    events?.addEventListener('online', backOnline);
 
     // A local write, in this tab or another: an unsent entry appears that the last emission
     // didn't have. (Comparing IDs, not counts: one entry sent and another written between
@@ -166,8 +269,10 @@ export function createSyncWorker(
 
     return () => {
       clearInterval(interval);
+      clearInterval(announcing);
+      clearTimeout(retry);
       events?.removeEventListener('focus', tryRun);
-      events?.removeEventListener('online', tryRun);
+      events?.removeEventListener('online', backOnline);
       subscription.unsubscribe();
       clearTimeout(debounce);
     };
@@ -193,16 +298,30 @@ export function createSyncWorker(
         removeTriggers: () => undefined,
         channel: openChannel(`coauthor-sync:${db.name}`),
       };
-      // Only the holder answers. A channel never delivers a worker's own messages to itself.
       s.channel?.addEventListener('message', (event: MessageEvent<unknown>) => {
-        if (event.data !== SYNC_NOW || !s.holding) return;
-        paused = false;
-        tryRun();
+        const message = parseMessage(event.data);
+        if (message === null || abort.signal.aborted) return;
+        if (message.type === 'health') {
+          // The holder knows for itself: this is from before it got the lock.
+          if (!s.holding) hear(message.health);
+        } else if (s.holding) {
+          if (message.type === 'ask-health') {
+            announce(s);
+          } else {
+            paused = false;
+            tryRun();
+          }
+        }
       });
+      post(s.channel, { type: 'ask-health' });
       const granted = locks.request(`coauthor-sync:${db.name}`, { signal: abort.signal }, () => {
         if (abort.signal.aborted) return undefined;
         s.holding = true;
-        s.removeTriggers = addTriggers();
+        // What was heard stands until this tab's own runs say otherwise.
+        clearTimeout(expiry);
+        failures = 0;
+        paused = false;
+        s.removeTriggers = addTriggers(s);
         tryRun();
         return held;
       });
@@ -225,19 +344,33 @@ export function createSyncWorker(
       s.abort.abort();
       s.removeTriggers();
       s.channel?.close();
+      clearTimeout(expiry);
+      // From here on nothing is heard.
+      setHealth('unknown');
       while (running !== null) await running.catch(() => undefined);
       s.release();
       await s.lock;
     },
 
     syncNow() {
-      if (session !== null && !session.holding) session.channel?.postMessage(SYNC_NOW);
+      if (session !== null && !session.holding) post(session.channel, { type: 'sync-now' });
       paused = false;
       return requestRun('try');
     },
 
     get lastError() {
       return lastError;
+    },
+
+    get health() {
+      return health;
+    },
+
+    onHealthChange(listener) {
+      // Wrapped, so the same function given twice is called, and removed, once for each.
+      const entry = () => listener();
+      healthListeners.add(entry);
+      return () => healthListeners.delete(entry);
     },
   };
 }

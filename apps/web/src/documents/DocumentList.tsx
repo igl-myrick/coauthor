@@ -1,3 +1,4 @@
+import type { Uuid } from '@coauthor/shared';
 import { Link } from '@tanstack/react-router';
 import { FileText, Star } from 'lucide-react';
 import type { ReactNode, Ref } from 'react';
@@ -13,6 +14,7 @@ import { matchDocuments, type DocumentListItem, type DocumentListResult } from '
 import { DOCUMENT_LISTS, type ListName } from './document-lists';
 import { DocumentRowMenu } from './DocumentRowMenu';
 import type { RowAction } from './use-row-actions';
+import { WaitingBadge } from './WaitingBadge';
 import './DocumentList.css';
 
 /** The item's time each label names. */
@@ -33,6 +35,7 @@ export function DocumentList({
   emptyAction,
   onAction,
   onNotSaved,
+  waiting,
   listRef,
 }: {
   list: ListName;
@@ -43,6 +46,8 @@ export function DocumentList({
   onAction: (action: RowAction, item: DocumentListItem) => void;
   /** A row's "Not saved" badge was pressed. */
   onNotSaved: (item: DocumentListItem) => void;
+  /** The documents whose rows say they are waiting to sync. */
+  waiting: ReadonlySet<Uuid>;
   /** The list of rows, while there are any. */
   listRef?: Ref<HTMLUListElement>;
 }) {
@@ -120,14 +125,17 @@ export function DocumentList({
                 collaborators={<AvatarStack people={item.collaborators} />}
                 menu={<DocumentRowMenu list={list} item={item} onAction={onAction} />}
                 badge={
-                  item.notSaved === null ? undefined : (
+                  // "Not saved" takes the slot when both apply: it asks for something.
+                  item.notSaved !== null ? (
                     <NotSavedBadge
                       title={item.title}
                       onOpen={() => {
                         onNotSaved(item);
                       }}
                     />
-                  )
+                  ) : waiting.has(item.id) ? (
+                    <WaitingBadge />
+                  ) : undefined
                 }
               />
             ))}

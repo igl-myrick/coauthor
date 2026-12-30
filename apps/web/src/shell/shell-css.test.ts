@@ -6,12 +6,21 @@ import listHeadingCss from '../list/ListHeading.css?raw';
 import menuCss from './Menu.css?raw';
 import railCss from './Rail.css?raw';
 import statusLineCss from './StatusLine.css?raw';
+import syncStatusCss from './SyncStatusLine.css?raw';
 
 // Behavior that lives in CSS, which jsdom doesn't lay out.
 
 test('the status line stays in the accessibility tree while empty', () => {
   // display: none would remove the live region, so what appears in it later goes unannounced.
   expect(statusLineCss).not.toMatch(/display:\s*none/);
+});
+
+test('the sync icon spins only for those who accept motion', () => {
+  const moving = /@media \(prefers-reduced-motion: no-preference\)\s*\{([\s\S]*?)\n\}/.exec(
+    syncStatusCss,
+  );
+  expect(moving?.[1]).toMatch(/animation:/);
+  expect(syncStatusCss.replace(moving?.[0] ?? '', '')).not.toMatch(/animation:/);
 });
 
 test('a refused sign-out in the collapsed rail shows beside the rail, not inside 68 px', () => {
@@ -58,9 +67,11 @@ test("the phone's menu sheet spans the window, undoing the browser's popover cen
 test('every tooltip stays hidden after Escape dismisses it', () => {
   // A tooltip shows by undoing its visually-hidden clip; each such rule must step aside while
   // the shell is marked dismissed (AppShell, WCAG 1.4.13).
-  const sheets = { railCss, newDocumentCss, listHeadingCss };
+  const sheets = { railCss, newDocumentCss, listHeadingCss, syncStatusCss };
   for (const [name, css] of Object.entries(sheets)) {
-    const showRules = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((rule) =>
+    // Without the media queries' openers, which would read as the first rule's selector.
+    const rules = css.replace(/@media[^{]*\{/g, '');
+    const showRules = [...rules.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((rule) =>
       /clip-path:\s*none/.test(rule[2] ?? ''),
     );
     expect(showRules.length, name).toBeGreaterThan(0);
@@ -74,4 +85,14 @@ test('every tooltip stays hidden after Escape dismisses it', () => {
       }
     }
   }
+});
+
+test('the sync words show on hover only where there is hover', () => {
+  // A touch browser keeps :hover on the last tapped element, so a second press would not close them.
+  const hovering = /@media \(hover: hover\)\s*\{([\s\S]*?)\n\}/.exec(syncStatusCss);
+  expect(hovering?.[1]).toMatch(/:hover/);
+  const rest = syncStatusCss.replace(hovering?.[0] ?? '', '').replace(/\/\*[\s\S]*?\*\//g, '');
+  expect(rest).not.toMatch(/:hover/);
+  // The keyboard shows them on every device.
+  expect(rest).toMatch(/:focus-visible/);
 });

@@ -8,6 +8,7 @@ import type { ContentManager } from './content/content-manager';
 import type { OutdatedStore } from './content/outdated-store';
 import { routeTree } from './routeTree.gen';
 import type { WaitingLink } from './share-link/waiting-link';
+import type { SyncStatusSource } from './sync/sync-status';
 
 /** What every route can reach. Loaders and guards read the local database, never the network. */
 export type RouterContext = {
@@ -19,6 +20,8 @@ export type RouterContext = {
   content: ContentManager;
   /** Whether this app is too old to edit (ADR 0004). */
   outdated: OutdatedStore;
+  /** How syncing stands in this tab: read it with `useSyncStatus`. */
+  syncStatus: SyncStatusSource;
   /** Asks for a metadata sync now, after an online RPC changed access on the server. */
   syncNow: () => void;
   /** Asks for a look now for changes to upload in closed documents. */

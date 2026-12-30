@@ -1,0 +1,91 @@
+/* The rail's sync status (sync status design, §3): an icon and words, in the status line. */
+.sync-status {
+  position: relative;
+}
+
+.sync-status-words {
+  display: flex;
+  align-items: center;
+  gap: var(--ply-space-sm);
+  min-height: 44px;
+  padding: 0 var(--ply-space-md);
+}
+
+.sync-status svg {
+  flex: none;
+}
+
+.sync-status[data-tone='success'] svg {
+  color: var(--co-success);
+}
+
+.sync-status[data-tone='warning'] svg {
+  color: var(--co-warning);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sync-status[data-tone='syncing'] svg {
+    animation: sync-status-spin 1.2s linear infinite;
+  }
+}
+
+@keyframes sync-status-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/*
+ * Collapsed: the icon is a button, and the words sit beside the rail like its other tooltips
+ * (Rail.css). They stay in the status region for screen readers while visually hidden.
+ */
+.rail[data-collapsed='true'] .sync-status-words {
+  min-height: 0;
+  padding: 0;
+}
+
+.rail[data-collapsed='true'] .sync-status-text {
+  position: absolute;
+  z-index: 10;
+  inset-block-start: 50%;
+  inset-inline-start: calc(100% + var(--ply-space-sm));
+  translate: 0 -50%;
+  padding: var(--ply-space-xs) var(--ply-space-sm);
+  border: 1px solid var(--co-border-strong);
+  border-radius: var(--ply-radius-md);
+  background: var(--ply-bg-surface);
+  color: var(--ply-color-body);
+  box-shadow: var(--ply-shadow-2);
+  white-space: nowrap;
+}
+
+/* Until pressed open, when it stays until pressed again. */
+.rail[data-collapsed='true'] .sync-status[data-expanded='false'] .sync-status-text {
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.app-shell:not([data-tooltips-dismissed])
+  .rail[data-collapsed='true']
+  .sync-status[data-expanded='false']
+  .sync-status-toggle:focus-visible
+  + .status-line
+  .sync-status-text {
+  width: auto;
+  height: auto;
+  clip-path: none;
+}
+
+/* Only where there is hover: a touch browser keeps :hover on the last tapped element. */
+@media (hover: hover) {
+  .app-shell:not([data-tooltips-dismissed])
+    .rail[data-collapsed='true']
+    .sync-status[data-expanded='false']:hover
+    .sync-status-text {
+    width: auto;
+    height: auto;
+    clip-path: none;
+  }
+}

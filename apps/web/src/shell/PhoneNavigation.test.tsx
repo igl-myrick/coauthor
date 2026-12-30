@@ -8,8 +8,8 @@ import {
 } from '@tanstack/react-router';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, expect, test } from 'vitest';
-import { createSessionStatusStore } from '../auth/session-status';
 import type { RouterContext } from '../router';
+import { fakeSyncStatus } from '../test/fake-sync-status';
 import { installMatchMedia } from '../test/match-media';
 import { PhoneMenuButton } from './PhoneMenuButton';
 import { PhoneNavigation } from './PhoneNavigation';
@@ -49,8 +49,8 @@ function renderPhoneNavigation(path: string) {
   const router = createRouter({
     routeTree: root.addChildren([plain, own]),
     history: createMemoryHistory({ initialEntries: [path] }),
-    // Only the sign-in notice in the rail reads the context; the rest is never touched here.
-    context: { sessionStatus: createSessionStatusStore() } as unknown as RouterContext,
+    // Only the rail's status line reads the context; the rest is never touched here.
+    context: { syncStatus: fakeSyncStatus() } as unknown as RouterContext,
   });
   render(<RouterProvider router={router} />);
 }

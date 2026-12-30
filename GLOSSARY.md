@@ -91,6 +91,10 @@ _Avoid_: personal document, private document (personal means one user's starred,
 
 ### Sync
 
+**Waiting document**:
+A document with a change made on this device that the server isn't known to have. Rejected changes and set-aside edits are not waiting.
+_Avoid_: pending, unsynced document
+
 **Rejected change**:
 A change made on a device that the server refused. "Not saved" is its UI label; it is shown until the user dismisses it.
 _Avoid_: conflict, failed change, sync error

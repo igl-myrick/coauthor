@@ -3,7 +3,14 @@
 import { randomBytes } from 'node:crypto';
 import { ADMIN_DATABASE_URL, setLocalGrant } from '@coauthor/server/local-stack';
 import { expect, test } from '@playwright/test';
-import { collabConnection, createDocument, editorOf, shareWith, signIn } from './app';
+import {
+  collabConnection,
+  createDocument,
+  documentStatus,
+  editorOf,
+  shareWith,
+  signIn,
+} from './app';
 import { readUsers } from './users';
 
 // One metadata sync: the worker pulls on start, on focus and every 30 seconds.
@@ -55,7 +62,7 @@ test("Ben's access changes while he has the document open", async ({ browser }) 
 
     // Losing the connection doesn't unlock it.
     await collabB.cut();
-    await expect(pageB.getByText('Offline · changes saved on this device')).toBeVisible();
+    await expect(documentStatus(pageB)).toHaveText('Offline · changes saved on this device');
     // Time for a wrong unlock to land; what is checked next is that nothing changes.
     await pageB.waitForTimeout(500);
     await editorB.click();
