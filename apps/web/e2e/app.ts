@@ -3,9 +3,11 @@ import { randomBytes } from 'node:crypto';
 import { createConfirmedUser, localProject } from '@coauthor/server/local-stack';
 import {
   expect,
+  type Browser,
   type BrowserContext,
   type Locator,
   type Page,
+  type ViewportSize,
   type WebSocketRoute,
 } from '@playwright/test';
 import { E2E_COLLAB_PORT } from './ports';
@@ -15,11 +17,11 @@ import type { TestUser } from './users';
  * A user of this test's own. The other tests' users collect documents, and Playwright's WebKit on
  * Windows takes about 15 ms to save or read each one, so a first sync could take over 10 seconds.
  */
-export async function newUser(): Promise<TestUser> {
+export async function newUser(displayName = 'E2E user'): Promise<TestUser> {
   const user = {
     email: `e2e-${randomBytes(6).toString('hex')}@example.com`,
     password: randomBytes(18).toString('base64url'),
-    displayName: 'E2E user',
+    displayName,
   };
   await createConfirmedUser(localProject(), user);
   return user;
@@ -367,4 +369,60 @@ export async function offlineSwitch(context: BrowserContext) {
       await context.setOffline(false);
     },
   };
+}
+
+export type SharedScene = {
+  contextB: BrowserContext;
+  pageA: Page;
+  pageB: Page;
+  editorA: Locator;
+  editorB: Locator;
+  /** Takes Ben offline and back. */
+  networkB: Awaited<ReturnType<typeof offlineSwitch>>;
+};
+
+/**
+ * Ana creates a document holding `text` and shares it with Ben as an editor, and he opens it.
+ * Both have it open, with everything saved, when `run` starts.
+ */
+export async function withSharedDocument(
+  browser: Browser,
+  options: {
+    ana: TestUser;
+    ben: TestUser;
+    title: string;
+    text: string;
+    viewport?: ViewportSize;
+    beforeSharing?: (pageA: Page) => Promise<void>;
+  },
+  run: (scene: SharedScene) => Promise<void>,
+): Promise<void> {
+  const { ana, ben, title, text, viewport, beforeSharing } = options;
+  const contextOptions = viewport === undefined ? {} : { viewport };
+  const contextA = await browser.newContext(contextOptions);
+  const contextB = await browser.newContext(contextOptions);
+  try {
+    const networkB = await offlineSwitch(contextB);
+    const pageA = await contextA.newPage();
+    const pageB = await contextB.newPage();
+    await signIn(pageA, ana);
+    await createDocument(pageA, title);
+    const editorA = editorOf(pageA, title);
+    await editorA.click();
+    await pageA.keyboard.type(text);
+    await beforeSharing?.(pageA);
+    await shareWith(pageA, title, ben, 'editor');
+    await expect(pageA.getByText('Saved', { exact: true })).toBeVisible({ timeout: ONE_SYNC });
+
+    await signIn(pageB, ben);
+    await openFromList(pageB, title);
+    const editorB = editorOf(pageB, title);
+    await expect(editorB).toContainText(text, { timeout: ONE_SYNC });
+    await expect(pageB.getByText('Saved', { exact: true })).toBeVisible({ timeout: ONE_SYNC });
+
+    await run({ contextB, pageA, pageB, editorA, editorB, networkB });
+  } finally {
+    await contextA.close();
+    await contextB.close();
+  }
 }
