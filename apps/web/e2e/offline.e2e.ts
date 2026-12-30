@@ -6,15 +6,18 @@ import { expect, test, type Browser, type Page } from '@playwright/test';
 import {
   addLine,
   chooseAction,
+  closeShareDialog,
   confirmAction,
   createDocument,
   editorOf,
   goToList,
   newUser,
+  offlineSwitch,
   openFromList,
   openList,
   rowLink,
   shareWith,
+  signIn,
   waitUntilSent,
   whereSaved,
   withSharedDocument,
@@ -136,4 +139,106 @@ test('edits made offline are discarded once the document is deleted forever', as
       await expect.poll(() => whereSaved(pageB, line), { timeout: ONE_SYNC }).toBe('nowhere');
     }
   });
+});
+
+/** Ana takes away Ben's access to one of her documents. */
+async function revoke(page: Page, title: string, person: TestUser): Promise<void> {
+  await goToList(page);
+  await openFromList(page, title);
+  await page.getByRole('button', { name: 'Share', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: `Share "${title}"` });
+  const more = dialog.getByRole('button', { name: `More actions for ${person.displayName}` });
+  await more.click();
+  await page.getByRole('menuitem', { name: 'Revoke access' }).click();
+  await page
+    .getByRole('alertdialog', { name: `Revoke access for ${person.displayName}?` })
+    .getByRole('button', { name: 'Revoke access', exact: true })
+    .click();
+  await expect(more).toHaveCount(0);
+  await closeShareDialog(dialog);
+}
+
+test("a revoked person's offline edits never land, even when shared with again", async ({
+  browser,
+}) => {
+  await withBenOffline(browser, async (scene) => {
+    const { pageA, pageB, contextB, networkB, ben, open, closed } = scene;
+    for (const { title } of [open, closed]) await revoke(pageA, title, ben);
+    await waitUntilSent(pageA);
+
+    await networkB.goOnline();
+    await expect(pageB.getByText("This document isn't on this device.")).toBeVisible({
+      timeout: ONE_SYNC,
+    });
+    await expectNotListed(await contextB.newPage(), [open.title, closed.title]);
+    for (const { line } of [open, closed]) {
+      await expect.poll(() => whereSaved(pageB, line), { timeout: ONE_SYNC }).toBe('nowhere');
+    }
+
+    // Shared again, he writes in both. Ana gets that, and so everything his device had to send
+    // before it: the offline lines aren't there.
+    for (const { title, line } of [open, closed]) {
+      const later = `Written after ${title}`;
+      await goToList(pageA);
+      await openFromList(pageA, title);
+      await shareWith(pageA, title, ben, 'editor');
+      await goToList(pageB);
+      await openFromList(pageB, title);
+      const editorB = editorOf(pageB, title);
+      await expect(editorB).toContainText('Line from Ana', { timeout: ONE_SYNC });
+      await addLine(pageB, editorB, later);
+      const editorA = editorOf(pageA, title);
+      await expect(editorA).toContainText(later, { timeout: ONE_SYNC });
+      await expect(editorA).not.toContainText(line);
+      await pageA.reload();
+      await expect(editorA).toContainText(later, { timeout: ONE_SYNC });
+      await expect(editorA).not.toContainText(line);
+    }
+  });
+});
+
+test('the owner reads a trashed document offline, and it stays in Trash', async ({
+  browser,
+  context,
+  page,
+}) => {
+  const ana = await newUser('Ana Offline');
+  const title = newTitle('Trashed');
+  const network = await offlineSwitch(context);
+  await signIn(page, ana);
+  await createDocument(page, title);
+  const editor = editorOf(page, title);
+  await editor.click();
+  await page.keyboard.insertText('Read me in Trash');
+  await expect.poll(() => whereSaved(page, 'Read me in Trash')).not.toBe('nowhere');
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: ONE_SYNC });
+  // Each page's code loads on its first visit, until the PWA precaches it (task 5.5).
+  await openList(page, 'Trash');
+  await goToList(page);
+  await openFromList(page, title);
+  await expect(editor).toContainText('Read me in Trash');
+
+  await network.goOffline(page);
+  await goToList(page);
+  await confirmAction(page, title, 'Move to trash');
+  await openList(page, 'Trash');
+  await rowLink(page, title).click();
+  await expect(page.getByText('This document is in Trash', { exact: true })).toBeVisible();
+  await expect(editor).toContainText('Read me in Trash');
+  await expect(editor).toHaveAttribute('contenteditable', 'false');
+
+  await network.goOnline();
+  await waitUntilSent(page);
+  const other = await browser.newContext();
+  try {
+    const device = await other.newPage();
+    await signIn(device, ana);
+    await openList(device, 'Trash');
+    await expect(rowLink(device, title)).toBeVisible({ timeout: ONE_SYNC });
+    await openList(device, 'All documents');
+    await expect(device.locator('.document-list')).toHaveAttribute('aria-busy', 'false');
+    await expect(rowLink(device, title)).toHaveCount(0);
+  } finally {
+    await other.close();
+  }
 });
