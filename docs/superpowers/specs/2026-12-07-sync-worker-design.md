@@ -48,9 +48,9 @@ The repository functions (1.4) write to Dexie and queue outbox entries. Nothing 
 ```ts
 type SyncTransport = {
   /** Calls `apply_mutations`. Resolves with the results in batch order. */
-  push(batch: PushBatch): Promise<PushResults>;
+  push(batch: PushBatch, signal?: AbortSignal): Promise<PushResults>;
   /** Calls `pull_changes`. */
-  pull(cursor: number, limit: number): Promise<PullResponse>;
+  pull(cursor: number, limit: number, signal?: AbortSignal): Promise<PullResponse>;
 };
 
 class SyncAuthError extends Error {} // the transport throws it when there is no valid session
@@ -65,10 +65,12 @@ type SyncWorker = {
   start(): void; // runs once now, then on the triggers below
   stop(): Promise<void>; // removes triggers; waits for a run in progress to finish
   syncNow(): Promise<void>; // runs once (or joins the run in progress) and resolves when done
+  readonly health: SyncHealth; // how syncing is going (5.2, below)
+  onHealthChange(listener: () => void): () => void; // returns the unsubscribe function
 };
 ```
 
-Options, all optional and mainly for tests: `intervalMs` (default 30 000), `pullLimit` (default 500, the server's default), `locks` (default `navigator.locks`; see "One worker per origin"), and `events` (an `EventTarget` for `focus` and `online`, default `globalThis` when it is a window, else none). **(call)**
+Options, all optional and mainly for tests: `intervalMs` (default 30 000), the times 5.2 added (`requestTimeoutMs`, `retryMs`, `announceMs`, `healthExpiryMs`), `pullLimit` (default 500, the server's default), `locks` (default `navigator.locks`; see "One worker per origin"), and `events` (an `EventTarget` for `focus` and `online`, default `globalThis` when it is a window, else none). **(call)**
 
 `syncNow` resolves even when the run fails. Failures are recorded on the entries (`lastError`) and in the worker's state, and are not thrown at the caller, since every trigger calls it in the background. It rejects only when the database is closed. **(call)**
 
@@ -94,11 +96,35 @@ At the start of a run the worker reads `syncMeta.userId`. If there is none, the 
 
 - `start()`, every `intervalMs` while `navigator.onLine` is not `false`, `focus`, and `online`.
 - **A local write.** The worker watches the outbox with Dexie's `liveQuery`, which also sees writes from other tabs. When an entry with `attempts === 0` appears that the previous check did not see (compared by `mutationId`, so a write landing just after a batch is picked is not missed), it schedules a run after a short delay (100 ms), so a burst of writes goes out as one batch. **(call)** Without this, a new document would wait up to 30 seconds to sync before the editor could connect (spec §7.2).
-- **After a failed run**, the next run waits for the next trigger. There is no separate retry timer: the 30-second interval already is one. **(call)**
+- **After a failed run**, one more follows 5 seconds later (changed 2026-12-29, [sync status design](2026-12-29-sync-status-design.md)). After a second failure in a row, the next run waits for the next trigger. A run that starts sooner takes the retry's place, and a paused or offline worker doesn't retry.
 
 ### Pausing on a missing session
 
-When the transport throws `SyncAuthError`, the run stops, and the worker is **paused**: it ignores the interval and the outbox trigger until `syncNow()` is called, which the app does when the session is refreshed or the user signs in again (1.8). Focus and online also try one run, which ends at once while the session is still missing. Entries picked for a batch that failed this way get `lastError` and stay in the outbox. **(call)**
+When the transport throws `SyncAuthError`, the run stops, and the worker is **paused**: it ignores the interval, the outbox trigger and the retry until `syncNow()` is called, in any tab, which the app does when the session is refreshed or the user signs in again (1.8). Focus and online also try one run, which ends at once while the session is still missing. Entries picked for a batch that failed this way get `lastError` and stay in the outbox. **(call)**
+
+Two changes since 5.2 (2026-12-29, [sync status design](2026-12-29-sync-status-design.md), §2):
+
+- **A run that works ends the pause**, whatever started it. Before, one started by focus or by coming back online could work while the regular runs stayed off.
+- **A token that couldn't be refreshed because the server is unreachable doesn't start one.** The Supabase transport throws an ordinary error for it, so syncing goes on trying.
+
+### How syncing is going (5.2)
+
+Added 2026-12-29 ([sync status design](2026-12-29-sync-status-design.md), §2). The worker keeps one state, `health`, for the rail:
+
+| State     | When                                                                           |
+| --------- | ------------------------------------------------------------------------------ |
+| `unknown` | Stopped, nothing heard yet, or nothing for 3 minutes in a tab without the lock |
+| `working` | The last run worked, or only one has failed since                              |
+| `failing` | Two runs in a row failed                                                       |
+| `paused`  | The server refused the session                                                 |
+
+- A failure while the browser is offline doesn't count. Coming back online forgets earlier failures and turns `failing` into `unknown`; a run already in progress then doesn't count either, if it fails.
+- A run that ends because the user changed or signed out says nothing.
+- **Between tabs:** the worker holding the lock posts its state on the channel `syncNow` uses, after every run, every minute, and when asked. The others ask on starting and take what they hear.
+
+### A time limit on requests (5.2)
+
+Added 2026-12-29 ([sync status design](2026-12-29-sync-status-design.md), §5). Each push batch and each pull page is given up after 30 seconds, the time to get the session included. The worker sets the limit, so it holds for any transport, and aborts the `signal` it passed. Giving up is an ordinary failed run: the entries stay in the outbox and are sent again with the same `mutationId`s, and a late answer is ignored.
 
 ### Push
 

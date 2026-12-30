@@ -101,6 +101,8 @@ A module beside the content manager, created in `main.tsx`.
 
 **When it looks for work (call):** on getting the lock, `online`, window focus, sign-in, and every 30 seconds while online. The interval also covers a refreshed token, documents closed in another tab and creates that have just synced. It doesn't watch the database, so typing costs nothing.
 
+**Also when a document closes** (added 2026-12-29, 5.2, [sync status design](2026-12-29-sync-status-design.md)), in any tab, once its `coauthor-open` lock is free, and not while offline: coming back online looks anyway. The tab where it closed asks the one that uploads, over a `BroadcastChannel` named after the upload lock; without `BroadcastChannel`, only documents closed in the uploading tab are looked at sooner. Why: a document closed within about 3 seconds of the last keystroke still counts as waiting, though the server may have it all, and only an upload finds out. Left to the interval, that could take 30 seconds, long enough for the rail to say "1 document waiting" while everything works.
+
 **What it uploads.** Documents that are waiting and:
 
 - belong to the device's signed-in user, who is also the manager's;

@@ -51,11 +51,16 @@ A document is waiting when the server isn't known to have a change of the user's
 **Stuck.** A waiting document is stuck once it has waited 30 seconds **(call)** while online. The time is kept in memory, per tab, and starts again when:
 
 - the user edits it again (its `last` row number, or its outbox entries, change). Otherwise nonstop typing in one tab would look stuck in another;
-- the app comes back online.
+- the app comes back online;
+- the device wakes from sleep. Time asleep isn't time spent trying.
+
+**Closing a document asks for its upload at once**, in whichever tab uploads ([background upload design](2026-12-23-background-upload-design.md), "The uploader"). Closed soon after typing, it would otherwise count as waiting until the next round, up to 30 seconds later, and show as stuck though everything works.
 
 **What is counted.** Offline or not syncing (§3, rows 1–4), every waiting document. Otherwise, only the stuck ones. A list row has a badge exactly when its document is counted **(call)**, so the number and the badges agree. The number can be higher than the badges in view: a document may be in another list, or gone from this device with its deletion still waiting.
 
 **Cost.** Typing saves on every keystroke, and each save would rerun the read. It runs at most once a second **(call)**, once per tab, shared by the rail and the lists. The result is derived state outside React, read through `useSyncExternalStore` as the content manager's is. It isn't copied into Zustand or TanStack Query.
+
+**A failed read** of what waits keeps the last status and is tried again every 5 seconds until one works. Giving up would leave "All changes synced" up for good.
 
 ## 2. How syncing is going
 
@@ -69,7 +74,7 @@ The worker keeps one of these, and lets the app read it and subscribe:
 | `paused`  | The server refused the session (`SyncAuthError`)                                                                          |
 
 - **A failed sync is tried again after 5 seconds (call)**, once; after a second failure, the usual triggers take over. So one lost request never shows a warning, and a real outage shows in seconds. This replaces the "one failure if something is waiting" rule first proposed.
-- **Failures while the browser is offline don't count.** Otherwise coming back online would start with "Can't reach the server".
+- **Failures while the browser is offline don't count.** Otherwise coming back online would start with "Can't reach the server". For the same reason, coming back online forgets earlier failures and turns `failing` into `unknown`.
 - A run that ends because the user changed or signed out says nothing.
 - A first failure from `unknown` stays `unknown`.
 - **A sync that works ends the pause (call).** Today one started by focus or by coming back online can work while the worker stays paused, so its regular syncs stay off.
@@ -120,6 +125,8 @@ A request given up is a failed sync: its batch stays in the outbox, and an answe
 - A connection too slow to move one page in 30 seconds never syncs metadata.
 - Background tabs run timers late, so the limit and the announcements can take up to a minute longer.
 - A failed save in another tab isn't counted here (as at sign-out).
+- After a token refresh failed for want of a network, Supabase repeats that failure for up to a minute. So "Can't reach the server" can last that long once back online.
+- A hidden tab that the browser slows down may not mark documents as stuck, because each late check looks like waking from sleep. Shown again, it can say "Syncing…" for up to 30 seconds first. It never says "All changes synced" wrongly.
 
 ## Tests (each written first, and seen to fail)
 

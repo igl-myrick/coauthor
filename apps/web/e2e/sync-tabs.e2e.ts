@@ -2,10 +2,8 @@
 // takes over when it closes (spec §6.1). Unit tests cover this with a fake lock; these use the
 // browser's own.
 import { randomBytes } from 'node:crypto';
-import { createConfirmedUser, localProject } from '@coauthor/server/local-stack';
 import { expect, test, type Page, type Request, type Response } from '@playwright/test';
-import { createDocument, signIn } from './app';
-import type { TestUser } from './users';
+import { createDocument, newUser, signIn } from './app';
 
 // One metadata sync: the worker pulls on start, on focus and every 30 seconds.
 const ONE_SYNC = 45_000;
@@ -21,20 +19,6 @@ const newTitle = (name: string) => `${name} ${randomBytes(4).toString('hex')}`;
 
 const rowLink = (page: Page, title: string) =>
   page.getByRole('list', { name: 'All documents' }).getByRole('link', { name: title, exact: true });
-
-/**
- * A user of this test's own. The other tests' users collect documents, and Playwright's WebKit on
- * Windows takes about 15 ms to save or read each one, so a first sync could take over 10 seconds.
- */
-async function newUser(): Promise<TestUser> {
-  const user = {
-    email: `e2e-${randomBytes(6).toString('hex')}@example.com`,
-    password: randomBytes(18).toString('base64url'),
-    displayName: 'Tabs E2E',
-  };
-  await createConfirmedUser(localProject(), user);
-  return user;
-}
 
 /** The sync requests this tab sends, by RPC name. The list grows as they go out. */
 function syncRequests(page: Page): string[] {
