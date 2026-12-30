@@ -64,6 +64,12 @@ export async function createDocument(page: Page, title: string): Promise<void> {
 const ONE_SYNC = 45_000;
 
 /**
+ * For a change saved on this device to show. It takes a moment, but on a busy computer a click
+ * alone took 3 seconds in WebKit, and what it changes over 5.
+ */
+export const SAVED_HERE = 15_000;
+
+/**
  * Adds someone to the open document in the share dialog, and waits until the server has it. The
  * dialog stays open. Their row is waited for first: until it shows, nothing says "Waiting to
  * sync", which would pass for synced, and the dialog is still changing size, so a click in it can
@@ -87,7 +93,7 @@ export async function addToDocument(
     .getByRole('list', { name: 'People with access' })
     .getByRole('listitem')
     .filter({ hasText: person.displayName });
-  await expect(row).toBeVisible();
+  await expect(row).toBeVisible({ timeout: SAVED_HERE });
   await expect(row.getByText('Waiting to sync')).toHaveCount(0, { timeout: ONE_SYNC });
   return dialog;
 }
@@ -155,8 +161,8 @@ export async function chooseAction(page: Page, title: string, entry: string): Pr
 export async function confirmAction(page: Page, title: string, entry: string): Promise<void> {
   await chooseAction(page, title, entry);
   await page.getByRole('alertdialog').getByRole('button', { name: entry, exact: true }).click();
-  await expect(page.getByRole('alertdialog')).toHaveCount(0);
-  await expect(rowLink(page, title)).toHaveCount(0);
+  await expect(page.getByRole('alertdialog')).toHaveCount(0, { timeout: SAVED_HERE });
+  await expect(rowLink(page, title)).toHaveCount(0, { timeout: SAVED_HERE });
 }
 
 /** Adds a line at the end of the document. */
@@ -362,12 +368,20 @@ export async function showAllThreads(context: BrowserContext): Promise<void> {
 export async function collabConnection(context: BrowserContext) {
   let cut = false;
   const open = new Set<WebSocketRoute>();
+  const forbidden = new Set<string>();
   await context.routeWebSocket(new RegExp(`:${E2E_COLLAB_PORT}`), async (socket) => {
     if (cut) {
       await socket.close();
       return;
     }
-    socket.connectToServer();
+    const server = socket.connectToServer();
+    // Refusing a document, the server sends its name and the reason in one message.
+    server.onMessage((message) => {
+      const text = typeof message === 'string' ? message : message.toString('latin1');
+      const id = /doc:([0-9a-f-]{36})[^]*forbidden/.exec(text)?.[1];
+      if (id !== undefined) forbidden.add(id);
+      socket.send(message);
+    });
     open.add(socket);
   });
   return {
@@ -379,6 +393,8 @@ export async function collabConnection(context: BrowserContext) {
     restore: () => {
       cut = false;
     },
+    /** Whether the server has refused someone here the document, as they have no access to it. */
+    isForbidden: (documentId: string) => forbidden.has(documentId),
   };
 }
 
@@ -399,6 +415,7 @@ export async function offlineSwitch(context: BrowserContext) {
       collab.restore();
       await context.setOffline(false);
     },
+    isForbidden: collab.isForbidden,
   };
 }
 
