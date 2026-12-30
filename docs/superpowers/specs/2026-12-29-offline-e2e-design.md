@@ -58,8 +58,8 @@ What is stored on a device is read with `whereSaved` in `app.ts`.
 
 For each: reproduce it first, then decide. Neither message is removed as a whole.
 
-1. **"Recording what the server has of document … failed AbortError"** (`content-manager.ts`), seen in Firefox's background upload tests, and "Uploading changes in closed documents failed AbortError" (`background-upload.ts`). Likely cause, not confirmed: the browser cancels a write while a tab closes. The change then only stays marked as waiting, which is harmless. `waiting.ts` already ignores `AbortError`. Compare with a version from before 5.3, to see whether it is older. If confirmed, stop logging it only when the page is going away; an `AbortError` at any other time, such as on a full device, is still logged.
-2. **"Resetting document … to the server's version failed … changed on this device meanwhile"** (`reset-refused.ts`). The reset stops on purpose when something changed, and tries again later. Find what changed in the runs that log it. If it was a real edit or Yjs's own cleanup, which the code expects, the stop is not a failure and isn't logged as one, but it is still retried as now. If nothing should have changed, it is a bug.
+1. **"Recording what the server has of document … failed AbortError"** (`content-manager.ts`), seen in Firefox's background upload tests, and "Uploading changes in closed documents failed AbortError" (`background-upload.ts`). Likely cause, not confirmed: the browser cancels a write while a tab closes. The change then only stays marked as waiting, which is harmless. `waiting.ts` already ignores `AbortError`. Compare with a version from before 5.3, to see whether it is older. If confirmed, stop logging it only when the page is going away; an `AbortError` at any other time, such as on a full device, is still logged. **Found:** confirmed. Every timed one came 22 to 75 ms before the page was gone, once the test had begun closing its browser context, and before any page event. So the page can't be asked whether it is closing: the warning waits a second instead, which only a page that stays open reaches (`warn-unless-closing.ts`). The "Uploading…" one didn't appear in these runs, and is treated the same.
+2. **"Resetting document … to the server's version failed … changed on this device meanwhile"** (`reset-refused.ts`). The reset stops on purpose when something changed, and tries again later. Find what changed in the runs that log it. If it was a real edit or Yjs's own cleanup, which the code expects, the stop is not a failure and isn't logged as one, but it is still retried as now. If nothing should have changed, it is a bug. **Found:** not once in 30 runs of `refused-edits`, so the code is as it was and the cause is still open.
 
 If either turns out to be a bug, show the maintainer the cause before fixing it.
 
@@ -69,7 +69,7 @@ If either turns out to be a bug, show the maintainer the cause before fixing it.
 
 Two tests, not one, make the access check fail by revoking `collab_access` for the whole database: "unavailable, then retried" in `content-connection.live.test.ts`, and "presence returns after an unavailable retry" in `content-manager.live.test.ts`. Instead, the test's own server refuses with `unavailable`, through an extension added to it, as `holdAdmission` does. The server itself doesn't change. That a real database failure gives `unavailable` stays covered by `server.test.ts` ("a database failure refuses as unavailable, and is logged").
 
-Each run's setup also sets the `collab_server` password on the shared database, so two runs starting together might collide there. Not seen yet. **(call)** If it happens, the setup tries again; that is test code, and in scope.
+Each run's setup also sets the `collab_server` password on the shared database, so two runs starting together might collide there. Not seen yet. **(call)** If it happens, the setup tries again; that is test code, and in scope. **Found:** it didn't in five double runs, so nothing was added.
 
 ## Test output
 
@@ -97,7 +97,7 @@ Names and shape of the shared setup, how the warnings are reproduced, and the wo
 - Each fails when what it checks is broken on purpose: for test 1, content cleared on trash; for 2 and 3, content kept on removal, and for 3 also the server accepting a revoked person; for 4, the trashed document editable.
 - `refused-edits` and `background-upload` pass 10 times in the browsers they run in.
 - Two runs of the web app's live tests at once pass 5 times in a row.
-- **(call)** These repeats are spaced out, because local sign-in allows 30 in 5 minutes. The limit isn't changed.
+- **(call)** The local sign-in limit isn't changed. **Found:** it doesn't get in the way: 45 sign-ins in a row all worked.
 - The three messages above are gone from `pnpm test`.
 - The CI browser jobs stay well within their 30 minutes; the added time is reported.
 - The definition of done in `CLAUDE.md` passes, and 5.6's row in the slice plan says what was found and what is left.
