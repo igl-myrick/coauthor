@@ -21,6 +21,7 @@ import type { OutdatedStore } from './outdated-store';
 import { createPresenceHandle, PRESENCE_GRACE_MS, type PresenceHandle } from './presence-handle';
 import { createRefusalWatch, type RefusalWatch } from './refusal-watch';
 import { resetRefused, type ResetOutcome } from './reset-refused';
+import { stillHere } from './still-here';
 
 export type ContentManager = {
   /**
@@ -82,7 +83,7 @@ export type UploadOutcome =
    * edits still to be set aside isn't among them: try again later.
    */
   | { kind: 'finished'; refused: DocumentKind[] }
-  /** Dropped, timed out, paused, or closed from elsewhere: try again later. */
+  /** Dropped, timed out, paused, removed from the device, or closed from elsewhere: try later. */
   | { kind: 'interrupted' }
   /** The stored content can't be loaded. */
   | { kind: 'unreadable' };
@@ -142,7 +143,8 @@ type Hold = {
   /** The docs seen connected during the hold: only those can drop. */
   readonly connected: Set<Channel>;
   /**
-   * `starting`: its connections are being started one by one, so what one says may be stale.
+   * `starting`: the document is being checked (`Entry.check`), or its connections are being started
+   * one by one, so what one says may be stale.
    * `finishing`: both docs are finished; what the server has is being recorded, and then what it
    * refused is reset.
    */
@@ -171,6 +173,11 @@ type Entry = {
   leases: number;
   hold: Hold | null;
   onServer: boolean;
+  /**
+   * Opened for an upload, whether the document is still on this device (`stillHere`). Unless it is
+   * `null`, nothing connects, a screen's lease included.
+   */
+  check: 'pending' | 'gone' | null;
   closed: boolean;
   closeTimer: ReturnType<typeof setTimeout> | null;
   /** Settles once every `markUploaded` started so far has; never rejects. */
@@ -292,6 +299,7 @@ export function createContentManager(options: {
   function mayConnect(entry: Entry, channel: Channel): boolean {
     return (
       entry.onServer &&
+      entry.check === null &&
       [entry.content, channel].every((each) => each.load === 'loaded' && !isRefused(each))
     );
   }
@@ -430,6 +438,59 @@ export function createContentManager(options: {
     clearTimeout(hold.timer);
     hold.resolve(outcome);
     closeIfUnused(entry);
+  }
+
+  /**
+   * Connects an entry opened for an upload, once its docs have loaded and its document is still
+   * there. Loading adds their rows, so a removal meanwhile (leaving, sign-out, in any tab) would
+   * leave them behind: that is why this carries on even if the entry closes. Never rejects.
+   */
+  async function checkThenUpload(entry: Entry): Promise<void> {
+    const { documentId } = entry;
+    entry.check = 'pending';
+    const loads = await Promise.allSettled([
+      entry.content.session.loaded,
+      entry.comments.session.loaded,
+    ]);
+    let here: boolean;
+    try {
+      here = await stillHere(db, documentId, entry.userId);
+    } catch (error) {
+      // Not known to be gone, so a screen that has it open meanwhile carries on.
+      entry.check = null;
+      // Expected when the database went away with the entry.
+      if (entry.closed && !db.isOpen()) return;
+      console.warn('Checking a document before uploading its changes failed', error);
+      endHold(entry, { kind: 'interrupted' });
+      startIfEligible(entry);
+      return;
+    }
+    if (!here) {
+      // A screen that has it open closes by itself, as after any removal.
+      entry.check = 'gone';
+      endHold(entry, { kind: 'interrupted' });
+      return;
+    }
+    entry.check = null;
+    if (entry.closed) return;
+    for (const load of loads) if (load.status === 'rejected') warnUnloaded(entry, load.reason);
+    if (entry.hold === null) startIfEligible(entry);
+    else startUpload(entry, entry.hold);
+  }
+
+  /** The caller has checked that the server has the document. */
+  function startUpload(entry: Entry, hold: Hold): void {
+    entry.onServer = true;
+    startIfEligible(entry);
+    hold.phase = 'running';
+    // Open already, it may have nothing left to wait for.
+    checkHold(entry);
+  }
+
+  /** Logs a doc that failed to load for an upload. A screen logs its own. */
+  function warnUnloaded(entry: Entry, error: unknown): void {
+    if (entry.hold === null || entry.leases > 0) return;
+    console.warn('Opening a document to upload its changes failed', error);
   }
 
   /** How far a hold has got with one of the entry's docs. */
@@ -669,6 +730,7 @@ export function createContentManager(options: {
       leases: 0,
       hold: null,
       onServer: false,
+      check: null,
       closed: false,
       closeTimer: null,
       marked: Promise.resolve(),
@@ -702,10 +764,8 @@ export function createContentManager(options: {
         },
         (error: unknown) => {
           channel.load = 'failed';
-          // A screen logs its own; nobody else would log this one.
-          if (entry.hold !== null && entry.leases === 0) {
-            console.warn('Opening a document to upload its changes failed', error);
-          }
+          // During the check, it may only be that the document was removed.
+          if (entry.check === null) warnUnloaded(entry, error);
           checkHold(entry);
           entry.refusals.check();
         },
@@ -735,10 +795,11 @@ export function createContentManager(options: {
   return {
     acquire(documentId, owner) {
       const held = entries.get(documentId);
-      // Held for another user: the device has switched, and that entry is stale.
-      if (held !== undefined && held.userId !== owner) closeEntry(held);
-      const entry =
-        held !== undefined && held.userId === owner ? held : openEntry(documentId, owner);
+      // Held for another user: the device has switched, and that entry is stale. So is one whose
+      // document was removed, if it is back now: what that one holds is no longer saved.
+      const stale = held !== undefined && (held.userId !== owner || held.check === 'gone');
+      if (stale) closeEntry(held);
+      const entry = held !== undefined && !stale ? held : openEntry(documentId, owner);
       if (entry.closeTimer !== null) clearTimeout(entry.closeTimer);
       entry.closeTimer = null;
       entry.leases += 1;
@@ -865,11 +926,12 @@ export function createContentManager(options: {
       if (entry.leases === 0) entry.presence.setLocalState(null);
       const hold = startHold(entry);
       entry.hold = hold;
-      entry.onServer = true;
-      startIfEligible(entry);
-      hold.phase = 'running';
-      // Open already, it may have nothing left to wait for.
-      checkHold(entry);
+      if (entry.check === 'gone') endHold(entry, { kind: 'interrupted' });
+      // Checked for an earlier upload, it starts this one when that is done.
+      else if (entry.check === null) {
+        if (entry.onServer) startUpload(entry, hold);
+        else void checkThenUpload(entry);
+      }
       return hold.outcome;
     },
     unsavedDocuments() {

@@ -459,6 +459,22 @@ test('skips a document if someone else has signed in before its turn', async () 
   expect([calls[1]?.documentId, calls[1]?.userId]).toEqual([first, next]);
 });
 
+test('skips a document removed while it is being checked', async () => {
+  const removed = await waitingDocument();
+  const kept = await waitingDocument();
+  const { locks } = fakeLocks();
+  const query = locks.query.bind(locks);
+  locks.query = async () => {
+    await db.documents.delete(removed);
+    return query();
+  };
+  const { content, uploaded } = scriptedContent();
+  start(content, { locks, concurrency: 1 });
+  await vi.waitFor(() => {
+    expect(uploaded()).toEqual([kept]);
+  });
+});
+
 test('uploads at most three at a time, and a trigger meanwhile adds one round after', async () => {
   for (let i = 0; i < 5; i += 1) await waitingDocument();
   const { content, calls, peak } = scriptedContent(() => undefined);

@@ -2,7 +2,12 @@
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider';
 import { CONTENT_FIELD, editorExtensions } from '@coauthor/editor';
 import { createThread, placeThread, readThreads, type Anchor } from '@coauthor/editor/comments';
-import { contentStamp, replaceContent, waitingContent } from '@coauthor/editor/persistence';
+import {
+  contentStamp,
+  replaceContent,
+  saveContent,
+  waitingContent,
+} from '@coauthor/editor/persistence';
 import { createCollabServer, type CollabServer } from '@coauthor/server';
 import {
   adminSql,
@@ -16,7 +21,13 @@ import {
   trashDocument,
 } from '@coauthor/server/testing';
 import { uuidv7, type Role } from '@coauthor/shared';
-import { bindUser, createLocalDatabase, type LocalDatabase } from '@coauthor/sync';
+import {
+  bindUser,
+  clearLocalData,
+  createLocalDatabase,
+  leaveDocument,
+  type LocalDatabase,
+} from '@coauthor/sync';
 import { Editor } from '@tiptap/react';
 import type { Socket } from 'node:net';
 import { afterEach, beforeAll, expect, test, vi } from 'vitest';
@@ -1829,8 +1840,7 @@ test.each(['the tab that uploads', 'another tab'])(
     const server = await startServer();
     const documentId = await seedDocument(owner.id);
     const db = newDatabase();
-    await bindUser(db, owner.id);
-    await putDocument(db, { id: documentId });
+    await putOnDevice(db, documentId, owner);
     const holder = managerFor(server.port, tokenOf(owner), LATE_RECORD, db);
     holder.resume(owner.id);
     uploaderFor(db, holder);
@@ -1930,6 +1940,12 @@ const BOTH = { content: 'written offline', comments: 'remarked offline' };
 const FINISHED = { kind: 'finished', refused: [] };
 const INTERRUPTED = { kind: 'interrupted' };
 
+/** Makes `user` the device's user, with `documentId` on it: only then is it uploaded. */
+async function putOnDevice(db: LocalDatabase, documentId: string, user: User): Promise<void> {
+  await bindUser(db, user.id);
+  await putDocument(db, { id: documentId });
+}
+
 /** A device of `user` with `BOTH` written offline to `documentId`, now closed, and resumed. */
 async function deviceWithChanges(
   port: number,
@@ -1939,6 +1955,7 @@ async function deviceWithChanges(
   getToken: () => Promise<string | null> = tokenOf(user),
 ) {
   const db = newDatabase();
+  await putOnDevice(db, documentId, user);
   const manager = managerFor(port, getToken, options, db);
   await writeOffline(manager, db, documentId, user, BOTH);
   manager.resume(user.id);
@@ -2036,6 +2053,7 @@ test("a viewer's clean document finishes", async () => {
   await until(writer, isSettled);
 
   const db = newDatabase();
+  await putOnDevice(db, documentId, other);
   const manager = managerFor(port, tokenOf(other), {}, db);
   manager.resume(other.id);
   expect(await manager.uploadInBackground(documentId, other.id)).toEqual({
@@ -2195,6 +2213,7 @@ test('paused mid-upload, the rest stays waiting and a later upload finishes it',
   const server = await startServer();
   const documentId = await seedDocument(owner.id);
   const db = newDatabase();
+  await putOnDevice(db, documentId, owner);
   const manager = managerFor(server.port, tokenOf(owner), {}, db);
   const lease = await openLive(manager, documentId, owner);
   await until(lease, isSettled);
@@ -2343,6 +2362,230 @@ test('starting an upload of an open document whose connections had paused doesnâ
   token = owner.token;
   expect(await manager.uploadInBackground(documentId, owner.id)).toEqual(FINISHED);
   expect(await waitingContent(db)).toEqual([]);
+});
+
+// Removed from the device while it opens for an upload (background upload design).
+
+/** Every content row on the device, of any document. */
+const contentRows = (db: LocalDatabase) => db.contents.toCollection().primaryKeys();
+
+/** Signs out as another tab does, agreeing to lose what is in `documentId`. */
+const clearDevice = (db: LocalDatabase, documentId: string, user: User) =>
+  clearLocalData(db, user.id, {
+    agreed: [{ documentId, setAside: false, refused: false }],
+  });
+
+/** Holds back the loading of `kind` until the result is called. */
+function holdLoad(kind: 'content' | 'comments'): () => void {
+  let letGo = () => {};
+  heldBack.set(kind, new Promise((resolve) => (letGo = resolve)));
+  return () => {
+    letGo();
+  };
+}
+
+/** Resolves once both rows are there, which opening a document adds before it loads them. */
+const untilRowsAdded = (db: LocalDatabase, documentId: string) =>
+  vi.waitFor(async () => {
+    expect(await contentRows(db)).toEqual([documentId, `${documentId}:comments`]);
+  });
+
+test.each([
+  ['leaving', leaveDocument],
+  ['signing out', (db: LocalDatabase, id: string) => clearDevice(db, id, owner)],
+] as const)(
+  "%s during the uploader's last check leaves nothing behind, and nothing connects",
+  async (_, remove) => {
+    const server = await startServer();
+    const documentId = await seedDocument(owner.id);
+    const { db, manager } = await deviceWithChanges(server.port, documentId, owner);
+    const upload = vi.spyOn(manager, 'uploadInBackground');
+    // A round reads who is signed in as it starts, and again in its last check.
+    const read = db.syncMeta.get.bind(db.syncMeta) as (key: string) => unknown;
+    let reads = 0;
+    let removed: Promise<void> | undefined;
+    vi.spyOn(db.syncMeta, 'get').mockImplementation(((key: string) => {
+      const result = read(key);
+      reads += 1;
+      if (reads === 2) removed = remove(db, documentId);
+      return result;
+    }) as typeof db.syncMeta.get);
+
+    uploaderFor(db, manager);
+    await vi.waitFor(() => {
+      expect(upload).toHaveBeenCalledTimes(1);
+    });
+
+    expect.soft(await upload.mock.results[0]?.value).toEqual(INTERRUPTED);
+    await removed;
+    expect.soft(await contentRows(db)).toEqual([]);
+    expect(manager.observe(documentId, owner.id)).toBeNull();
+    expect(server.asked).toEqual([]);
+  },
+);
+
+test.each(['content', 'comments'] as const)(
+  'left with its %s still loading, an upload is interrupted, not unreadable',
+  async (kind) => {
+    const server = await startServer();
+    const documentId = await seedDocument(owner.id);
+    const { db, manager } = await deviceWithChanges(server.port, documentId, owner);
+    const letGo = holdLoad(kind);
+    const upload = manager.uploadInBackground(documentId, owner.id);
+    await untilRowsAdded(db, documentId);
+
+    await leaveDocument(db, documentId);
+    letGo();
+
+    expect(await upload).toEqual(INTERRUPTED);
+    expect(await contentRows(db)).toEqual([]);
+    expect(server.asked).toEqual([]);
+  },
+);
+
+test.each([
+  ['paused', (manager: ContentManager) => manager.pause()],
+  ['discarded', (manager: ContentManager, id: string) => manager.discard(id)],
+  ['closed with every other', (manager: ContentManager) => manager.closeAll()],
+] as const)('an upload %s while it opens a removed document still clears it', async (_, close) => {
+  const server = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const { db, manager } = await deviceWithChanges(server.port, documentId, owner);
+  await clearDevice(db, documentId, owner);
+
+  const upload = manager.uploadInBackground(documentId, owner.id);
+  close(manager, documentId);
+
+  expect(await upload).toEqual(INTERRUPTED);
+  // Its rows may still be on their way in: a write asked for now comes after them, and the check
+  // after that one.
+  await db.transaction('rw', db.contents, () => db.contents.count());
+  await vi.waitFor(async () => {
+    expect(await contentRows(db)).toEqual([]);
+  });
+  expect(server.asked).toEqual([]);
+});
+
+test("an upload that outlives a change of user leaves the new user's content alone", async () => {
+  const server = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const { db, manager } = await deviceWithChanges(server.port, documentId, owner);
+  const letGo = holdLoad('comments');
+  const upload = manager.uploadInBackground(documentId, owner.id);
+  await untilRowsAdded(db, documentId);
+
+  // In another tab: the document is shared with the new user too, who has written in it.
+  await clearDevice(db, documentId, owner);
+  await putOnDevice(db, documentId, other);
+  const theirs = new Y.Doc();
+  theirs.getText('t').insert(0, 'theirs');
+  await saveContent(db, documentId, theirs);
+  letGo();
+
+  expect(await upload).toEqual(INTERRUPTED);
+  expect(server.asked).toEqual([]);
+  expect(await waitingKinds(db)).toEqual(['content']);
+  const lease = managerFor(1, tokenOf(other), {}, db).acquire(documentId, other.id);
+  await lease.session.loaded;
+  expect(text(lease)).toBe('theirs');
+});
+
+test.each([
+  ['', () => {}],
+  [
+    ', and the upload is interrupted',
+    (manager: ContentManager) => {
+      manager.pause();
+      manager.resume(owner.id);
+    },
+  ],
+] as const)(
+  'opened for a screen during the check%s, a document connects after it, with its content',
+  async (_, interrupt) => {
+    const server = await startServer();
+    const documentId = await seedDocument(owner.id);
+    const { db, manager } = await deviceWithChanges(server.port, documentId, owner);
+    const letGo = holdLoad('comments');
+    const upload = manager.uploadInBackground(documentId, owner.id);
+    const lease = manager.acquire(documentId, owner.id);
+    lease.setOnServer();
+    interrupt(manager);
+    await lease.session.loaded;
+    // Loaded, a document opened for a screen alone would connect now.
+    await sleep(100);
+    expect(server.asked).toEqual([]);
+    expect(lease.getState()).toEqual({ kind: 'waiting' });
+    lease.session.doc.getText('t').insert(0, 'during the check, ');
+
+    letGo();
+
+    await until(lease, isSettled);
+    await until(lease.comments, isSettled);
+    await upload;
+    expect(lease.session.doc.isDestroyed).toBe(false);
+    expect([text(lease), comments(lease).toJSON()]).toEqual([
+      `during the check, ${BOTH.content}`,
+      BOTH.comments,
+    ]);
+    await vi.waitFor(
+      async () => {
+        expect(await waitingContent(db)).toEqual([]);
+      },
+      { timeout: 5000 },
+    );
+    expect(await serverText(server.port, documentId)).toBe(`during the check, ${BOTH.content}`);
+  },
+);
+
+test('removed while a screen has it open, then shared again, a document opens afresh', async () => {
+  const server = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const { db, manager } = await deviceWithChanges(server.port, documentId, owner);
+  const letGo = holdLoad('comments');
+  const upload = manager.uploadInBackground(documentId, owner.id);
+  const stale = manager.acquire(documentId, owner.id);
+  stale.setOnServer();
+  await untilRowsAdded(db, documentId);
+  await leaveDocument(db, documentId);
+  letGo();
+  expect(await upload).toEqual(INTERRUPTED);
+  expect(await contentRows(db)).toEqual([]);
+  expect(server.asked).toEqual([]);
+
+  heldBack.clear();
+  await putDocument(db, { id: documentId });
+  const lease = await openLive(manager, documentId, owner);
+  expect(lease.session.doc).not.toBe(stale.session.doc);
+  lease.session.doc.getText('t').insert(0, 'again');
+  await vi.waitFor(async () => {
+    expect(await contentRows(db)).toHaveLength(2);
+  });
+  await until(lease, isSettled);
+});
+
+test('a check that fails interrupts the upload, clears nothing, and lets a screen connect', async () => {
+  const server = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const { db, manager } = await deviceWithChanges(server.port, documentId, owner);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const read = vi.spyOn(db.documents, 'get').mockRejectedValue(new Error('no read'));
+  cleanups.push(() => {
+    warn.mockRestore();
+  });
+
+  expect(await manager.uploadInBackground(documentId, owner.id)).toEqual(INTERRUPTED);
+  expect(manager.observe(documentId, owner.id)).toBeNull();
+  expect(await waitingKinds(db)).toEqual(['comments', 'content']);
+  expect(server.asked).toEqual([]);
+  expect(warn).toHaveBeenCalledWith(expect.any(String), new Error('no read'));
+
+  const upload = manager.uploadInBackground(documentId, owner.id);
+  const lease = manager.acquire(documentId, owner.id);
+  lease.setOnServer();
+  expect(await upload).toEqual(INTERRUPTED);
+  await until(lease, isSettled);
+  expect(text(lease)).toBe(BOTH.content);
+  read.mockRestore();
 });
 
 // Edits the server refused, because the role was lowered (refused edits design).

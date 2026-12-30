@@ -86,8 +86,10 @@ export function startBackgroundUpload(options: {
     // Open in a tab, it uploads itself.
     const { held = [] } = await lockManager.query();
     if (held.some((lock) => lock.name === `coauthor-open:${db.name}:${documentId}`)) return;
-    // Last, so that nothing comes between these checks and the upload.
-    if ((await signedInUserId(db)) !== userId || stopped) return;
+    // Last, so that little comes between these checks and the upload. A removal still can: the
+    // manager checks again once it has opened the document.
+    const [row, current] = await Promise.all([db.documents.get(documentId), signedInUserId(db)]);
+    if (row === undefined || current !== userId || stopped) return;
 
     const outcome = await content.uploadInBackground(documentId, userId);
     if (outcome.kind === 'unreadable') unreadable.add(documentId);
