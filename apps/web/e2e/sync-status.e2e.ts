@@ -13,6 +13,7 @@ import {
   offlineSwitch,
   openFromList,
   railStatus,
+  rowLink,
   signIn,
 } from './app';
 
@@ -125,10 +126,17 @@ test("every tab says the server can't be reached", async ({ context, page }) => 
 });
 
 test('typing online never shows "Syncing…" in the rail', async ({ context, page }) => {
-  const network = await offlineSwitch(context);
   const title = newTitle('Typing');
   await signIn(page, await newUser());
   await createDocument(page, title);
+  await expect(documentStatus(page)).toHaveText('Saved', { timeout: ONE_SYNC });
+  // The rail reads what waits once a second, so on a busy computer it can still say "All changes
+  // synced" from before the title, which is then on its way while we type. A new page has read it.
+  await goToList(page);
+  await expect(rowLink(page, title)).toBeVisible();
+  await page.reload();
+  await expectAllSynced(page);
+  await openFromList(page, title);
   await expect(documentStatus(page)).toHaveText('Saved', { timeout: ONE_SYNC });
   await expectAllSynced(page);
 
@@ -142,8 +150,9 @@ test('typing online never shows "Syncing…" in the rail', async ({ context, pag
   await expect(documentStatus(page)).toHaveText('Saved', { timeout: ONE_SYNC });
   expect(await said()).not.toContain('Syncing…');
 
-  // The recording does notice a change.
-  await network.goOffline(page);
+  // The recording does notice a change. Not `offlineSwitch`: it passes the socket's messages
+  // through the test, so on a busy computer answers take long enough for an honest "Syncing…".
+  await context.setOffline(true);
   await expect(railStatus(page)).toHaveText(/^Offline · /);
   expect((await said()).filter((words) => words.startsWith('Offline · '))).not.toEqual([]);
 });
