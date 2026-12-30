@@ -21,6 +21,7 @@ import type { OutdatedStore } from './outdated-store';
 import { createPresenceHandle, PRESENCE_GRACE_MS, type PresenceHandle } from './presence-handle';
 import { createRefusalWatch, type RefusalWatch } from './refusal-watch';
 import { resetRefused, type ResetOutcome } from './reset-refused';
+import { warnUnlessClosing } from './warn-unless-closing';
 import { stillHere } from './still-here';
 
 export type ContentManager = {
@@ -343,7 +344,7 @@ export function createContentManager(options: {
       } catch (error) {
         // The changes stay waiting. Expected when the database went away with the entry.
         if (entry.closed && !db.isOpen()) return;
-        console.warn(`Recording what the server has of document ${kind} failed`, error);
+        warnUnlessClosing(`Recording what the server has of document ${kind} failed`, error);
       }
     };
     entry.marked = Promise.all([entry.marked, mark()]).then(() => undefined);

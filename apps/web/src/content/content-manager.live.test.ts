@@ -1713,6 +1713,38 @@ test('what the server has failing to be recorded is logged, and the document sti
   }
 });
 
+test('a record the browser cancels is logged only once the page outlives it', async () => {
+  const { port } = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const db = newDatabase();
+  const manager = managerFor(port, tokenOf(owner), {}, db);
+  const lease = manager.acquire(documentId, owner.id);
+  await Promise.all([lease.session.loaded, lease.comments.session.loaded]);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const cancelled = new DOMException('Aborted', 'AbortError');
+  const transaction = vi.spyOn(db, 'transaction').mockImplementation(() => {
+    throw cancelled;
+  });
+  cleanups.push(() => {
+    transaction.mockRestore();
+    warn.mockRestore();
+  });
+
+  lease.setOnServer();
+  manager.resume(owner.id);
+  await until(lease, isSettled);
+  expect(warn).not.toHaveBeenCalled();
+  await vi.waitFor(
+    () => {
+      expect(warn).toHaveBeenCalledWith(
+        'Recording what the server has of document content failed',
+        cancelled,
+      );
+    },
+    { timeout: 5000 },
+  );
+});
+
 test('closing and deleting the database while the record is being written is quiet', async () => {
   const { port } = await startServer();
   const documentId = await seedDocument(owner.id);

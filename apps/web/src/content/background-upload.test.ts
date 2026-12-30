@@ -656,6 +656,39 @@ test('a new comment uploads though the content was refused', async () => {
   expect(times()).toBe(2);
 });
 
+test('a read cancelled by the browser is logged only once the page outlives it', async () => {
+  await waitingDocument();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  // As Dexie passes it on.
+  const cancelled = Object.assign(new Error('Aborted'), { name: 'AbortError' });
+  const failed = new Error('no');
+  const rows = vi.spyOn(db.documents, 'get').mockRejectedValueOnce(cancelled);
+  rows.mockRejectedValue(failed);
+  const uploader = start(scriptedContent().content);
+  // Before the first round it holds no lock yet, and wouldn't be asked.
+  await vi.waitFor(() => {
+    expect(rows).toHaveBeenCalled();
+  });
+  uploader.uploadNow();
+
+  // The next round's failure is logged first, though it came later.
+  await vi.waitFor(() => {
+    expect(warn).toHaveBeenCalled();
+  });
+  const logged = 'Uploading changes in closed documents failed';
+  expect(warn.mock.calls).toEqual([[logged, failed]]);
+  await vi.waitFor(
+    () => {
+      expect(warn.mock.calls).toEqual([
+        [logged, failed],
+        [logged, cancelled],
+      ]);
+    },
+    { timeout: 3000 },
+  );
+  rows.mockRestore();
+});
+
 test('a database error is logged once a round, and later rounds still run', async () => {
   const first = await waitingDocument();
   const second = await waitingDocument();

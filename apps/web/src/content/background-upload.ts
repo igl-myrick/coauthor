@@ -5,6 +5,7 @@ import { contentKey, waitingContent, type WaitingContent } from '@coauthor/edito
 import type { Uuid } from '@coauthor/shared';
 import { signedInUserId, type LocalDatabase } from '@coauthor/sync';
 import type { ContentManager } from './content-manager';
+import { warnUnlessClosing } from './warn-unless-closing';
 
 export type BackgroundUpload = {
   /**
@@ -129,7 +130,7 @@ export function startBackgroundUpload(options: {
     }
     // After `stop`, expected: the database may have closed for an upgrade.
     if (failure !== undefined && !stopped) {
-      console.warn('Uploading changes in closed documents failed', failure.error);
+      warnUnlessClosing('Uploading changes in closed documents failed', failure.error);
     }
   }
 
