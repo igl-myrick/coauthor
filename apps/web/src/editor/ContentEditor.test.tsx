@@ -194,6 +194,44 @@ test('content it cannot parse locks the editor and keeps the doc', async () => {
   expect(doc.getXmlFragment(CONTENT_FIELD).toJSON()).toContain('Hello');
 });
 
+// The toolbar goes only once the screen has heard of it, and its commands don't ask whether the
+// editor is editable. What keeps the content is the binding, which stops writing: `ReadOnlyContent`
+// refuses a command too, but alone it wouldn't stop the binding from deleting what it can't read.
+test.each<[string, (editor: Editor) => boolean]>([
+  ['bold', (editor) => editor.chain().selectAll().toggleBold().run()],
+  ['a heading', (editor) => editor.chain().selectAll().toggleHeading({ level: 1 }).run()],
+  ['inserting text', (editor) => editor.commands.insertContent('More')],
+  ['clearing', (editor) => editor.commands.clearContent()],
+])('%s changes nothing from the moment unknown content arrives', async (_, command) => {
+  const doc = docWithParagraph('Hello');
+  const { textbox, getEditor } = renderEditor(doc);
+  await waitFor(() => {
+    expect(textbox().textContent).toBe('Hello');
+  });
+  const content = () => doc.getXmlFragment(CONTENT_FIELD).toJSON();
+  const updates = vi.fn();
+
+  let arrived = '';
+  act(() => {
+    Y.applyUpdate(doc, unknownNodeUpdate(doc), 'remote');
+    arrived = content();
+    doc.on('update', updates);
+    // Before React has rendered anything of it.
+    command(getEditor());
+  });
+  expect(arrived).toContain('callout');
+  expect(content()).toBe(arrived);
+
+  // Nor once it has, or if something makes the editor editable again.
+  act(() => {
+    command(getEditor());
+    getEditor().setEditable(true);
+    command(getEditor());
+  });
+  expect(content()).toBe(arrived);
+  expect(updates).not.toHaveBeenCalled();
+});
+
 test('unknown content on load also locks and stays locked', async () => {
   const doc = docWithParagraph('Hello');
   Y.applyUpdate(doc, unknownNodeUpdate(doc));

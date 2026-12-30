@@ -104,8 +104,8 @@ export function ContentEditor({
   );
 
   // Not from the handler above: with unreadable content it runs while this renders, when React
-  // doesn't allow changing the screen's state. Before the next paint, so that the toolbar is never
-  // seen working on a locked page.
+  // doesn't allow changing the screen's state. Before the next paint, so that the toolbar never
+  // shows on a locked page. Its commands would change nothing there anyway.
   useLayoutEffect(() => {
     if (locked) onContentErrorRef.current();
   }, [locked]);
