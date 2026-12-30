@@ -1,6 +1,6 @@
 # Offline end-to-end tests (task 5.6): design
 
-Status: waiting for the maintainer's approval · 2026-12-29
+Status: approved by the maintainer · 2026-12-29
 
 "The spec" means `docs/superpowers/specs/2026-12-01-domain-model-and-database-design.md`. **(call)** marks a decision the author made, not the maintainer.
 
