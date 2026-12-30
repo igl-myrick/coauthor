@@ -17,6 +17,7 @@ export function fakeSyncStatus(): SyncStatusSource & {
       };
     },
     getSnapshot: () => snapshot,
+    readNow: () => Promise.resolve(true),
     set(kind, counted = []) {
       const before = snapshot.counted;
       const same = before.size === counted.length && counted.every((id) => before.has(id));

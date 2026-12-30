@@ -92,8 +92,10 @@ export function waitingDocuments(
 /**
  * Calls `onChange` with the waiting documents, now and after changes, in this tab or another,
  * reading at most once every `everyMs`: typing changes the database many times a second. A change
- * to `unsaved` alone isn't noticed, so call `readAgain` then. `onError` ends it, also for what
- * `onChange` throws, except that a closed database only goes quiet, as Dexie's live queries do.
+ * to `unsaved` alone isn't noticed, so call `readAgain` then. `readNow` doesn't wait for the pause
+ * between reads, and resolves once a read that began after the call has reported or failed, or at
+ * once when stopped; it never rejects. `onError` ends it, also for what `onChange` throws, except
+ * that a closed database only goes quiet, as Dexie's live queries do.
  */
 export function watchWaitingDocuments(
   db: LocalDatabase,
@@ -103,19 +105,27 @@ export function watchWaitingDocuments(
     unsaved = () => [],
     everyMs = 1000,
   }: { unsaved?: () => readonly Uuid[]; everyMs?: number } = {},
-): { readAgain(): void; stop(): void } {
+): { readAgain(): void; readNow(): Promise<void>; stop(): void } {
   /** Something changed since the last read began. */
   let due = false;
   /** A read, or the pause after it, is under way; it sees to `due`. */
   let busy = false;
   let stopped = false;
   let pauseTimer: ReturnType<typeof setTimeout> | undefined;
+  let endPause: () => void = () => undefined;
+  /** The `readNow` calls that the next read to begin answers. */
+  let asked: (() => void)[] = [];
 
   const readWhileDue = async () => {
     busy = true;
     while (due && !stopped) {
       due = false;
-      const pause = new Promise((resolve) => (pauseTimer = setTimeout(resolve, everyMs)));
+      const answering = asked;
+      asked = [];
+      const pause = new Promise<void>((resolve) => {
+        endPause = resolve;
+        pauseTimer = setTimeout(resolve, everyMs);
+      });
       try {
         // A caller's transaction, if any, isn't ours to join.
         const documents = await Dexie.ignoreTransaction(() =>
@@ -131,6 +141,7 @@ export function watchWaitingDocuments(
           onError(error);
         }
       }
+      for (const answer of answering) answer();
       await pause;
     }
     busy = false;
@@ -151,10 +162,26 @@ export function watchWaitingDocuments(
   const stop = () => {
     stopped = true;
     clearTimeout(pauseTimer);
+    for (const answer of asked) answer();
+    asked = [];
     Dexie.on.storagemutated.unsubscribe(listener);
   };
 
   Dexie.on('storagemutated', listener);
   readAgain();
-  return { readAgain, stop };
+  const readNow = () =>
+    new Promise<void>((resolve) => {
+      if (stopped) {
+        resolve();
+        return;
+      }
+      asked.push(resolve);
+      if (busy) {
+        // Also the pause after a read still under way, which may have missed the latest change.
+        clearTimeout(pauseTimer);
+        endPause();
+      }
+      readAgain();
+    });
+  return { readAgain, readNow, stop };
 }

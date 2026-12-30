@@ -1,3 +1,4 @@
+import { useRouteContext } from '@tanstack/react-router';
 import { useState } from 'react';
 import { SignInAgainNotice } from '../auth/SignInAgainNotice';
 import { useSyncStatus } from '../sync/use-sync-status';
@@ -13,8 +14,11 @@ import './SyncStatusLine.css';
  */
 export function SyncStatusLine({ collapsed }: { collapsed: boolean }) {
   const { kind, counted } = useSyncStatus();
+  const { syncStatus } = useRouteContext({ from: '__root__' });
   const shown = useShownStatus(kind === 'signed-out' ? null : syncWords(kind, counted.size), {
     fromEmpty: true,
+    // What waits is read only once a second, so a change may have been sent since the last read.
+    recheck: syncStatus.readNow,
   });
   const [expanded, setExpanded] = useState(false);
   // Pressed open lasts only while the button is there: it doesn't come back open unpressed.

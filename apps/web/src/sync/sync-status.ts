@@ -19,6 +19,11 @@ export type SyncStatusSource = {
   subscribe: (listener: () => void) => () => void;
   /** The same object until something in it changes. `counted` alone is, too. */
   getSnapshot: () => SyncStatus;
+  /**
+   * Reads what waits once more, without the pause between reads. Resolves with `true` once a read
+   * that began after the call is in the snapshot, or has failed; with `false` once stopped.
+   */
+  readNow: () => Promise<boolean>;
 };
 
 /** A check this late means the device slept or the tab was throttled. */
@@ -126,6 +131,10 @@ export function createSyncStatus({
     for (const listener of [...listeners]) listener();
   }
 
+  let stopped = false;
+  /** The `readNow` calls not answered yet. */
+  const asked = new Set<(running: boolean) => void>();
+
   /** The last read failed, and the console was told. */
   let warned = false;
   let reread: ReturnType<typeof setTimeout> | undefined;
@@ -177,8 +186,23 @@ export function createSyncStatus({
       };
     },
     getSnapshot: () => snapshot,
+    readNow: () =>
+      new Promise((resolve) => {
+        if (stopped) {
+          resolve(false);
+          return;
+        }
+        asked.add(resolve);
+        void watch.readNow().then(() => {
+          asked.delete(resolve);
+          resolve(true);
+        });
+      }),
     /** Stops reading and listening; the last status stays. */
     stop() {
+      stopped = true;
+      for (const answer of asked) answer(false);
+      asked.clear();
       watch.stop();
       clearTimeout(reread);
       clearTimeout(check?.timer);

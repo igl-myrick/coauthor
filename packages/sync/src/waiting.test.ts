@@ -28,6 +28,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const stop of stops) stop();
   await db.delete();
 });
@@ -252,6 +253,95 @@ describe('watchWaitingDocuments', () => {
     watcher.readAgain();
 
     await reported(onChange, [waiting(doc.id, { unsaved: true })]);
+  });
+
+  it('readNow reads during the pause, and settles once onChange has it', async () => {
+    const doc = await seedOwned();
+    // A pause this long never ends here, so only readNow can bring the second report.
+    const { onChange, watcher } = watch({ everyMs: 600_000 });
+    await reported(onChange, []);
+
+    await renameDocument(db, doc.id, 'New');
+    await watcher.readNow();
+
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(onChange).toHaveBeenLastCalledWith([waiting(doc.id, { mutationIds: [aMutation] })]);
+  });
+
+  it('readNow starts the pause again', async () => {
+    const { onChange, watcher } = watch({ everyMs: 600_000 });
+    await reported(onChange, []);
+    await watcher.readNow();
+    const transaction = vi.spyOn(db, 'transaction');
+
+    watcher.readAgain();
+    // As in the app's tests: nothing says "no read is coming", and a slow computer can't make
+    // this fail.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(transaction).not.toHaveBeenCalled();
+  });
+
+  it('readNow starts a pause when none was under way', async () => {
+    // The pauses end by hand; every other timer runs as usual.
+    const everyMs = 600_000;
+    const pauses: (() => void)[] = [];
+    const real = setTimeout;
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, ms?: number) => {
+      if (ms !== everyMs) return real(run, ms);
+      return pauses.push(run);
+    }) as never);
+    const { onChange, watcher } = watch({ everyMs });
+    await reported(onChange, []);
+    pauses[0]?.();
+    // Lets the watch notice, so that it is idle.
+    await new Promise((resolve) => real(resolve, 0));
+    await watcher.readNow();
+    expect(onChange).toHaveBeenCalledTimes(2);
+    const transaction = vi.spyOn(db, 'transaction');
+
+    watcher.readAgain();
+    // As above.
+    await new Promise((resolve) => real(resolve, 50));
+
+    expect(transaction).not.toHaveBeenCalled();
+  });
+
+  it('readNow waits for a read that began after it, not one under way', async () => {
+    const doc = await seedOwned();
+    let unsaved: Uuid[] = [];
+    let letGo: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (letGo = resolve));
+    const began = vi.fn();
+    // The first read takes in what is unsaved now, then hangs until let go.
+    const transaction = db.transaction.bind(db) as (...args: unknown[]) => Promise<unknown>;
+    vi.spyOn(db, 'transaction').mockImplementationOnce(((...args: unknown[]) => {
+      began();
+      return held.then(() => transaction(...args));
+    }) as never);
+    const { onChange, watcher } = watch({ everyMs: 600_000, unsaved: () => unsaved });
+    expect(began).toHaveBeenCalledTimes(1);
+
+    unsaved = [doc.id];
+    const read = watcher.readNow();
+    letGo();
+    await read;
+
+    expect(onChange.mock.calls).toEqual([[[]], [[waiting(doc.id, { unsaved: true })]]]);
+  });
+
+  it('readNow settles when its read fails, and when stopped', async () => {
+    const { onChange, onError, watcher } = watch({ everyMs: 600_000 });
+    await reported(onChange, []);
+    vi.spyOn(db.outbox, 'toArray').mockImplementationOnce(() => {
+      throw new Error('broken');
+    });
+
+    await watcher.readNow();
+    expect(onError).toHaveBeenCalledTimes(1);
+    // The failure ended it.
+    await watcher.readNow();
+    expect(onChange).toHaveBeenCalledTimes(1);
   });
 
   it('watch ignores other databases', async () => {

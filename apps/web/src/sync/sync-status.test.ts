@@ -440,6 +440,47 @@ test('after stop, a failed read is not tried again', async () => {
   expect(reads()).toBe(before);
 });
 
+test('readNow takes in a finished change without waiting for the next read', async () => {
+  // Only readNow can bring a second read.
+  const { status, kind, kinds } = await start({ everyMs: 600_000 });
+  await renameDocument(db, documentId, 'New');
+  expect(await status.readNow()).toBe(true);
+  expect(kind()).toBe('syncing');
+
+  await db.outbox.clear();
+  expect(await status.readNow()).toBe(true);
+
+  expect(kinds).toEqual(['syncing', 'synced']);
+});
+
+test('readNow keeps the status when its read fails', async () => {
+  const { status, kind } = await start({ everyMs: 600_000 });
+  await renameDocument(db, documentId, 'New');
+  await status.readNow();
+  await db.outbox.clear();
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  const broken = vi.spyOn(db.outbox, 'toArray').mockImplementation(() => {
+    throw new Error('broken');
+  });
+
+  expect(await status.readNow()).toBe(true);
+
+  expect(broken).toHaveBeenCalled();
+  expect(kind()).toBe('syncing');
+});
+
+test('readNow says so when stopped, before or during its read', async () => {
+  const { status, kinds } = await start({ everyMs: 600_000 });
+  vi.spyOn(db, 'transaction').mockReturnValue(new Promise(() => undefined) as never);
+
+  const during = status.readNow();
+  status.stop();
+
+  expect(await during).toBe(false);
+  expect(await status.readNow()).toBe(false);
+  expect(kinds).toEqual([]);
+});
+
 test('after stop, nothing is read', async () => {
   const { status, kinds } = await start();
   const reads = countReads();
