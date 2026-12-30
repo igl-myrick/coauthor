@@ -1,6 +1,6 @@
 # Sync status
 
-Status: approved by the maintainer · 2026-12-29 · task 5.2
+Status: approved by the maintainer · 2026-12-29 · task 5.2. One known limit, "Syncing…" while typing when answers are slow, was found while building and awaits the maintainer's decision.
 
 **(call)** marks a decision the author made, not the maintainer. Builds on the [sync worker](2026-12-07-sync-worker-design.md), [background upload](2026-12-23-background-upload-design.md) and [open documents at risk](2026-12-24-open-documents-at-risk-design.md) designs, and fills the status slot of the [design system](2026-12-07-design-system-design.md) (§5).
 
@@ -127,9 +127,11 @@ A request given up is a failed sync: its batch stays in the outbox, and an answe
 - Background tabs run timers late, so the limit and the announcements can take up to a minute longer.
 - A failed save in another tab isn't counted here (as at sign-out).
 - After a token refresh failed for want of a network, Supabase repeats that failure for up to a minute. So "Can't reach the server" can last that long once back online.
-- Where answers come later than the next keystroke, changes are on their way the whole time. After a second of that the rail says "Syncing…", as the header does, until an answer comes before the next keystroke or the typing pauses. For a fast typist, a round trip of 100 to 200 ms can be enough.
+- Where answers come later than the next keystroke, changes are on their way the whole time. After a second of that the rail says "Syncing…", as the header does, until an answer comes before the next keystroke or the typing pauses. For a fast typist, a round trip of 100 to 200 ms can be enough. Found while building; whether to accept it is the maintainer's decision, still open.
 - "Syncing…" can still flash when someone types right after a rename, if a keystroke is on its way during the extra read (§3).
 - A hidden tab that the browser slows down may not mark documents as stuck, because each late check looks like waking from sleep. Shown again, it can say "Syncing…" for up to 30 seconds first. It never says "All changes synced" wrongly.
+- A tab from before this version that holds the upload lock doesn't hear the new request to upload. A document closed right after typing can then show as waiting until that tab's next round, up to 30 seconds later.
+- Changes the server won't take for now stay counted until that is settled: an owner's document edited offline and then trashed, or an app that is outdated. The rail doesn't say "All changes synced" meanwhile.
 
 ## Tests (each written first, and seen to fail)
 

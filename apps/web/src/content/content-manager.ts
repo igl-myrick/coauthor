@@ -71,6 +71,7 @@ export type ContentManager = {
   onOpenChange(listener: () => void): () => void;
 };
 
+/** A document a screen has open, with what its lease says of each connection. */
 export type OpenDocument = {
   documentId: Uuid;
   content: ConnectionState;

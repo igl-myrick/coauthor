@@ -1887,7 +1887,7 @@ test('an upload that closes its own document tells nobody, so it starts no new r
   expect(released).not.toHaveBeenCalled();
 });
 
-test('a document closing is told of once its lock is free, and what the server has is recorded', async () => {
+test('a document closing is told of once its lock is free', async () => {
   const { locks, held } = watchLocks();
   const db = newDatabase();
   const manager = managerFor(1, tokenOf(owner), { locks }, db);
@@ -1915,6 +1915,38 @@ test('a document closing is told of once its lock is free, and what the server h
   manager.closeAll();
   await sleep(0);
   expect(heldThen).toHaveLength(1);
+});
+
+test('a document closing is told of only once what the server has is recorded', async () => {
+  const { port } = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const { locks, held, requests } = watchLocks();
+  const db = newDatabase();
+  const manager = managerFor(port, tokenOf(owner), { locks }, db);
+  const lease = await openLive(manager, documentId, owner);
+  let record = () => {};
+  recordsHeldBack.until = new Promise((resolve) => (record = resolve));
+  const recordedBefore = recordsStarted.length;
+  lease.session.doc.getText('t').insert(0, 'on the server');
+  await vi.waitFor(() => {
+    expect(recordsStarted.length).toBeGreaterThan(recordedBefore);
+  });
+  await until(lease, isSettled);
+  const events: string[] = [];
+  manager.onReleased(() => events.push('told'));
+
+  lease.release();
+  await Promise.all(requests);
+  expect(held).toEqual([]);
+  // Waiting for the lock alone, it would have told within the microtasks before this.
+  await sleep(0);
+  events.push('recording');
+  record();
+
+  await vi.waitFor(() => {
+    expect(events).toEqual(['recording', 'told']);
+  });
+  expect(await waitingContent(db)).toEqual([]);
 });
 
 /** Writes to a document that isn't connected yet, as when offline, and closes it again. */
