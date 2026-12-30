@@ -8,6 +8,10 @@ import { testDatabase } from '../test/render-app';
 import { putDocument, putGrant } from '../test/seed';
 import { startBackgroundUpload, type BackgroundUpload } from './background-upload';
 import type { UploadOutcome } from './content-manager';
+import { warnUnlessClosing } from './warn-unless-closing';
+
+// Its own test covers when it logs. Here it does as in the app, unless a test replaces it.
+vi.mock('./warn-unless-closing', { spy: true });
 
 const FINISHED: UploadOutcome = { kind: 'finished', refused: [] };
 const INTERRUPTED: UploadOutcome = { kind: 'interrupted' };
@@ -656,37 +660,23 @@ test('a new comment uploads though the content was refused', async () => {
   expect(times()).toBe(2);
 });
 
-test('a read cancelled by the browser is logged only once the page outlives it', async () => {
+test('a read cancelled by the browser is only logged if the page outlives it', async () => {
   await waitingDocument();
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-  // As Dexie passes it on.
-  const cancelled = Object.assign(new Error('Aborted'), { name: 'AbortError' });
-  const failed = new Error('no');
-  const rows = vi.spyOn(db.documents, 'get').mockRejectedValueOnce(cancelled);
-  rows.mockRejectedValue(failed);
-  const uploader = start(scriptedContent().content);
-  // Before the first round it holds no lock yet, and wouldn't be asked.
-  await vi.waitFor(() => {
-    expect(rows).toHaveBeenCalled();
-  });
-  uploader.uploadNow();
+  const warnUnless = vi.mocked(warnUnlessClosing).mockImplementation(() => {});
+  const cancelled = new DOMException('Aborted', 'AbortError');
+  const rows = vi.spyOn(db.documents, 'get').mockRejectedValue(cancelled);
+  start(scriptedContent().content);
 
-  // The next round's failure is logged first, though it came later.
   await vi.waitFor(() => {
-    expect(warn).toHaveBeenCalled();
+    expect(warnUnless).toHaveBeenCalledWith(
+      'Uploading changes in closed documents failed',
+      cancelled,
+    );
   });
-  const logged = 'Uploading changes in closed documents failed';
-  expect(warn.mock.calls).toEqual([[logged, failed]]);
-  await vi.waitFor(
-    () => {
-      expect(warn.mock.calls).toEqual([
-        [logged, failed],
-        [logged, cancelled],
-      ]);
-    },
-    { timeout: 3000 },
-  );
+  expect(warn).not.toHaveBeenCalled();
   rows.mockRestore();
+  warnUnless.mockRestore();
 });
 
 test('a database error is logged once a round, and later rounds still run', async () => {

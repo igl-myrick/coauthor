@@ -38,6 +38,7 @@ import { createContentManager, type ContentLease, type ContentManager } from './
 import { putDocument, putGrant } from '../test/seed';
 import { createOutdatedStore, type OutdatedStore } from './outdated-store';
 import type { PresenceAwareness } from './presence-handle';
+import { warnUnlessClosing } from './warn-unless-closing';
 
 type User = { id: string; token: string };
 
@@ -50,6 +51,9 @@ const heldBack = vi.hoisted(() => new Map<string, Promise<void>>());
 const recordsHeldBack = vi.hoisted(() => ({ until: Promise.resolve() }));
 /** Every record of what the server has that was started, in this test. */
 const recordsStarted = vi.hoisted((): Promise<void>[] => []);
+
+// Its own test covers when it logs. Here it does as in the app, unless a test replaces it.
+vi.mock('./warn-unless-closing', { spy: true });
 
 vi.mock('@coauthor/editor/persistence', async (importActual) => {
   const actual = await importActual<typeof import('@coauthor/editor/persistence')>();
@@ -1713,7 +1717,7 @@ test('what the server has failing to be recorded is logged, and the document sti
   }
 });
 
-test('a record the browser cancels is logged only once the page outlives it', async () => {
+test('a record the browser cancels is only logged if the page outlives it', async () => {
   const { port } = await startServer();
   const documentId = await seedDocument(owner.id);
   const db = newDatabase();
@@ -1721,28 +1725,28 @@ test('a record the browser cancels is logged only once the page outlives it', as
   const lease = manager.acquire(documentId, owner.id);
   await Promise.all([lease.session.loaded, lease.comments.session.loaded]);
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const warnUnless = vi.mocked(warnUnlessClosing).mockImplementation(() => {});
   const cancelled = new DOMException('Aborted', 'AbortError');
   const transaction = vi.spyOn(db, 'transaction').mockImplementation(() => {
     throw cancelled;
   });
   cleanups.push(() => {
     transaction.mockRestore();
+    warnUnless.mockRestore();
     warn.mockRestore();
   });
 
   lease.setOnServer();
   manager.resume(owner.id);
   await until(lease, isSettled);
+  await until(lease.comments, isSettled);
+  for (const kind of ['content', 'comments']) {
+    expect(warnUnless).toHaveBeenCalledWith(
+      `Recording what the server has of document ${kind} failed`,
+      cancelled,
+    );
+  }
   expect(warn).not.toHaveBeenCalled();
-  await vi.waitFor(
-    () => {
-      expect(warn).toHaveBeenCalledWith(
-        'Recording what the server has of document content failed',
-        cancelled,
-      );
-    },
-    { timeout: 5000 },
-  );
 });
 
 test('closing and deleting the database while the record is being written is quiet', async () => {

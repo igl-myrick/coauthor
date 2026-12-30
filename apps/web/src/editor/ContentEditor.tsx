@@ -11,7 +11,7 @@ import {
   type HighlightView,
 } from '@coauthor/editor/comments';
 import { EditorContent, useEditor, type Editor } from '@tiptap/react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type * as Y from 'yjs';
 import './ContentEditor.css';
 import './PresenceCursors.css';
@@ -70,7 +70,7 @@ export function ContentEditor({
   const [locked, setLocked] = useState(false);
   // The latest callback: a new one alone is no reason to report again.
   const onContentErrorRef = useRef(onContentError);
-  useEffect(() => {
+  useLayoutEffect(() => {
     onContentErrorRef.current = onContentError;
   }, [onContentError]);
   // The latest people, read by the cursors, which are created once per doc.
@@ -104,8 +104,9 @@ export function ContentEditor({
   );
 
   // Not from the handler above: with unreadable content it runs while this renders, when React
-  // doesn't allow changing the screen's state.
-  useEffect(() => {
+  // doesn't allow changing the screen's state. Before the next paint, so that the toolbar is never
+  // seen working on a locked page.
+  useLayoutEffect(() => {
     if (locked) onContentErrorRef.current();
   }, [locked]);
 
