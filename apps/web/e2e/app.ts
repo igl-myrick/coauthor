@@ -205,6 +205,37 @@ export function whereSaved(
   }, text);
 }
 
+/**
+ * Waits until the server has every change to documents and sharing made in this browser. The rail
+ * can't say so: it reads what waits once a second, so "All changes synced" may be from before.
+ */
+export async function waitUntilSent(page: Page): Promise<void> {
+  const waiting = () =>
+    page.evaluate(async () => {
+      const result = <T>(request: IDBRequest<T>) =>
+        new Promise<T>((resolve, reject) => {
+          request.onsuccess = () => {
+            resolve(request.result);
+          };
+          request.onerror = () => {
+            reject(request.error ?? new Error('reading the database failed'));
+          };
+        });
+      const db = await result(indexedDB.open('coauthor'));
+      try {
+        const entries = (await result(db.transaction('outbox').objectStore('outbox').getAll())) as {
+          op: string;
+        }[];
+        // Opening a document is recorded too, and never counts as waiting: `waitingDocuments` in
+        // packages/sync/src/waiting.ts.
+        return entries.map(({ op }) => op).filter((op) => op !== 'userState.touch');
+      } finally {
+        db.close();
+      }
+    });
+  await expect.poll(waiting, { timeout: ONE_SYNC }).toEqual([]);
+}
+
 /** Selects the first `phrase` in the page, as a drag would, and lets the editor see it. */
 export async function selectText(page: Page, editor: Locator, phrase: string): Promise<void> {
   await editor.evaluate((element, wanted) => {
