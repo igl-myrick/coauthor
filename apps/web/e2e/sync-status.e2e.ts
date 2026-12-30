@@ -125,7 +125,11 @@ test("every tab says the server can't be reached", async ({ context, page }) => 
   await expectAllSynced(second);
 });
 
-test('typing online never shows "Syncing…" in the rail', async ({ context, page }) => {
+// Answers from this computer come before the next keystroke; on a slow connection it does show.
+test('typing online never shows "Syncing…" in the rail when answers come quickly', async ({
+  context,
+  page,
+}) => {
   const title = newTitle('Typing');
   await signIn(page, await newUser());
   await createDocument(page, title);

@@ -100,7 +100,7 @@ At the start of a run the worker reads `syncMeta.userId`. If there is none, the 
 
 ### Pausing on a missing session
 
-When the transport throws `SyncAuthError`, the run stops, and the worker is **paused**: it ignores the interval, the outbox trigger and the retry until `syncNow()` is called, in any tab, which the app does when the session is refreshed or the user signs in again (1.8). Focus and online also try one run, which ends at once while the session is still missing. Entries picked for a batch that failed this way get `lastError` and stay in the outbox. **(call)**
+When the transport throws `SyncAuthError`, the run stops, and the worker is **paused**: it ignores the interval, the outbox trigger and the retry until a run works or `syncNow()` is called, in any tab, which the app does when the session is refreshed or the user signs in again (1.8). Focus and online also try one run, which ends at once while the session is still missing. Entries picked for a batch that failed this way get `lastError` and stay in the outbox. **(call)**
 
 Two changes since 5.2 (2026-12-29, [sync status design](2026-12-29-sync-status-design.md), §2):
 
@@ -111,12 +111,12 @@ Two changes since 5.2 (2026-12-29, [sync status design](2026-12-29-sync-status-d
 
 Added 2026-12-29 ([sync status design](2026-12-29-sync-status-design.md), §2). The worker keeps one state, `health`, for the rail:
 
-| State     | When                                                                           |
-| --------- | ------------------------------------------------------------------------------ |
-| `unknown` | Stopped, nothing heard yet, or nothing for 3 minutes in a tab without the lock |
-| `working` | The last run worked, or only one has failed since                              |
-| `failing` | Two runs in a row failed                                                       |
-| `paused`  | The server refused the session                                                 |
+| State     | When                                                                                                                      |
+| --------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `unknown` | Stopped, nothing heard yet, or nothing for 3 minutes in a tab without the lock. A first failure from here stays `unknown` |
+| `working` | The last run worked, or only one has failed since                                                                         |
+| `failing` | Two runs in a row failed                                                                                                  |
+| `paused`  | The server refused the session                                                                                            |
 
 - A failure while the browser is offline doesn't count. Coming back online forgets earlier failures and turns `failing` into `unknown`; a run already in progress then doesn't count either, if it fails.
 - A run that ends because the user changed or signed out says nothing.
@@ -233,7 +233,7 @@ No migration, no Dexie version change, no shared-type change.
 - Pull: protected rows are not overwritten; `removed` clears metadata and both content docs in one transaction, except for protected documents; profile cleanup keeps the user's own profile and profiles named by revoked grants and `grantedBy`; the cursor commits with its page.
 - Reset: push first; documents not returned are dropped, protected ones and rejected creates are kept.
 - Lock: of two workers on one database, only the lock holder runs or reacts to triggers; after the holder stops, the other takes over and runs.
-- Runs: one at a time; a write during a run causes exactly one more run; a user switch mid-run writes nothing; `SyncAuthError` pauses until `syncNow`.
+- Runs: one at a time; a write during a run causes exactly one more run; a user switch mid-run writes nothing; `SyncAuthError` pauses until `syncNow` or a run that works.
 - Triggers, with fake timers: start, interval, focus, online, and an outbox write (debounced into one run).
 
 **Integration (`packages/db-tests`, local Supabase):** two users, each with a local database and a transport that calls the real RPCs as that user.

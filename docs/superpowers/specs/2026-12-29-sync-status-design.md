@@ -60,7 +60,7 @@ A document is waiting when the server isn't known to have a change of the user's
 
 **Cost.** Typing saves on every keystroke, and each save would rerun the read. It runs at most once a second **(call)**, once per tab, shared by the rail and the lists, plus once before "Syncing…" shows (§3). The result is derived state outside React, read through `useSyncExternalStore` as the content manager's is. It isn't copied into Zustand or TanStack Query.
 
-**A failed read** of what waits keeps the last status and is tried again every 5 seconds until one works. Giving up would leave "All changes synced" up for good.
+**A failed read** of what waits keeps the last status and is tried again every 5 seconds until one works. Giving up would leave "All changes synced" up for good. The exception is a read that fails because the database was closed or the read was aborted, as when the page closes or the app updates: nothing is tried again until the next change.
 
 ## 2. How syncing is going
 
@@ -127,7 +127,8 @@ A request given up is a failed sync: its batch stays in the outbox, and an answe
 - Background tabs run timers late, so the limit and the announcements can take up to a minute longer.
 - A failed save in another tab isn't counted here (as at sign-out).
 - After a token refresh failed for want of a network, Supabase repeats that failure for up to a minute. So "Can't reach the server" can last that long once back online.
-- On a slow connection, answers can come later than the next keystroke. Changes are then on their way the whole time, and after a second of typing the rail says "Syncing…", as the header does, until the typing pauses.
+- Where answers come later than the next keystroke, changes are on their way the whole time. After a second of that the rail says "Syncing…", as the header does, until an answer comes before the next keystroke or the typing pauses. For a fast typist, a round trip of 100 to 200 ms can be enough.
+- "Syncing…" can still flash when someone types right after a rename, if a keystroke is on its way during the extra read (§3).
 - A hidden tab that the browser slows down may not mark documents as stuck, because each late check looks like waking from sleep. Shown again, it can say "Syncing…" for up to 30 seconds first. It never says "All changes synced" wrongly.
 
 ## Tests (each written first, and seen to fail)
@@ -136,7 +137,7 @@ A request given up is a failed sync: its batch stays in the outbox, and an answe
 - **`packages/sync`, worker:** one failure stays `working`, two are `failing`, a success clears it; the retry after 5 seconds; offline failures; `paused`; a second tab hears the state on starting, after each run and after a takeover, and still hears `paused` after 3 minutes; a sync that works ends the pause; silence becomes `unknown`; a hung push and a hung pull are given up, the lock is released on `stop`, and a late answer writes nothing.
 - **`apps/web`, unit:** every row of the table in §3 and its order; singular and plural; the open document's rules; the 30 seconds and what restarts them; at most one read a second.
 - **`apps/web`, components:** the one-second delay; collapsed, with keyboard and press; the badge, and "Not saved" over it; the transport passes the signal on, and tells an unreachable server from a refused session.
-- **Playwright (`sync-status.e2e.ts`):** offline, rename one document and edit another, see "Offline · 2 documents waiting" and two badges, go online and see "All changes synced" and none; Supabase blocked with the browser online shows "Can't reach the server" in two tabs, and clears in both; typing online, where round trips take under a second, never shows "Syncing…" in the same tab's rail. At least 10 runs alongside others.
+- **Playwright (`sync-status.e2e.ts`):** offline, rename one document and edit another, see "Offline · 2 documents waiting" and two badges, go online and see "All changes synced" and none; Supabase blocked with the browser online shows "Can't reach the server" in two tabs, and clears in both; typing online, where answers come before the next keystroke, never shows "Syncing…" in the same tab's rail. At least 10 runs alongside others.
 - The typing guard still passes.
 
 ## Changes to other documents

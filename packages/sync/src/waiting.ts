@@ -93,8 +93,9 @@ export function waitingDocuments(
  * Calls `onChange` with the waiting documents, now and after changes, in this tab or another,
  * reading at most once every `everyMs`: typing changes the database many times a second. A change
  * to `unsaved` alone isn't noticed, so call `readAgain` then. `readNow` doesn't wait for the pause
- * between reads, and resolves once a read that began after the call has reported or failed, or at
- * once when stopped; it never rejects. `onError` ends it, also for what `onChange` throws, except
+ * between reads, and resolves once a read that began after the call has reported or failed. After
+ * `stop` it resolves at once, unless that read is under way: then when the read ends. It never
+ * rejects. `onError` ends it, also for what `onChange` throws, except
  * that a closed database only goes quiet, as Dexie's live queries do.
  */
 export function watchWaitingDocuments(

@@ -344,6 +344,18 @@ describe('watchWaitingDocuments', () => {
     expect(onChange).toHaveBeenCalledTimes(1);
   });
 
+  it('stop settles a readNow whose read has not begun', async () => {
+    // The first read never ends, so the one readNow asks for never begins.
+    vi.spyOn(db, 'transaction').mockReturnValueOnce(new Promise(() => undefined) as never);
+    const { onChange, watcher } = watch({ everyMs: 600_000 });
+    const read = watcher.readNow();
+
+    watcher.stop();
+    await read;
+
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it('watch ignores other databases', async () => {
     const doc = await seedOwned();
     const other = createLocalDatabase(`test-${uuidv7()}`);

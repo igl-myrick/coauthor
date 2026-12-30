@@ -62,7 +62,7 @@ test('"Syncing…" waits a second, from synced and from nothing', async () => {
   await pass(400);
   expect(region().textContent).toBe('Syncing…');
 
-  // A round trip shorter than that never shows.
+  // Syncing that ends sooner never shows.
   act(() => {
     syncStatus.set('synced');
   });
