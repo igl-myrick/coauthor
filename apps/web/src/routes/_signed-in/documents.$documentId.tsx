@@ -1,3 +1,4 @@
+import type { Uuid } from '@coauthor/shared';
 import { createFileRoute, useRouteContext } from '@tanstack/react-router';
 import { useSelectedThread } from '../../comments/use-selected-thread';
 import { DocumentFrame } from '../../editor/DocumentFrame';
@@ -18,8 +19,14 @@ export const Route = createFileRoute('/_signed-in/documents/$documentId')({
 });
 
 function DocumentPage() {
+  const { userId } = useRouteContext({ from: '/_signed-in' });
+  // Keyed, so nothing read for one user is ever taken as another's (lost-access page design).
+  return <DocumentForUser key={userId} userId={userId} />;
+}
+
+function DocumentForUser({ userId }: { userId: Uuid }) {
   const { documentId } = Route.useParams();
-  const { db, userId, content, outdated, syncNow } = useRouteContext({ from: '/_signed-in' });
+  const { db, content, outdated, syncNow } = useRouteContext({ from: '/_signed-in' });
   const { supabase } = useRouteContext({ from: '__root__' });
   const document = useDocumentRow(db, documentId);
   const role = useOwnRole(db, documentId, userId);

@@ -244,3 +244,24 @@ test('another account signing in is not told it lost what the last one had open'
   await screen.findByText(NOT_HERE);
   expect(shown()).toEqual([]);
 });
+
+test('nor when this tab has the new user before it hears that the document went', async () => {
+  const { id, router } = await openTheirs();
+  const shown = watchFor(HEADING);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const reads = vi.spyOn(db.documents, 'get').mockReturnValue(held as never);
+
+  await act(() => bindUser(db, uuidv7()));
+  await act(() => router.invalidate());
+  await waitFor(() => {
+    expect(reads).toHaveBeenCalledWith(id);
+  });
+  await act(async () => {
+    release();
+    await held;
+  });
+
+  await screen.findByText(NOT_HERE);
+  expect(shown()).toEqual([]);
+});
