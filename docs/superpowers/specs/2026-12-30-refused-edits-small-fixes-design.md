@@ -1,6 +1,6 @@
 # Refused edits, small fixes (task 5.3b)
 
-Status: waiting for the maintainer's approval · 2026-12-30
+Status: approved by the maintainer · 2026-12-30
 
 Five gaps left by [5.3](2026-12-24-refused-edits-design.md) ("the 5.3 design"). The maintainer chose the approach and the words on 2026-12-30. **(call)** marks a decision the author made.
 
