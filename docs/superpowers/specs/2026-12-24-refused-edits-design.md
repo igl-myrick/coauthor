@@ -82,7 +82,7 @@ If any step fails, for example because storage is full, the document stays as it
 - nothing such a doc still tries to save may reach the new content: a tab that hasn't heard of the replacement yet has its save refused in the save's own transaction, by a marker row in the updates table;
 - the content manager then opens a new doc for the same screen, and the editor shows it. The old connection is closed first, and never sends.
 
-**Two tabs** can find the same refusal. Only one resets, under a Web Lock for that document and doc **(call)**. The mark also tells the other that it is done, so there is one record, never two. A tab with edits it couldn't save on the device goes first, and a commenter's unsaved comment is waited for ([5.3b](2026-12-30-refused-edits-small-fixes-design.md)).
+**Two tabs** can find the same refusal. Only one resets, under a Web Lock for that document and doc **(call)**. The mark also tells the other that it is done, so there is one record, never two. Edits and comments that couldn't be saved on the device are saved before the reset, in every tab, and it waits while that fails ([5.3b](2026-12-30-refused-edits-small-fixes-design.md), [5.16](2026-12-30-save-again-design.md)).
 
 **Closed documents:** the background upload already opens them and learns that a doc was refused. It then does the same reset while it has the document open. The uploader skips a refusal it has already seen, so a reset that failed must not be remembered as one: the next round tries again.
 
