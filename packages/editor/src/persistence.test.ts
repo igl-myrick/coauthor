@@ -358,6 +358,197 @@ describe('content persistence', () => {
       vi.restoreAllMocks();
     });
 
+    const full = () => new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+    /** Nothing more can be saved, until `mockRestore` makes room. */
+    const fill = () => vi.spyOn(updates(), 'add').mockRejectedValue(full());
+
+    /** What the device gives back for `key`, without the docs open here. */
+    const onDevice = async (key: string) => {
+      const doc = new Y.Doc();
+      const { update } = await storedContent(db, key);
+      if (update) Y.applyUpdate(doc, update);
+      return text(doc);
+    };
+
+    /** An attached doc with "one two " saved. */
+    const open = async (saveRetryMs: readonly number[] = [20]) => {
+      const id = crypto.randomUUID();
+      const doc = new Y.Doc();
+      const handle = attachPersistence(db, doc, id, { saveRetryMs });
+      await handle.whenSynced;
+      const t = doc.getText('t');
+      t.insert(0, 'one two ');
+      await vi.waitFor(async () => expect(await onDevice(id)).toBe('one two '));
+      return { id, doc, handle, t };
+    };
+
+    const untilFailed = (handle: { saveFailed: boolean }) =>
+      vi.waitFor(() => expect(handle.saveFailed).toBe(true));
+    const untilSaved = (handle: { saveFailed: boolean }) =>
+      vi.waitFor(() => expect(handle.saveFailed).toBe(false));
+
+    it('is saved again, with everything typed since', async () => {
+      const { id, handle, t } = await open();
+      const otherTab = new TestDatabase(name);
+      const tabDoc = new Y.Doc();
+      const tabHandle = attachPersistence(otherTab, tabDoc, id);
+      await tabHandle.whenSynced;
+
+      const spy = fill();
+      t.insert(t.length, 'failed ');
+      t.delete(0, 4);
+      await untilFailed(handle);
+      spy.mockRestore();
+      t.insert(t.length, 'later ');
+
+      await untilSaved(handle);
+      await vi.waitFor(async () => expect(await onDevice(id)).toBe('two failed later '));
+      await vi.waitFor(() => expect(text(tabDoc)).toBe('two failed later '));
+      // It may be the server's or not: until that is asked, it counts as waiting.
+      expect((await waitingContent(db)).map(({ documentId }) => documentId)).toEqual([id]);
+      await Promise.all([handle.detach(), tabHandle.detach()]);
+      otherTab.close();
+    });
+
+    it('is saved again when only a deletion failed', async () => {
+      const { id, handle, t } = await open();
+      const spy = fill();
+      t.delete(0, 4);
+      await untilFailed(handle);
+      spy.mockRestore();
+      await vi.waitFor(async () => expect(await onDevice(id)).toBe('two '));
+      await untilSaved(handle);
+      await handle.detach();
+    });
+
+    it('is tried again until it works, however much is typed meanwhile', async () => {
+      const { handle, t } = await open([20, 60_000]);
+      const spy = fill();
+      const tries = vi.spyOn(db, 'transaction');
+      t.insert(0, 'a');
+      await vi.waitFor(() => expect(tries).toHaveBeenCalledTimes(1));
+      await handle.saveMissing(); // the same try, or one more
+      const before = tries.mock.calls.length;
+      const failed = vi.fn();
+      handle.onSaveError(failed);
+      for (let i = 0; i < 20; i++) t.insert(0, 'a');
+      await vi.waitFor(() => expect(failed).toHaveBeenCalledTimes(20));
+      expect(tries).toHaveBeenCalledTimes(before);
+      expect(handle.saveFailed).toBe(true);
+      spy.mockRestore();
+      expect(await handle.saveMissing()).toBe(true);
+      await handle.detach();
+    });
+
+    it('is tried at once when another edit is saved', async () => {
+      const { id, handle, t } = await open([60_000]);
+      vi.spyOn(updates(), 'add').mockRejectedValueOnce(full());
+      t.insert(t.length, 'failed ');
+      await untilFailed(handle);
+      t.insert(t.length, 'later ');
+      await vi.waitFor(async () => expect(await onDevice(id)).toBe('one two failed later '));
+      await untilSaved(handle);
+      await handle.detach();
+    });
+
+    it("isn't over when an edit made during the try fails", async () => {
+      const { id, handle, t } = await open([60_000]);
+      const table = updates();
+      const add = table.add.bind(table);
+      const failed = vi.fn();
+      handle.onSaveError(failed);
+      vi.spyOn(table, 'add')
+        .mockRejectedValueOnce(full())
+        .mockImplementationOnce((row: UpdateRow) => {
+          t.insert(t.length, 'more ');
+          return add(row);
+        })
+        .mockRejectedValueOnce(full());
+      t.insert(t.length, 'failed ');
+      await untilFailed(handle);
+
+      expect(await handle.saveMissing()).toBe(false);
+      expect(failed).toHaveBeenCalledTimes(2);
+      expect(await onDevice(id)).toBe('one two failed ');
+      expect(await handle.saveMissing()).toBe(true);
+      expect(await onDevice(id)).toBe('one two failed more ');
+      await handle.detach();
+    });
+
+    it('tells of the first failure and of the save, not of the tries', async () => {
+      const { handle, t } = await open([60_000]);
+      const errors = vi.fn();
+      handle.onSaveError(errors);
+      const seen: boolean[] = [];
+      const stop = handle.onSaveFailedChange(() => seen.push(handle.saveFailed));
+      const spy = fill();
+      t.insert(0, 'a');
+      t.insert(0, 'b');
+      await vi.waitFor(() => expect(errors).toHaveBeenCalledTimes(2));
+      expect(await handle.saveMissing()).toBe(false);
+      expect(errors).toHaveBeenCalledTimes(2);
+      spy.mockRestore();
+      expect(await handle.saveMissing()).toBe(true);
+      expect(seen).toEqual([true, false]);
+
+      stop();
+      vi.spyOn(updates(), 'add').mockRejectedValueOnce(full());
+      t.insert(0, 'c');
+      await untilFailed(handle);
+      expect(seen).toHaveLength(2);
+      await handle.detach();
+    });
+
+    it('is saved once, though the content is attached twice', async () => {
+      const { id, handle, t } = await open([60_000]);
+      const second = attachPersistence(db, new Y.Doc(), id, { saveRetryMs: [60_000] });
+      await second.whenSynced;
+      vi.spyOn(updates(), 'add').mockRejectedValueOnce(full());
+      const before = await updateRowsFor(id);
+      t.insert(0, 'a');
+      await untilFailed(handle);
+      await untilFailed(second);
+      expect(await Promise.all([handle.saveMissing(), second.saveMissing()])).toEqual([true, true]);
+      expect(await updateRowsFor(id)).toBe(before + 1);
+      await Promise.all([handle.detach(), second.detach()]);
+    });
+
+    it.each([
+      ['a detach', (_id: string, handle: { detach(): Promise<void> }) => handle.detach()],
+      ['a replacement', (id: string) => replaceContent(db, id, new Y.Doc())],
+      ['a removal', (id: string) => clearPersistence(db, id)],
+    ])('is not saved after %s', async (_name, end) => {
+      const { id, handle, t } = await open();
+      const spy = fill();
+      t.insert(0, 'a');
+      await untilFailed(handle);
+      // One in progress may still finish.
+      await handle.saveMissing();
+      await end(id, handle);
+      // Room only now: a try before the end may well save it.
+      spy.mockRestore();
+      const tries = vi.spyOn(updates(), 'add');
+      const rows = await updateRowsFor(id);
+      await handle.saveMissing();
+      await wait();
+      expect(tries).not.toHaveBeenCalled();
+      expect(await updateRowsFor(id)).toBe(rows);
+      await handle.detach();
+    });
+
+    it('is over once the content is removed from the device', async () => {
+      const { id, handle, t } = await open([60_000]);
+      const spy = fill();
+      t.insert(0, 'a');
+      await untilFailed(handle);
+      const changed = vi.fn();
+      handle.onSaveFailedChange(changed);
+      await clearPersistence(db, id);
+      await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+      expect(handle.saveFailed).toBe(false);
+      spy.mockRestore();
+    });
+
     it('is reported when the device has no room, and the content stays in the doc', async () => {
       const id = crypto.randomUUID();
       const doc = new Y.Doc();
