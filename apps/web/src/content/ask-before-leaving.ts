@@ -15,6 +15,8 @@ export function askBeforeLeaving(
   let asking = false;
   const ask = (event: Event) => {
     event.preventDefault();
+    // Older browsers only ask if this is set. In all others it changes nothing.
+    event.returnValue = true;
   };
   // Only while needed: with a listener, some browsers don't keep the page for the Back button.
   const setAsking = (needed: boolean) => {

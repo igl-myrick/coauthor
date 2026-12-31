@@ -39,6 +39,24 @@ test('asks only while a document has unsaved edits', () => {
   expect(asks(page)).toBe(false);
 });
 
+// Those ignore `preventDefault` here, and only look at `returnValue`.
+test('asks in older browsers too', () => {
+  const page = new EventTarget();
+  const { content, setUnsaved } = fakeContent();
+  askBeforeLeaving(content, page);
+  setUnsaved(['one']);
+  const event = Object.defineProperty(
+    new Event('beforeunload', { cancelable: true }),
+    'returnValue',
+    {
+      value: '',
+      writable: true,
+    },
+  );
+  page.dispatchEvent(event);
+  expect(event.returnValue).toBe(true);
+});
+
 test('listens to the page only while there is something to ask about', () => {
   const page = new EventTarget();
   const add = vi.spyOn(page, 'addEventListener');

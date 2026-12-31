@@ -1659,13 +1659,15 @@ test('opened again meanwhile, a document left with an unsaved edit shows it', as
 });
 
 test('left with an unsaved edit, a document closes once it is removed from the device', async () => {
-  const { documentId, db, manager, held, makeRoom } = await leftUnsaved();
+  const { documentId, db, manager, lease, held, makeRoom } = await leftUnsaved();
   await clearPersistence(db, documentId);
   await vi.waitFor(() => {
     expect(held).toEqual([]);
   });
   expect(manager.unsavedDocuments()).toEqual([]);
   makeRoom();
+  // A late try would write now.
+  await lease.session.saveMissing();
   expect(await db.contents.count()).toBe(0);
   expect(await db.table('$contents.doc_updates').count()).toBe(0);
 });

@@ -327,12 +327,22 @@ export function attachPersistence(
   const scheduleSave = () => {
     if (detached || !saveFailed || saveRetry !== undefined) return;
     const delay = saveRetryMs[Math.min(triesFailed, saveRetryMs.length - 1)];
-    saveRetry = setTimeout(() => void saveMissing(), delay);
+    saveRetry = setTimeout(() => {
+      saveRetry = undefined;
+      void saveMissing();
+    }, delay);
   };
-  // An update that was saved, whoever's, means that there is room: Dexie tells of each commit.
+  // An update that was saved, whoever's, is a sign of room: Dexie tells of each commit. It may be
+  // room for a letter only, so after a try that fails, the next ones that are saved start none for a
+  // while: each try reads the whole document.
+  let ignoreSavesUntil = 0;
   const updatesPart = `idb://${db.name}/${UPDATES_TABLE}/`;
   const onStorageMutated = (parts: object) => {
-    if (Object.keys(parts).some((part) => part.startsWith(updatesPart))) void saveMissing();
+    if (performance.now() < ignoreSavesUntil) return;
+    if (!Object.keys(parts).some((part) => part.startsWith(updatesPart))) return;
+    void saveMissing().then((saved) => {
+      if (!saved) ignoreSavesUntil = performance.now() + (saveRetryMs[0] ?? 0);
+    });
   };
   const setSaveFailed = (failed: boolean) => {
     if (saveFailed === failed) return;
@@ -345,13 +355,12 @@ export function attachPersistence(
     clearTimeout(saveRetry);
     saveRetry = undefined;
     triesFailed = 0;
+    ignoreSavesUntil = 0;
     Dexie.on.storagemutated.unsubscribe(onStorageMutated);
   };
   const saveMissing = (): Promise<boolean> => {
     if (detached || !saveFailed || stored === undefined) return Promise.resolve(!saveFailed);
     if (saving !== undefined) return saving;
-    clearTimeout(saveRetry);
-    saveRetry = undefined;
     const failuresBefore = failures;
     saving = saveWhatIsMissing(db, key, stored, replacement)
       .then(
@@ -364,7 +373,8 @@ export function attachPersistence(
         if (detached) return !saveFailed;
         if (everything) {
           setSaveFailed(false);
-        } else {
+        } else if (saveRetry === undefined) {
+          // Otherwise this try came in between, and the next one stays when it was due.
           triesFailed += 1;
           scheduleSave();
         }

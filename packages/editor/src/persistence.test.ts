@@ -34,7 +34,7 @@ class TestDatabase extends Dexie {
   }
 }
 
-type UpdateRow = { i: number; k: string };
+type UpdateRow = { i: number; k: string; u: Uint8Array };
 
 let name: string;
 let db: TestDatabase;
@@ -449,6 +449,58 @@ describe('content persistence', () => {
       await vi.waitFor(async () => expect(await onDevice(id)).toBe('one two failed later '));
       await untilSaved(handle);
       await handle.detach();
+    });
+
+    describe("while letters still fit, but a paste doesn't", () => {
+      const PASTE = 'p'.repeat(5000);
+      /** Refuses large updates only; returns how often one was tried, and what makes room. */
+      const nearlyFill = () => {
+        const table = updates();
+        const add = table.add.bind(table);
+        const refused = vi.fn();
+        const spy = vi.spyOn(table, 'add').mockImplementation(((row: UpdateRow) => {
+          if (row.u.length < PASTE.length) return add(row);
+          refused();
+          return Promise.reject(full());
+        }) as never);
+        return {
+          refused,
+          makeRoom: () => {
+            spy.mockRestore();
+          },
+        };
+      };
+
+      it('typing on starts one try, not one for each letter', async () => {
+        const { id, handle, t } = await open([60_000]);
+        const { refused, makeRoom } = nearlyFill();
+        t.insert(t.length, PASTE);
+        await untilFailed(handle);
+        const rows = await updateRowsFor(id);
+        for (let i = 1; i <= 10; i++) {
+          t.insert(0, 'a');
+          await vi.waitFor(async () => expect(await updateRowsFor(id)).toBe(rows + i));
+          await wait();
+        }
+        // The paste itself, and one try.
+        expect(refused).toHaveBeenCalledTimes(2);
+        makeRoom();
+        expect(await handle.saveMissing()).toBe(true);
+        await handle.detach();
+      });
+
+      it("typing on doesn't put off the next try", async () => {
+        const { handle, t } = await open([500, 60_000]);
+        const { refused, makeRoom } = nearlyFill();
+        t.insert(t.length, PASTE);
+        await untilFailed(handle);
+        t.insert(0, 'a');
+        await vi.waitFor(() => expect(refused).toHaveBeenCalledTimes(2));
+        await handle.saveMissing(); // the same try, or one more
+        makeRoom();
+        await vi.waitFor(() => expect(handle.saveFailed).toBe(false), { timeout: 3000 });
+        await handle.detach();
+      });
     });
 
     it("isn't over when an edit made during the try fails", async () => {

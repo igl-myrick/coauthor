@@ -27,7 +27,7 @@ When saving an edit on the device fails, it is never tried again. The edit stays
 In `packages/editor`'s persistence, for the content and the comments alike:
 
 - In one transaction, it reads what is stored, works out what the open document has beyond that, deletions included, and adds it as one update. If nothing is missing, it writes nothing.
-- It does so 1 second after a failure, then after 2, 4, 8 and 16 seconds, then every 30 **(call)**. An edit that saves normally meanwhile is a sign of room, so it tries at once. The error's name isn't looked at: browsers differ, and in Firefox a try can fail even when there is room.
+- It does so 1 second after a failure, then after 2, 4, 8 and 16 seconds, then every 30 **(call)**. An edit that saves normally meanwhile is a sign of room, so it tries at once. If that try fails, as when a letter fits but a paste doesn't, further saved edits start none for 1 second, and the next regular try stays when it was due. The error's name isn't looked at: browsers differ, and in Firefox a try can fail even when there is room.
 - The document counts as saved again only when a try succeeds and no edit failed while it ran. `saveFailed` then goes back to false, and whoever watches it hears of that too.
 - If the content was replaced since the document was opened, the update is refused, as any other edit is (`refuseReplaced`).
 - What it saves counts as waiting for the server, even if some of it came from there. Asking the server settles that, as it does for merged rows. A successful save changes nothing in the open document, so it starts that check itself.
