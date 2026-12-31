@@ -1,5 +1,7 @@
 import type { Uuid } from '@coauthor/shared';
 import { signedInUserId, type LocalDatabase } from '@coauthor/sync';
+import { useRouter } from '@tanstack/react-router';
+import { useEffect, useState } from 'react';
 import { useKeyedLiveQuery } from '../data/use-keyed-live-query';
 import { BackToDocuments } from './BackToDocuments';
 import { DocumentFrame } from './DocumentFrame';
@@ -24,10 +26,21 @@ export function MissingDocument({
   const signedIn = useKeyedLiveQuery(userId, async () => (await signedInUserId(db)) === userId, [
     db,
   ]);
-  // Still looking, or signed out: the route's guard is about to move the tab.
+  // A sign-out takes the documents too, so from then on a missing one says nothing about access,
+  // also once the same user is back.
+  const [signedOut, setSignedOut] = useState(false);
+  if (signedIn === false && !signedOut) setSignedOut(true);
+  // The route's guard moves the tab, or gives it the new user. Only the tab that signs out runs
+  // it by itself; this one may be another.
+  const router = useRouter();
+  useEffect(() => {
+    if (signedIn === false) void router.invalidate();
+  }, [signedIn, router]);
+
+  // Still looking, or signed out: the guard is about to act.
   if (signedIn !== true) return <DocumentFrame />;
   // An owner loses a document only by deleting it forever themselves.
-  if (lastSeen !== null && lastSeen.role !== 'owner') {
+  if (lastSeen !== null && lastSeen.role !== 'owner' && !signedOut) {
     return <LostAccessPage title={lastSeen.title} />;
   }
   return (

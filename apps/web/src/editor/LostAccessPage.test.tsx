@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto';
 import { uuidv7, type Uuid } from '@coauthor/shared';
 import {
   bindUser,
+  clearLocalData,
   createDocument,
   purgeDocument,
   type DocumentRecord,
@@ -225,22 +226,21 @@ test('signing out never shows it', async () => {
   expect(shown()).toEqual([]);
 });
 
-test('another account signing in never shows it', async () => {
+test('signing out in another tab moves this one to sign-in, and never shows it', async () => {
   await openTheirs();
   const shown = watchFor(HEADING, NOT_HERE);
-  const other = uuidv7();
-  await act(() => bindUser(db, other));
-  await waitFor(() => {
-    expect(screen.queryByRole('textbox', { name: 'Theirs' })).toBeNull();
-  });
-  // Who is signed in is read once the document is gone; its answer has been drawn after this.
-  const reads = vi.spyOn(db.syncMeta, 'get');
-  await act(() => db.syncMeta.put({ key: 'userId', value: uuidv7() }));
-  await waitFor(() => {
-    expect(reads).toHaveBeenCalledWith('userId');
-  });
-  await act(async () => {
-    await Promise.all(reads.mock.results.map((read) => read.value as Promise<unknown>));
-  });
+  // Only the database says so: this tab didn't ask to sign out.
+  await act(() => clearLocalData(db, userId));
+
+  await screen.findByRole('button', { name: 'Continue with Google' });
+  expect(shown()).toEqual([]);
+});
+
+test('another account signing in is not told it lost what the last one had open', async () => {
+  await openTheirs();
+  const shown = watchFor(HEADING);
+  await act(() => bindUser(db, uuidv7()));
+
+  await screen.findByText(NOT_HERE);
   expect(shown()).toEqual([]);
 });

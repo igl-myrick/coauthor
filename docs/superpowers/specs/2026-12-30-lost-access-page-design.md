@@ -65,6 +65,8 @@ Otherwise:
 | Any other missing document (after a reload, an old or mistyped link, the owner's own) | "This document isn't on this device.", now with "Back to documents" |
 | Access comes back while the page is open                                              | The document, once a sync brings it                                 |
 
+Only the tab that signs out runs the guard by itself, so a page left without its document runs it too (from the review, 2026-12-30). A second tab then goes to sign-in rather than staying empty. If the same user is back before it has moved, it shows "This document isn't on this device.": the sign-out took the document, not a loss of access.
+
 The last role must outlive the rows. The document and the grant are read by separate live queries, so the role can turn `null` before the document does; that must not replace a known role.
 
 ## Syncing at once
