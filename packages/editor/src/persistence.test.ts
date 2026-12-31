@@ -54,6 +54,26 @@ const wait = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms));
 const updates = () => db.table<UpdateRow, number>('$contents.doc_updates');
 const updateRowsFor = (key: string) => updates().where('k').equals(key).count();
 
+/**
+ * Has the request that saves the next update fail, as in WebKit on a full device. There must be a
+ * saved update already: the next one gets its number, which is a real error.
+ */
+const failNextUpdate = async () => {
+  const [taken] = await updates().toCollection().primaryKeys();
+  const add = Object.getOwnPropertyDescriptor(IDBObjectStore.prototype, 'add')?.value as (
+    this: IDBObjectStore,
+    row: object,
+  ) => IDBRequest<IDBValidKey>;
+  const spy = vi.spyOn(IDBObjectStore.prototype, 'add').mockImplementation(function (
+    this: IDBObjectStore,
+    row: object,
+  ) {
+    if (this.name !== '$contents.doc_updates') return add.call(this, row);
+    spy.mockRestore();
+    return add.call(this, { ...row, i: taken });
+  });
+};
+
 const text = (doc: Y.Doc) => doc.getText('t').toJSON();
 
 /** Stores `value` as the content under `key`, then lets go of it. */
@@ -376,6 +396,34 @@ describe('content persistence', () => {
       await handle.detach();
     });
 
+    it("leaves the tab's other documents working", async () => {
+      const failing = crypto.randomUUID();
+      const other = crypto.randomUUID();
+      const [failingDoc, otherDoc] = [new Y.Doc(), new Y.Doc()];
+      const failingHandle = attachPersistence(db, failingDoc, failing);
+      const otherHandle = attachPersistence(db, otherDoc, other);
+      const otherTab = new TestDatabase(name);
+      const tabDoc = new Y.Doc();
+      const tabHandle = attachPersistence(otherTab, tabDoc, other);
+      await Promise.all([failingHandle.whenSynced, otherHandle.whenSynced, tabHandle.whenSynced]);
+      otherDoc.getText('t').insert(0, 'one');
+      await vi.waitFor(() => expect(text(tabDoc)).toBe('one'));
+      await failNextUpdate();
+      const failed = new Promise<unknown>((resolve) => failingHandle.onSaveError(resolve));
+      failingDoc.getText('t').insert(0, 'not saved');
+      expect(await failed).toMatchObject({ name: 'ConstraintError' });
+
+      otherDoc.getText('t').insert(3, ' two');
+      await vi.waitFor(() => expect(text(tabDoc)).toBe('one two'));
+      tabDoc.getText('t').insert(7, ' three');
+      await vi.waitFor(() => expect(text(otherDoc)).toBe('one two three'));
+      expect(otherHandle.saveFailed).toBe(false);
+      await write(crypto.randomUUID(), 'opens');
+
+      await Promise.all([failingHandle.detach(), otherHandle.detach(), tabHandle.detach()]);
+      otherTab.close();
+    });
+
     it('is not reported for a load that fails; whenSynced rejects instead', async () => {
       const id = crypto.randomUUID();
       db.close();
@@ -434,6 +482,17 @@ describe('saveContent', () => {
     ).rejects.toThrow('abort');
     expect(await db.contents.get(id)).toBeUndefined();
     expect(await updateRowsFor(id)).toBe(0);
+  });
+
+  it("rejects, and stores nothing, when the content can't be written", async () => {
+    await write(crypto.randomUUID(), 'saved before');
+    const id = crypto.randomUUID();
+    await failNextUpdate();
+    const saving = db.transaction('rw', contentTables(db), () =>
+      saveContent(db, id, docHolding('copy')),
+    );
+    await expect(saving).rejects.toMatchObject({ name: 'ConstraintError' });
+    expect(await db.contents.get(id)).toBeUndefined();
   });
 
   it('rejects keys that are not a document’s', async () => {

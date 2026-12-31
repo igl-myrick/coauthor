@@ -17,6 +17,8 @@ export const CONTENT_UPLOAD_STORES = { contentUploads: 'key' };
 /** `y-dexie`'s addon, with what we add to the saving of its rows, for the database's `addons`. */
 export const contentAddon = (db: Dexie): void => {
   yDexie(db);
+  // Inside Dexie's cache of live queries (0).
+  db.use({ stack: 'dbcore', name: 'rejectFailedAdd', level: -1, create: rejectFailedAdd });
   // Outside Dexie's hooks (2), and inside `y-dexie`'s own part (50).
   db.use({ stack: 'dbcore', name: 'refuseReplaced', level: 10, create: refuseReplaced });
   // Every tab compresses, even one that never attaches a doc, so the hook can't wait for that.
@@ -149,6 +151,36 @@ function refuseReplaced(core: DBCore): Partial<DBCore> {
               return table.mutate(request);
             });
         },
+      };
+    },
+  };
+}
+
+/**
+ * Has a request to save an update reject when it fails, as in WebKit on a full device (full device
+ * findings). Without this, two things above it go wrong:
+ *
+ * - Dexie's cache of live queries keeps an empty entry. Every live query of the table then fails in
+ *   this tab until a reload: other tabs' edits stop arriving, and no document opens. Fixed in Dexie
+ *   after 4.4.7: https://github.com/dexie/Dexie.js/commit/cd75b12c830096c9e83a69d1aa68166d76bbb899
+ * - `y-dexie` doesn't check the update it saves with a new row (`saveContent`, `replaceContent`), so
+ *   the content would be stored empty without an error. This one stays when Dexie is upgraded.
+ */
+function rejectFailedAdd(core: DBCore): Partial<DBCore> {
+  return {
+    ...core,
+    table(name) {
+      const table = core.table(name);
+      if (name !== UPDATES_TABLE) return table;
+      return {
+        ...table,
+        mutate: (request) =>
+          table.mutate(request).then((response) => {
+            // Each request here adds one update, so its failure is the whole request's.
+            const failure = response.failures[0];
+            if (request.type === 'add' && failure) throw failure;
+            return response;
+          }),
       };
     },
   };
