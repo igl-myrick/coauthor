@@ -59,6 +59,7 @@ export default defineConfig({
         'offline.e2e.ts',
         'sync-status.e2e.ts',
         'refused-edits.e2e.ts',
+        'save-again.e2e.ts',
         'sign-out.e2e.ts',
       ],
     },
