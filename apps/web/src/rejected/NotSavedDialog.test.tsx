@@ -17,6 +17,7 @@ import { testDatabase } from '../test/render-app';
 import {
   copyHolding,
   putDocument,
+  putGrant,
   putRefusedEdits,
   putRejectedChange,
   putRejectedRename,
@@ -26,6 +27,7 @@ import { NotSavedDialog } from './NotSavedDialog';
 import { saveAsNewDocument } from './save-set-aside';
 
 vi.mock('./save-set-aside', { spy: true });
+vi.mock('../sharing/short-date', { spy: true });
 
 let db: LocalDatabase;
 let userId: Uuid;
@@ -113,6 +115,7 @@ describe('rejected changes', () => {
   });
 
   test('lists each change with its reason', async () => {
+    await putGrant(db, documentId, userId, 'viewer');
     await putRejectedChange(db, documentId, {
       op: 'grant.set',
       payload: { id: uuidv7(), resourceId: documentId, principalId: uuidv7(), role: 'viewer' },
@@ -127,10 +130,7 @@ describe('rejected changes', () => {
         .getAllByRole('listitem')
         .map((item) => [...item.children].map((line) => line.textContent)),
     ).toEqual([
-      [
-        'Couldn\'t rename this document to "Q4 plan, final".',
-        'You can no longer edit this document.',
-      ],
+      ['Couldn\'t rename this document to "Q4 plan, final".', 'Your role was changed to viewer.'],
       ["Couldn't give someone you added the viewer role.", 'Only the owner can do that.'],
     ]);
     expect(
@@ -578,6 +578,43 @@ describe('refused edits', () => {
     expect(await db.refusedEdits.count()).toBe(0);
   });
 
+  test('a screen reader hears that it is saving, each time', async () => {
+    await keep();
+    const answer = holdAnswer();
+    const dialog = await open(documentId);
+    const status = within(dialog).getByRole('status');
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    fireEvent.click(button(SAVE));
+    await waitFor(() => {
+      expect(status.textContent).toBe('Saving as a new document');
+    });
+    // Only here: the app's own announcements would come after the dialog.
+    expect(announce).not.toHaveBeenCalled();
+
+    answer(null, { message: 'down' });
+    await screen.findByRole('alert');
+    fireEvent.click(button(SAVE));
+    // Emptied first, so that the same words are read again.
+    expect(status.textContent).toBe('');
+    await waitFor(() => {
+      expect(status.textContent).toBe('Saving as a new document');
+    });
+  });
+
+  test.each([
+    ['Jan 14, 3:05 p.m.', 'Set aside Jan 14, 3:05 p.m.'],
+    ['Jan 14, 3:05 PM', 'Set aside Jan 14, 3:05 PM.'],
+  ])('the date line ends in one full stop: %s', async (when, words) => {
+    vi.mocked(shortDateTime).mockReturnValue(when);
+    await keep('older');
+    await keep('newer');
+    await open(documentId);
+    expect(lines().map(([, why]) => why)).toEqual([
+      `Your role was changed to viewer. ${words}`,
+      `Your role was changed to viewer. ${words}`,
+    ]);
+  });
+
   test('pressed twice, it makes one document', async () => {
     await keep();
     await open(documentId);
@@ -669,6 +706,9 @@ describe('refused edits', () => {
     expect(describedBy(button('Discard'))).toBe(about);
     fireEvent.click(save);
     expect(supabase.rpc).not.toHaveBeenCalled();
+    // Nothing to wait for: an announcement would show after 100 ms.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 150)));
+    expect(within(screen.getByRole('dialog')).getByRole('status').textContent).toBe('');
     // Discarding needs no server.
     expect(button('Discard').getAttribute('aria-disabled')).not.toBe('true');
   });

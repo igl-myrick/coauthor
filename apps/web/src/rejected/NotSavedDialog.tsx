@@ -227,6 +227,7 @@ export function NotSavedDialog({
                     trashed={document != null && document.deletedAt !== null}
                     dated={edits.copy !== null && copies.length > 1}
                     announce={say}
+                    announceHere={announceHere}
                     onSaved={saved}
                     fallbackFocus={() => dialogRef.current}
                   />

@@ -1,6 +1,6 @@
 // How a rejected change reads: what didn't save, and why (rejected changes design, "Words").
 
-import type { RejectionReason } from '@coauthor/shared';
+import type { RejectionReason, Role } from '@coauthor/shared';
 import type { RejectedChange } from '@coauthor/sync';
 import { displayTitle } from '../documents/display-title';
 
@@ -12,9 +12,10 @@ export type RejectedWords = {
 
 /**
  * One per thing the change did: an update can set the title and whether others may copy.
- * `name` is the person a grant change is about; other changes ignore it.
+ * `name` is the person a grant change is about; other changes ignore it. `role` is the user's own
+ * now, which only a refused rename is about.
  */
-export function wordsFor(change: RejectedChange, name: string): RejectedWords[] {
+export function wordsFor(change: RejectedChange, name: string, role: Role | null): RejectedWords[] {
   const { reason } = change;
   const words = (what: string, special: Partial<Record<RejectionReason, string>> = {}) => ({
     what,
@@ -29,7 +30,7 @@ export function wordsFor(change: RejectedChange, name: string): RejectedWords[] 
           ? []
           : [
               words(`Couldn't rename this document to "${displayTitle(title)}".`, {
-                forbidden: 'You can no longer edit this document.',
+                forbidden: whyNoRename(role),
               }),
             ]),
         ...(allowCopies === undefined
@@ -79,6 +80,13 @@ export function wordsFor(change: RejectedChange, name: string): RejectedWords[] 
       ];
     }
   }
+}
+
+/** The role may have been raised again since the server refused the rename. */
+function whyNoRename(role: Role | null): string {
+  return role === 'viewer' || role === 'commenter'
+    ? `Your role was changed to ${role}.`
+    : "Your role didn't allow it at the time.";
 }
 
 /** What each reason says, where the change has no words of its own for it. */

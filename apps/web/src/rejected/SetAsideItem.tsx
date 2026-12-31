@@ -23,6 +23,7 @@ export function SetAsideItem({
   trashed,
   dated,
   announce,
+  announceHere,
   onSaved,
   fallbackFocus,
 }: {
@@ -36,7 +37,10 @@ export function SetAsideItem({
   trashed: boolean;
   /** Says when the edits were set aside, to tell this copy from another of the document. */
   dated: boolean;
+  /** Says something that the dialog may close after. */
   announce: (text: string) => void;
+  /** Says something in the dialog only. */
+  announceHere: (text: string) => void;
   /** The copy is a document now. Called even if this item has gone by then. */
   onSaved: (copyId: Uuid) => void;
   /** Takes focus after the confirmation when the Discard button has gone. */
@@ -73,6 +77,7 @@ export function SetAsideItem({
     running.current = true;
     setSaving(true);
     setProblem(null);
+    announceHere('Saving as a new document');
     try {
       const copyId = await saveAsNewDocument({ db, supabase, edits, title });
       if (copyId !== null) onSaved(copyId);
@@ -109,7 +114,7 @@ export function SetAsideItem({
       <p id={`${id}-what`}>{whatFor(edits)}</p>
       <p id={`${id}-why`} className="not-saved-dialog-why">
         {whyFor(edits)}
-        {dated && ` Set aside ${shortDateTime(edits.refusedAt, new Date())}.`}
+        {dated && ` ${setAsideAt(edits)}`}
       </p>
       {edits.copy !== null && (
         <>
@@ -163,6 +168,12 @@ export function SetAsideItem({
       )}
     </li>
   );
+}
+
+function setAsideAt({ refusedAt }: RefusedEdits): string {
+  const when = shortDateTime(refusedAt, new Date());
+  // Some locales write the time as "3:05 p.m.", which already ends the sentence.
+  return `Set aside ${when}${when.endsWith('.') ? '' : '.'}`;
 }
 
 function whatFor({ kind, comments }: RefusedEdits): string {

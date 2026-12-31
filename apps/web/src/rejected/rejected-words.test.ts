@@ -54,11 +54,10 @@ test.each([
   [archive(true), "Couldn't archive this document."],
   [archive(false), "Couldn't unarchive this document."],
 ])('what: %#, $1', (rejected, what) => {
-  expect(wordsFor(rejected, 'Ben Ito').map((words) => words.what)).toEqual([what]);
+  expect(wordsFor(rejected, 'Ben Ito', 'viewer').map((words) => words.what)).toEqual([what]);
 });
 
 test.each([
-  ['rename, forbidden', rename('forbidden'), 'You can no longer edit this document.'],
   ['star, forbidden', star(true, 'forbidden'), 'You no longer have access to it.'],
   ['archive, forbidden', archive(true, 'forbidden'), 'You no longer have access to it.'],
   ['copies, forbidden', copies('forbidden'), 'Only the owner can do that.'],
@@ -80,7 +79,17 @@ test.each([
   ['role, not_found', role('not_found'), "The server doesn't have this document."],
   ['rename, purged', rename('purged'), 'It was deleted forever.'],
 ])('why: %s', (_, rejected, why) => {
-  expect(wordsFor(rejected, 'Ben Ito').map((words) => words.why)).toEqual([why]);
+  expect(wordsFor(rejected, 'Ben Ito', 'viewer').map((words) => words.why)).toEqual([why]);
+});
+
+test.each([
+  ['viewer', 'Your role was changed to viewer.'],
+  ['commenter', 'Your role was changed to commenter.'],
+  ['editor', "Your role didn't allow it at the time."],
+  ['owner', "Your role didn't allow it at the time."],
+  [null, "Your role didn't allow it at the time."],
+] as const)('why: rename, forbidden, with the role now %s', (role, why) => {
+  expect(wordsFor(rename('forbidden'), '', role).map((words) => words.why)).toEqual([why]);
 });
 
 test('a change that did two things says both', () => {
@@ -89,10 +98,10 @@ test('a change that did two things says both', () => {
     { id, patch: { title: 'Q4 plan', allowCopies: false } },
     'forbidden',
   );
-  expect(wordsFor(both, '')).toEqual([
+  expect(wordsFor(both, '', 'viewer')).toEqual([
     {
       what: 'Couldn\'t rename this document to "Q4 plan".',
-      why: 'You can no longer edit this document.',
+      why: 'Your role was changed to viewer.',
     },
     {
       what: "Couldn't change whether others can copy this document.",
@@ -104,7 +113,7 @@ test('a change that did two things says both', () => {
     { documentId: id, starred: true, starredChangedAt: AT, archived: true, archivedChangedAt: AT },
     'trashed',
   );
-  expect(wordsFor(marks, '').map((words) => words.what)).toEqual([
+  expect(wordsFor(marks, '', 'viewer').map((words) => words.what)).toEqual([
     "Couldn't star this document.",
     "Couldn't archive this document.",
   ]);
