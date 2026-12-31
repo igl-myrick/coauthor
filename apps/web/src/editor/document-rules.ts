@@ -49,6 +49,8 @@ export type DocumentRules = {
   behindOnTrash: boolean;
   /** The server lowered this user's role, and this device doesn't have the new one yet. */
   behindOnRole: boolean;
+  /** The server refuses this user the document, which is still on this device. */
+  behindOnAccess: boolean;
   /** In the order they show. */
   banners: BannerKind[];
 };
@@ -92,6 +94,7 @@ export function documentRules(facts: DocumentFacts): DocumentRules {
     behindOnRole:
       (role === 'editor' && !appOutdated && answersReadOnly(connection)) ||
       ((role === 'editor' || role === 'commenter') && answersReadOnly(facts.comments.connection)),
+    behindOnAccess: refusal === 'forbidden' || refusal === 'not_found',
     banners: bannersFor(facts, answer),
   };
 }

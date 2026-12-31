@@ -375,11 +375,26 @@ test('a trashed refusal syncs once and keeps the banner', async () => {
   expect(bannerTexts()).toEqual([TRASHED]);
 });
 
-test("another refusal doesn't sync", async () => {
+test.each(['forbidden', 'not_found'] as const)(
+  'a %s refusal syncs once and keeps the banner',
+  async (reason) => {
+    const document = await putDocument(db);
+    await openEditable(document, 'viewer');
+    expect(syncNow).not.toHaveBeenCalled();
+    setState(document.id, { kind: 'refused', reason });
+    setState(document.id, { kind: 'refused', reason });
+    expect(syncNow).toHaveBeenCalledTimes(1);
+    expect(bannerTexts()).toEqual([NO_ACCESS]);
+  },
+);
+
+test('access refused right after the role was lowered syncs again', async () => {
   const document = await putDocument(db);
-  await openEditable(document, 'viewer');
+  await openEditable(document, 'editor');
+  setState(document.id, READ_ONLY);
+  expect(syncNow).toHaveBeenCalledTimes(1);
   setState(document.id, { kind: 'refused', reason: 'forbidden' });
-  expect(syncNow).not.toHaveBeenCalled();
+  expect(syncNow).toHaveBeenCalledTimes(2);
 });
 
 test('an owner made read-only by the server syncs once', async () => {

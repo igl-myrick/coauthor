@@ -157,6 +157,12 @@ export function DocumentScreen({
   useEffect(() => {
     if (behind) syncNow();
   }, [behind, syncNow]);
+  // The same for lost access, whose sync takes the document off this device (lost-access page
+  // design). On its own: it can follow a lowered role at once, and one flag would hide it.
+  const { behindOnAccess } = rules;
+  useEffect(() => {
+    if (behindOnAccess) syncNow();
+  }, [behindOnAccess, syncNow]);
 
   const onContentError = useCallback(() => {
     setContentError(true);
