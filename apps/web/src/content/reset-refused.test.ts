@@ -129,6 +129,8 @@ function reset(
     comments: null,
     isOutdated: () => false,
     fetchServer: () => Promise.resolve(fetched(server)),
+    unsavedElsewhere: () => Promise.resolve(false),
+    commentsUnsaved: () => false,
     ...options,
   });
 }
@@ -406,6 +408,43 @@ test('an edit not saved yet when the reset starts stops it once it is', async ()
   expect(await reset(session, server.content)).toBe('reset');
   const [record] = await db.refusedEdits.toArray();
   expect(shown(decodeCopy(record?.copy ?? new Uint8Array()))).toContain('refused later');
+});
+
+test('waits while another tab has edits it could not save', async () => {
+  const { server, session } = await refusedWords();
+  const fetchServer = vi.fn(() => Promise.resolve(fetched(server.content)));
+  const unsavedElsewhere = () => Promise.resolve(true);
+  await expectUnchanged(async () => {
+    expect(await reset(session, server.content, { fetchServer, unsavedElsewhere })).toBe('failed');
+  });
+  expect(fetchServer).not.toHaveBeenCalled();
+  expect(warn).not.toHaveBeenCalled();
+});
+
+test("stops when another tab can't save an edit during the fetch", async () => {
+  const { server, session } = await refusedWords();
+  let elsewhere = false;
+  await expectUnchanged(async () => {
+    const outcome = await reset(session, server.content, {
+      unsavedElsewhere: () => Promise.resolve(elsewhere),
+      fetchServer: () => {
+        elsewhere = true;
+        return Promise.resolve(fetched(server.content));
+      },
+    });
+    expect(outcome).toBe('failed');
+  });
+  expect(warn).not.toHaveBeenCalled();
+});
+
+// The server takes a commenter's comments, and never a viewer's.
+test.each([
+  ['commenter', 'failed'],
+  ['viewer', 'reset'],
+] as const)('comments saved nowhere, as a %s: %s', async (role, outcome) => {
+  await setRole(role);
+  const { server, session } = await refusedWords();
+  expect(await reset(session, server.content, { commentsUnsaved: () => true })).toBe(outcome);
 });
 
 /** Exclusive Web Locks: one request after another, whatever their names. */
