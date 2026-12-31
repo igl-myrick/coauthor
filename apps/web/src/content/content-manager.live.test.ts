@@ -3233,9 +3233,10 @@ test("the copy has an edit that another tab couldn't save", async () => {
 test('once the tab with the edit has closed, the other resets', async () => {
   const { db, first, second } = await twoTabs();
   second.manager.resume(other.id);
+  // By the second try, the first has ended without a reset.
   await vi.waitFor(
     () => {
-      expect(second.query).toHaveBeenCalled();
+      expect(second.query.mock.calls.length).toBeGreaterThan(1);
     },
     { timeout: 10_000 },
   );
@@ -3252,6 +3253,35 @@ test("two tabs that both have such edits don't wait for each other", async () =>
   await untilHeard(first.heard);
   await untilHeard(second.heard);
   expect(await db.refusedEdits.count()).toBe(1);
+});
+
+test("a content reset that failed doesn't let the comments' reset lose an unsaved edit", async () => {
+  const { port } = await startServer();
+  const { documentId, db, manager, lease } = await sharedDocument(port, 'editor', {
+    resetRetryMs: 50,
+  });
+  const heard = hearReplaced(lease);
+  write(lease, 'refused');
+  remark(lease, other, 'refused too');
+  await failToSave(db, manager, () => {
+    write(lease, 'unsaved');
+  });
+  await lower(db, documentId, 'viewer');
+  const failOnce = vi.fn((_key: unknown, { kind }: { kind: string }) => {
+    if (kind !== 'content') return;
+    db.refusedEdits.hook('creating').unsubscribe(failOnce);
+    throw new Error('full');
+  });
+  db.refusedEdits.hook('creating', failOnce);
+
+  manager.resume(other.id);
+  await untilHeard(heard);
+
+  expect(failOnce).toHaveBeenCalled();
+  const [record] = await db.refusedEdits.toArray();
+  expect(record).toMatchObject({ kind: 'content' });
+  const copy = decodeCopy(record?.copy ?? new Uint8Array());
+  expect(copy.getXmlFragment(CONTENT_FIELD).toJSON()).toContain('unsaved');
 });
 
 test("a commenter's comment that couldn't be saved outlasts the reset", async () => {

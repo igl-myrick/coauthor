@@ -39,10 +39,10 @@ type ResetOptions = {
    */
   unsavedElsewhere: () => Promise<boolean>;
   /**
-   * Whether this tab's comments are neither saved nor on the server, which may still take them. A
-   * content reset closes them too.
+   * Whether this tab's other doc, the comments for a content reset, has edits that are neither
+   * saved nor on the server. Resetting this one closes that one too.
    */
-  commentsUnsaved: () => boolean;
+  otherUnsaved: () => boolean;
   /** Without Web Locks, tabs may fetch side by side, but still only one of them resets. */
   locks?: Pick<LockManager, 'request'> | undefined;
 };
@@ -77,11 +77,12 @@ async function resetOnce(options: ResetOptions): Promise<ResetOutcome> {
     (await loweredRole(db, userId, documentId, 'comments')) === null;
   /**
    * Whether edits that are saved nowhere would be lost. The caller must try again later, so this
-   * makes the outcome `failed`, not `not-now`. A viewer's comments don't count: the server never
-   * takes them.
+   * makes the outcome `failed`, not `not-now`. Unsaved content holds up the comments until its own
+   * reset has set it aside. Unsaved comments hold up the content until the server has them, so a
+   * viewer's don't count: it never takes those.
    */
   const wouldLose = async () =>
-    (kind === 'content' && options.commentsUnsaved() && (await mayWriteComments())) ||
+    (options.otherUnsaved() && (kind === 'comments' || (await mayWriteComments()))) ||
     (await options.unsavedElsewhere());
   if (await wouldLose()) return 'failed';
 

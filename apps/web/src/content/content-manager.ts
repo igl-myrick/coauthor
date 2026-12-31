@@ -648,6 +648,7 @@ export function createContentManager(options: {
   /** Never rejects. Once it has reset the doc, `onReplaced` closes the entry. */
   async function resetDoc(entry: Entry, kind: DocumentKind): Promise<ResetOutcome> {
     const { documentId } = entry;
+    const other = kind === 'content' ? entry.comments : entry.content;
     const outcome = await resetRefused({
       db,
       userId: entry.userId,
@@ -657,7 +658,7 @@ export function createContentManager(options: {
       comments: entry.comments.load === 'loaded' ? entry.comments.session.doc : null,
       isOutdated: () => outdated.isOutdated(),
       unsavedElsewhere: () => entry.unsavedLock.heldElsewhere(),
-      commentsUnsaved: () => isUnsaved(entry.comments) && !isRefused(entry.comments),
+      otherUnsaved: () => isUnsaved(other) && !isRefused(other),
       fetchServer: async () => {
         const server = await fetchServerVersion({
           documentId,

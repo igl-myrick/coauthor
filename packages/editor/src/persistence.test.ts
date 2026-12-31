@@ -1051,11 +1051,25 @@ describe('replacing', () => {
         doc.on('update', received);
         other.doc.getText('t').insert(0, 'a');
         await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(1));
-        // Tried at once, not after the pause; it fails too.
         other.doc.getText('t').insert(1, 'b');
-        await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(2), { timeout: 500 });
         await vi.waitFor(() => expect(text(doc)).toBe('abrefused'), { timeout: 5000 });
         expect(received).toHaveBeenCalledTimes(2);
+      });
+    });
+
+    it("don't wait for the next try when a new edit comes", async () => {
+      const { doc } = await open();
+      await inAnotherTab(async (otherTab) => {
+        const other = await open(otherTab);
+        // The next try never comes.
+        const timeout = globalThis.setTimeout;
+        vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, ms?: number) =>
+          ms === 1000 ? undefined : timeout(run, ms)) as never);
+        const reads = failReads(1);
+        other.doc.getText('t').insert(0, 'a');
+        await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(1));
+        other.doc.getText('t').insert(1, 'b');
+        await vi.waitFor(() => expect(text(doc)).toBe('abrefused'), { timeout: 5000 });
       });
     });
 

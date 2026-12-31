@@ -32,6 +32,8 @@ Not goals: what a full device does to the local database (5.13), and any change 
 
 **A commenter's unsaved comment** (maintainer, 2026-12-30). Resetting the content closes the comments too, so a comment that is neither saved nor on the server would go with it. While the user may still comment, a content reset waits, in the same way, until the server has such a comment. It doesn't wait if the server refuses the comments' connection. A viewer's reset doesn't wait, since the server would never take the comment.
 
+The other way round, a comments reset waits while this tab's content has such edits, until the content's own reset has set them aside **(call, from the review)**. The content resets first anyway, but that can fail. In an outdated app, whose content can't be reset, the refused comments stay until the app is updated.
+
 **Limits**
 
 - If two tabs each have edits they couldn't save, the first to reset keeps its own, and the other's are lost, as today.

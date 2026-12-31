@@ -130,7 +130,7 @@ function reset(
     isOutdated: () => false,
     fetchServer: () => Promise.resolve(fetched(server)),
     unsavedElsewhere: () => Promise.resolve(false),
-    commentsUnsaved: () => false,
+    otherUnsaved: () => false,
     ...options,
   });
 }
@@ -444,7 +444,19 @@ test.each([
 ] as const)('comments saved nowhere, as a %s: %s', async (role, outcome) => {
   await setRole(role);
   const { server, session } = await refusedWords();
-  expect(await reset(session, server.content, { commentsUnsaved: () => true })).toBe(outcome);
+  expect(await reset(session, server.content, { otherUnsaved: () => true })).toBe(outcome);
+});
+
+test('comments wait for content that is saved nowhere, which its own reset sets aside', async () => {
+  const server = new Y.Doc();
+  thread(server, 'old');
+  const local = fetched(server);
+  thread(local, 'new');
+  const session = await open('comments');
+  await save(local, session, 'comments');
+  const options = { kind: 'comments', otherUnsaved: () => true } as const;
+  expect(await reset(session, server, options)).toBe('failed');
+  expect(await db.refusedEdits.count()).toBe(0);
 });
 
 /** Exclusive Web Locks: one request after another, whatever their names. */
