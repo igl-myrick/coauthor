@@ -11,7 +11,7 @@ import {
   type HighlightView,
 } from '@coauthor/editor/comments';
 import { EditorContent, useEditor, type Editor } from '@tiptap/react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type * as Y from 'yjs';
 import './ContentEditor.css';
 import './PresenceCursors.css';
@@ -68,9 +68,9 @@ export function ContentEditor({
   draft?: Draft | null;
 }) {
   const [locked, setLocked] = useState(false);
-  // The latest callback, for the editor's handler, which is created once per doc.
+  // The latest callback: a new one alone is no reason to report again.
   const onContentErrorRef = useRef(onContentError);
-  useEffect(() => {
+  useLayoutEffect(() => {
     onContentErrorRef.current = onContentError;
   }, [onContentError]);
   // The latest people, read by the cursors, which are created once per doc.
@@ -95,7 +95,6 @@ export function ContentEditor({
       onContentError: ({ editor: failed }) => {
         failed.setEditable(false);
         setLocked(true);
-        onContentErrorRef.current();
       },
       editorProps: {
         attributes: { role: 'textbox', 'aria-multiline': 'true', 'aria-label': label },
@@ -103,6 +102,13 @@ export function ContentEditor({
     },
     [doc, presence, ownUserId, comments],
   );
+
+  // Not from the handler above: with unreadable content it runs while this renders, when React
+  // doesn't allow changing the screen's state. Before the next paint, so that the toolbar never
+  // shows on a locked page. Its commands would change nothing there anyway.
+  useLayoutEffect(() => {
+    if (locked) onContentErrorRef.current();
+  }, [locked]);
 
   // A profile arrived or changed: the carets' names and colors follow.
   useEffect(() => {

@@ -8,6 +8,10 @@ import { testDatabase } from '../test/render-app';
 import { putDocument, putGrant } from '../test/seed';
 import { startBackgroundUpload, type BackgroundUpload } from './background-upload';
 import type { UploadOutcome } from './content-manager';
+import { warnUnlessClosing } from './warn-unless-closing';
+
+// Its own test covers when it logs. Here it does as in the app, unless a test replaces it.
+vi.mock('./warn-unless-closing', { spy: true });
 
 const FINISHED: UploadOutcome = { kind: 'finished', refused: [] };
 const INTERRUPTED: UploadOutcome = { kind: 'interrupted' };
@@ -654,6 +658,25 @@ test('a new comment uploads though the content was refused', async () => {
   await nextRound();
 
   expect(times()).toBe(2);
+});
+
+test('a read cancelled by the browser is only logged if the page outlives it', async () => {
+  await waitingDocument();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const warnUnless = vi.mocked(warnUnlessClosing).mockImplementation(() => {});
+  const cancelled = new DOMException('Aborted', 'AbortError');
+  const rows = vi.spyOn(db.documents, 'get').mockRejectedValue(cancelled);
+  start(scriptedContent().content);
+
+  await vi.waitFor(() => {
+    expect(warnUnless).toHaveBeenCalledWith(
+      'Uploading changes in closed documents failed',
+      cancelled,
+    );
+  });
+  expect(warn).not.toHaveBeenCalled();
+  rows.mockRestore();
+  warnUnless.mockRestore();
 });
 
 test('a database error is logged once a round, and later rounds still run', async () => {

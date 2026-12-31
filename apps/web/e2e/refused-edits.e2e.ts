@@ -9,17 +9,14 @@ import {
   chooseAction,
   closeShareDialog,
   confirmAction,
-  createDocument,
   editorOf,
   goToList,
-  offlineSwitch,
   openFromList,
   openList,
   rowLink,
-  shareWith,
-  signIn,
   signOut,
   whereSaved,
+  withSharedDocument,
 } from './app';
 import { readUsers } from './users';
 
@@ -57,28 +54,18 @@ async function withBenOffline(
 ): Promise<void> {
   const { ana, ben } = readUsers();
   const title = `Refused edits ${randomBytes(3).toString('hex')}`;
-  const contextA = await browser.newContext();
-  const contextB = await browser.newContext();
-  try {
-    const networkB = await offlineSwitch(contextB);
-    const pageA = await contextA.newPage();
-    const pageB = await contextB.newPage();
-    await signIn(pageA, ana);
-    await createDocument(pageA, title);
-    const editorA = editorOf(pageA, title);
-    await editorA.click();
-    await pageA.keyboard.type(BY_ANA);
+  const options = {
+    ana,
+    ben,
+    title,
+    text: BY_ANA,
     // Before sharing: changes reach the server in order, so once it has the share it has this.
-    if (!copying) await turnCopyingOff(pageA, title);
-    await shareWith(pageA, title, ben, 'editor');
-    await expect(pageA.getByText('Saved', { exact: true })).toBeVisible({ timeout: ONE_SYNC });
-
-    await signIn(pageB, ben);
-    await openFromList(pageB, title);
-    const editorB = editorOf(pageB, title);
-    await expect(editorB).toContainText(BY_ANA, { timeout: ONE_SYNC });
-    await expect(pageB.getByText('Saved', { exact: true })).toBeVisible({ timeout: ONE_SYNC });
-
+    beforeSharing: async (pageA: Page) => {
+      if (!copying) await turnCopyingOff(pageA, title);
+    },
+  };
+  await withSharedDocument(browser, options, async (scene) => {
+    const { pageA, pageB, editorA, editorB, networkB } = scene;
     await networkB.goOffline(pageB);
     await addLine(pageB, editorB, REFUSED);
     await addLine(pageA, editorA, MEANWHILE);
@@ -97,10 +84,7 @@ async function withBenOffline(
         setLocalGrant(ADMIN_DATABASE_URL, { documentTitle: title, email: ben.email, role }),
       goOnline: networkB.goOnline,
     });
-  } finally {
-    await contextA.close();
-    await contextB.close();
-  }
+  });
 }
 
 async function turnCopyingOff(page: Page, title: string): Promise<void> {

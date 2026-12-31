@@ -10,7 +10,6 @@ import {
 } from '@coauthor/editor/persistence';
 import { createCollabServer, type CollabServer } from '@coauthor/server';
 import {
-  adminSql,
   createSignedInUser,
   seedDocument,
   revokeGrant,
@@ -39,6 +38,7 @@ import { createContentManager, type ContentLease, type ContentManager } from './
 import { putDocument, putGrant } from '../test/seed';
 import { createOutdatedStore, type OutdatedStore } from './outdated-store';
 import type { PresenceAwareness } from './presence-handle';
+import { warnUnlessClosing } from './warn-unless-closing';
 
 type User = { id: string; token: string };
 
@@ -51,6 +51,9 @@ const heldBack = vi.hoisted(() => new Map<string, Promise<void>>());
 const recordsHeldBack = vi.hoisted(() => ({ until: Promise.resolve() }));
 /** Every record of what the server has that was started, in this test. */
 const recordsStarted = vi.hoisted((): Promise<void>[] => []);
+
+// Its own test covers when it logs. Here it does as in the app, unless a test replaces it.
+vi.mock('./warn-unless-closing', { spy: true });
 
 vi.mock('@coauthor/editor/persistence', async (importActual) => {
   const actual = await importActual<typeof import('@coauthor/editor/persistence')>();
@@ -108,6 +111,11 @@ type Watched = {
   holdBack(documentName: string): () => void;
   /** Admits nobody to `documentName` until the result is called. */
   holdAdmission(documentName: string): () => void;
+  /**
+   * Refuses everyone, as the server does when it can't check their access, until the result is
+   * called. Only this server: others share the database.
+   */
+  refuseAll(): () => void;
   /** Closes every connection to `documentName`, and to nothing else. */
   closeConnections(documentName: string): void;
   stop(): Promise<void>;
@@ -162,6 +170,18 @@ async function startServer(port = 0): Promise<Watched> {
       });
       return () => {
         letIn();
+      };
+    },
+    refuseAll: () => {
+      let refusing = true;
+      server.hocuspocus.configuration.extensions.push({
+        onAuthenticate: () =>
+          refusing
+            ? Promise.reject(Object.assign(new Error(), { reason: 'unavailable' }))
+            : Promise.resolve(),
+      });
+      return () => {
+        refusing = false;
       };
     },
     closeConnections: (documentName) => {
@@ -729,21 +749,14 @@ test('presence returns after an unavailable retry', async () => {
   const server = await startServer();
   const { a, b } = await twoPresent(server.port);
 
-  vi.spyOn(console, 'error').mockImplementation(() => {});
-  const restore = () =>
-    adminSql`grant execute on function public.collab_access(uuid, uuid) to collab_server`;
-  await adminSql`revoke execute on function public.collab_access(uuid, uuid) from collab_server`;
-  try {
-    for (const socket of server.openSockets) socket.destroy();
-    await until(a, (state) => state.kind === 'unavailable');
-    await restore();
-    await until(a, isSynced);
-    await until(b, isSynced);
-    await seesPresence(b, owner.id);
-    await seesPresence(a, other.id);
-  } finally {
-    await restore();
-  }
+  const admitAgain = server.refuseAll();
+  for (const socket of server.openSockets) socket.destroy();
+  await until(a, (state) => state.kind === 'unavailable');
+  admitAgain();
+  await until(a, isSynced);
+  await until(b, isSynced);
+  await seesPresence(b, owner.id);
+  await seesPresence(a, other.id);
 });
 
 test('presence returns after a socket drop', async () => {
@@ -1702,6 +1715,38 @@ test('what the server has failing to be recorded is logged, and the document sti
       failure,
     );
   }
+});
+
+test('a record the browser cancels is only logged if the page outlives it', async () => {
+  const { port } = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const db = newDatabase();
+  const manager = managerFor(port, tokenOf(owner), {}, db);
+  const lease = manager.acquire(documentId, owner.id);
+  await Promise.all([lease.session.loaded, lease.comments.session.loaded]);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const warnUnless = vi.mocked(warnUnlessClosing).mockImplementation(() => {});
+  const cancelled = new DOMException('Aborted', 'AbortError');
+  const transaction = vi.spyOn(db, 'transaction').mockImplementation(() => {
+    throw cancelled;
+  });
+  cleanups.push(() => {
+    transaction.mockRestore();
+    warnUnless.mockRestore();
+    warn.mockRestore();
+  });
+
+  lease.setOnServer();
+  manager.resume(owner.id);
+  await until(lease, isSettled);
+  await until(lease.comments, isSettled);
+  for (const kind of ['content', 'comments']) {
+    expect(warnUnless).toHaveBeenCalledWith(
+      `Recording what the server has of document ${kind} failed`,
+      cancelled,
+    );
+  }
+  expect(warn).not.toHaveBeenCalled();
 });
 
 test('closing and deleting the database while the record is being written is quiet', async () => {

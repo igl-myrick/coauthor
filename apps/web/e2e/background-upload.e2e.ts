@@ -10,18 +10,7 @@ import {
   type Locator,
   type Page,
 } from '@playwright/test';
-import {
-  addLine,
-  comment,
-  createDocument,
-  editorOf,
-  goToList,
-  offlineSwitch,
-  openFromList,
-  shareWith,
-  signIn,
-  whereSaved,
-} from './app';
+import { addLine, comment, goToList, openFromList, whereSaved, withSharedDocument } from './app';
 import { readUsers } from './users';
 
 // One metadata sync: the worker pulls on start, on focus and every 30 seconds.
@@ -50,41 +39,17 @@ const benIsHere = (page: Page) =>
 async function withBen(browser: Browser, run: (scene: Scene) => Promise<void>): Promise<void> {
   const { ana, ben } = readUsers();
   const title = `Background upload ${randomBytes(3).toString('hex')}`;
-  const contextA = await browser.newContext({ viewport: { width: 1600, height: 900 } });
-  const contextB = await browser.newContext({ viewport: { width: 1600, height: 900 } });
-  try {
-    const networkB = await offlineSwitch(contextB);
-    const pageA = await contextA.newPage();
-    const pageB = await contextB.newPage();
-    await signIn(pageA, ana);
-    await createDocument(pageA, title);
-    const editorA = editorOf(pageA, title);
-    await editorA.click();
-    await pageA.keyboard.type('Line from Ana');
-    await shareWith(pageA, title, ben, 'editor');
-    await expect(pageA.getByText('Saved', { exact: true })).toBeVisible({ timeout: ONE_SYNC });
-
-    await signIn(pageB, ben);
-    await openFromList(pageB, title);
-    const editorB = editorOf(pageB, title);
-    await expect(editorB).toContainText('Line from Ana', { timeout: ONE_SYNC });
-    await expect(pageB.getByText('Saved', { exact: true })).toBeVisible({ timeout: ONE_SYNC });
-    await expect(benIsHere(pageA)).toBeVisible({ timeout: ONE_SYNC });
-
+  const viewport = { width: 1600, height: 900 };
+  const options = { ana, ben, title, text: 'Line from Ana', viewport };
+  await withSharedDocument(browser, options, async ({ networkB, ...scene }) => {
+    await expect(benIsHere(scene.pageA)).toBeVisible({ timeout: ONE_SYNC });
     await run({
-      contextB,
-      pageA,
-      pageB,
-      editorA,
-      editorB,
+      ...scene,
       title,
-      goOffline: () => networkB.goOffline(pageB),
+      goOffline: () => networkB.goOffline(scene.pageB),
       goOnline: networkB.goOnline,
     });
-  } finally {
-    await contextA.close();
-    await contextB.close();
-  }
+  });
 }
 
 /** Records, from now on, everyone this page shows as having the document open. */

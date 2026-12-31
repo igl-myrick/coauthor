@@ -3,9 +3,11 @@ import { randomBytes } from 'node:crypto';
 import { createConfirmedUser, localProject } from '@coauthor/server/local-stack';
 import {
   expect,
+  type Browser,
   type BrowserContext,
   type Locator,
   type Page,
+  type ViewportSize,
   type WebSocketRoute,
 } from '@playwright/test';
 import { E2E_COLLAB_PORT } from './ports';
@@ -15,11 +17,11 @@ import type { TestUser } from './users';
  * A user of this test's own. The other tests' users collect documents, and Playwright's WebKit on
  * Windows takes about 15 ms to save or read each one, so a first sync could take over 10 seconds.
  */
-export async function newUser(): Promise<TestUser> {
+export async function newUser(displayName = 'E2E user'): Promise<TestUser> {
   const user = {
     email: `e2e-${randomBytes(6).toString('hex')}@example.com`,
     password: randomBytes(18).toString('base64url'),
-    displayName: 'E2E user',
+    displayName,
   };
   await createConfirmedUser(localProject(), user);
   return user;
@@ -62,6 +64,12 @@ export async function createDocument(page: Page, title: string): Promise<void> {
 const ONE_SYNC = 45_000;
 
 /**
+ * For a change saved on this device to show. It takes a moment, but on a busy computer a click
+ * alone took 3 seconds in WebKit, and what it changes over 5.
+ */
+export const SAVED_HERE = 15_000;
+
+/**
  * Adds someone to the open document in the share dialog, and waits until the server has it. The
  * dialog stays open. Their row is waited for first: until it shows, nothing says "Waiting to
  * sync", which would pass for synced, and the dialog is still changing size, so a click in it can
@@ -85,7 +93,7 @@ export async function addToDocument(
     .getByRole('list', { name: 'People with access' })
     .getByRole('listitem')
     .filter({ hasText: person.displayName });
-  await expect(row).toBeVisible();
+  await expect(row).toBeVisible({ timeout: SAVED_HERE });
   await expect(row.getByText('Waiting to sync')).toHaveCount(0, { timeout: ONE_SYNC });
   return dialog;
 }
@@ -153,8 +161,8 @@ export async function chooseAction(page: Page, title: string, entry: string): Pr
 export async function confirmAction(page: Page, title: string, entry: string): Promise<void> {
   await chooseAction(page, title, entry);
   await page.getByRole('alertdialog').getByRole('button', { name: entry, exact: true }).click();
-  await expect(page.getByRole('alertdialog')).toHaveCount(0);
-  await expect(rowLink(page, title)).toHaveCount(0);
+  await expect(page.getByRole('alertdialog')).toHaveCount(0, { timeout: SAVED_HERE });
+  await expect(rowLink(page, title)).toHaveCount(0, { timeout: SAVED_HERE });
 }
 
 /** Adds a line at the end of the document. */
@@ -201,6 +209,37 @@ export function whereSaved(
       db.close();
     }
   }, text);
+}
+
+/**
+ * Waits until the server has every change to documents and sharing made in this browser. The rail
+ * can't say so: it reads what waits once a second, so "All changes synced" may be from before.
+ */
+export async function waitUntilSent(page: Page): Promise<void> {
+  const waiting = () =>
+    page.evaluate(async () => {
+      const result = <T>(request: IDBRequest<T>) =>
+        new Promise<T>((resolve, reject) => {
+          request.onsuccess = () => {
+            resolve(request.result);
+          };
+          request.onerror = () => {
+            reject(request.error ?? new Error('reading the database failed'));
+          };
+        });
+      const db = await result(indexedDB.open('coauthor'));
+      try {
+        const entries = (await result(db.transaction('outbox').objectStore('outbox').getAll())) as {
+          op: string;
+        }[];
+        // Opening a document is recorded too, and never counts as waiting: `waitingDocuments` in
+        // packages/sync/src/waiting.ts.
+        return entries.map(({ op }) => op).filter((op) => op !== 'userState.touch');
+      } finally {
+        db.close();
+      }
+    });
+  await expect.poll(waiting, { timeout: ONE_SYNC }).toEqual([]);
 }
 
 /** Selects the first `phrase` in the page, as a drag would, and lets the editor see it. */
@@ -329,12 +368,20 @@ export async function showAllThreads(context: BrowserContext): Promise<void> {
 export async function collabConnection(context: BrowserContext) {
   let cut = false;
   const open = new Set<WebSocketRoute>();
+  const forbidden = new Set<string>();
   await context.routeWebSocket(new RegExp(`:${E2E_COLLAB_PORT}`), async (socket) => {
     if (cut) {
       await socket.close();
       return;
     }
-    socket.connectToServer();
+    const server = socket.connectToServer();
+    // Refusing a document, the server sends its name and the reason in one message.
+    server.onMessage((message) => {
+      const text = typeof message === 'string' ? message : message.toString('latin1');
+      const id = /doc:([0-9a-f-]{36})[^]*forbidden/.exec(text)?.[1];
+      if (id !== undefined) forbidden.add(id);
+      socket.send(message);
+    });
     open.add(socket);
   });
   return {
@@ -346,6 +393,8 @@ export async function collabConnection(context: BrowserContext) {
     restore: () => {
       cut = false;
     },
+    /** Whether the server has refused someone here the document, as they have no access to it. */
+    isForbidden: (documentId: string) => forbidden.has(documentId),
   };
 }
 
@@ -366,5 +415,62 @@ export async function offlineSwitch(context: BrowserContext) {
       collab.restore();
       await context.setOffline(false);
     },
+    isForbidden: collab.isForbidden,
   };
+}
+
+export type SharedScene = {
+  contextB: BrowserContext;
+  pageA: Page;
+  pageB: Page;
+  editorA: Locator;
+  editorB: Locator;
+  /** Takes Ben offline and back. */
+  networkB: Awaited<ReturnType<typeof offlineSwitch>>;
+};
+
+/**
+ * Ana creates a document holding `text` and shares it with Ben as an editor, and he opens it.
+ * Both have it open, with everything saved, when `run` starts.
+ */
+export async function withSharedDocument(
+  browser: Browser,
+  options: {
+    ana: TestUser;
+    ben: TestUser;
+    title: string;
+    text: string;
+    viewport?: ViewportSize;
+    beforeSharing?: (pageA: Page) => Promise<void>;
+  },
+  run: (scene: SharedScene) => Promise<void>,
+): Promise<void> {
+  const { ana, ben, title, text, viewport, beforeSharing } = options;
+  const contextOptions = viewport === undefined ? {} : { viewport };
+  const contextA = await browser.newContext(contextOptions);
+  const contextB = await browser.newContext(contextOptions);
+  try {
+    const networkB = await offlineSwitch(contextB);
+    const pageA = await contextA.newPage();
+    const pageB = await contextB.newPage();
+    await signIn(pageA, ana);
+    await createDocument(pageA, title);
+    const editorA = editorOf(pageA, title);
+    await editorA.click();
+    await pageA.keyboard.type(text);
+    await beforeSharing?.(pageA);
+    await shareWith(pageA, title, ben, 'editor');
+    await expect(pageA.getByText('Saved', { exact: true })).toBeVisible({ timeout: ONE_SYNC });
+
+    await signIn(pageB, ben);
+    await openFromList(pageB, title);
+    const editorB = editorOf(pageB, title);
+    await expect(editorB).toContainText(text, { timeout: ONE_SYNC });
+    await expect(pageB.getByText('Saved', { exact: true })).toBeVisible({ timeout: ONE_SYNC });
+
+    await run({ contextB, pageA, pageB, editorA, editorB, networkB });
+  } finally {
+    await contextA.close();
+    await contextB.close();
+  }
 }

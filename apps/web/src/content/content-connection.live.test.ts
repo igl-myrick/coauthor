@@ -2,7 +2,6 @@
 import { CONTENT_SCHEMA_VERSION } from '@coauthor/editor';
 import { createCollabServer, type CollabServer } from '@coauthor/server';
 import {
-  adminSql,
   createSignedInUser,
   revokeGrant,
   seedDocument,
@@ -54,6 +53,23 @@ async function startServer(databaseUrl = serverDatabaseUrl, port = 0): Promise<n
   current = server;
   cleanups.push(() => server.destroy());
   return listening.port;
+}
+
+/**
+ * Makes the server the last `startServer` started refuse everyone, as it does when it can't check
+ * their access, until the result is called. Only this server: others share the database.
+ */
+function refuseAll(): () => void {
+  let refusing = true;
+  current!.hocuspocus.configuration.extensions.push({
+    onAuthenticate: () =>
+      refusing
+        ? Promise.reject(Object.assign(new Error(), { reason: 'unavailable' }))
+        : Promise.resolve(),
+  });
+  return () => {
+    refusing = false;
+  };
 }
 
 function socketTo(port: number, schemaVersion: number = CONTENT_SCHEMA_VERSION) {
@@ -326,21 +342,13 @@ test.each([
     await until(connection, isSynced);
     doc.getText('t').insert(0, text);
   } else if (path === 'unavailable, then retried') {
-    // The access check fails while `collab_server` can't run it.
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    const restore = () =>
-      adminSql`grant execute on function public.collab_access(uuid, uuid) to collab_server`;
-    await adminSql`revoke execute on function public.collab_access(uuid, uuid) from collab_server`;
-    try {
-      const { connection, doc } = connect(socket, documentId, tokenOf(owner));
-      connection.start();
-      await until(connection, (s) => s.kind === 'unavailable');
-      await restore();
-      await until(connection, isSynced);
-      doc.getText('t').insert(0, text);
-    } finally {
-      await restore();
-    }
+    const admitAgain = refuseAll();
+    const { connection, doc } = connect(socket, documentId, tokenOf(owner));
+    connection.start();
+    await until(connection, (s) => s.kind === 'unavailable');
+    admitAgain();
+    await until(connection, isSynced);
+    doc.getText('t').insert(0, text);
   } else {
     const first = connect(socket, documentId, tokenOf(owner));
     first.connection.start();
