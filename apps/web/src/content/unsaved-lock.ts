@@ -4,7 +4,10 @@
 export type UnsavedLock = {
   /** Holds the lock while `unsaved`; called whenever that may have changed. */
   update(unsaved: boolean): void;
-  /** Whether another tab holds it. False while this one does, so two never wait for each other. */
+  /**
+   * Whether another tab holds it. False while this one does: it must save its own edits before it
+   * waits for others, or two such tabs would wait for each other.
+   */
   heldElsewhere(): Promise<boolean>;
 };
 
@@ -14,6 +17,8 @@ export function createUnsavedLock(
   name: string,
 ): UnsavedLock {
   let release: (() => void) | null = null;
+  /** Settles once the browser has let go of the last one held here. */
+  let letGo: Promise<unknown> = Promise.resolve();
 
   return {
     update(unsaved) {
@@ -26,7 +31,7 @@ export function createUnsavedLock(
       // Released before it is granted, the lock is let go as soon as it is.
       const released = new Promise<void>((resolve) => (release = resolve));
       // Shared, as several tabs may have such edits.
-      locks
+      letGo = locks
         .request(name, { mode: 'shared' }, () => released)
         .catch((error: unknown) => {
           console.warn('Holding the lock for unsaved edits failed', error);
@@ -34,6 +39,7 @@ export function createUnsavedLock(
     },
     async heldElsewhere() {
       if (locks === undefined || release !== null) return false;
+      await letGo;
       const { held = [] } = await locks.query();
       return held.some((lock) => lock.name === name);
     },

@@ -48,7 +48,7 @@ export function useContentLease(
   connection: ConnectionState;
   /** Comments that fail to load leave the content working. */
   comments: CommentsState & { connection: ConnectionState };
-  /** Saving an edit or a comment on this device has failed (content persistence); it is kept. */
+  /** An edit or a comment failed to save on this device, which still lacks it; it is kept. */
   saveFailed: boolean;
   setOnServer: () => void;
   /** Who else has the document open, once the content is loaded. */
@@ -135,7 +135,7 @@ export function useContentLease(
   const subscribeSaveFailed = useCallback(
     (listener: () => void) => {
       if (lease === null) return noSubscription();
-      const stops = [lease.session, lease.comments.session].map((s) => s.onSaveFailed(listener));
+      const stops = [lease.session, lease.comments.session].map((s) => s.onSaveChange(listener));
       return () => {
         for (const stop of stops) stop();
       };

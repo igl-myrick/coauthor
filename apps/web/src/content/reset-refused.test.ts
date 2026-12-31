@@ -130,7 +130,7 @@ function reset(
     isOutdated: () => false,
     fetchServer: () => Promise.resolve(fetched(server)),
     unsavedElsewhere: () => Promise.resolve(false),
-    otherUnsaved: () => false,
+    saveUnsaved: () => Promise.resolve(true),
     ...options,
   });
 }
@@ -437,26 +437,56 @@ test("stops when another tab can't save an edit during the fetch", async () => {
   expect(warn).not.toHaveBeenCalled();
 });
 
-// The server takes a commenter's comments, and never a viewer's.
-test.each([
-  ['commenter', 'failed'],
-  ['viewer', 'reset'],
-] as const)('comments saved nowhere, as a %s: %s', async (role, outcome) => {
-  await setRole(role);
-  const { server, session } = await refusedWords();
-  expect(await reset(session, server.content, { otherUnsaved: () => true })).toBe(outcome);
+test.each(['commenter', 'viewer'] as const)(
+  "as a %s, waits while edits can't be saved on the device",
+  async (role) => {
+    await setRole(role);
+    const { server, session } = await refusedWords();
+    const fetchServer = vi.fn(() => Promise.resolve(fetched(server.content)));
+    const unsavedElsewhere = vi.fn(() => Promise.resolve(false));
+    const saveUnsaved = () => Promise.resolve(false);
+    await expectUnchanged(async () => {
+      const options = { fetchServer, unsavedElsewhere, saveUnsaved };
+      expect(await reset(session, server.content, options)).toBe('failed');
+    });
+    expect(fetchServer).not.toHaveBeenCalled();
+    // Waiting for others first, two such tabs would wait for each other forever.
+    expect(unsavedElsewhere).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+  },
+);
+
+test('what is saved only for the reset is set aside too', async () => {
+  const { server, ben, session } = await refusedWords();
+  const own = editing();
+  send(ben.content, own.content);
+  // This session lacks it, as if it were another tab's, so the copy can only have it from the device.
+  const saveUnsaved = vi.fn(async () => {
+    if (saveUnsaved.mock.calls.length > 1) return true;
+    type(own, 'refused', ' late');
+    await save(own.content, await open());
+    return true;
+  });
+
+  const seen = behind(session, fetched(ben.content));
+  expect(await reset(seen, server.content, { saveUnsaved })).toBe('reset');
+  const [record] = await db.refusedEdits.toArray();
+  expect(shown(decodeCopy(record?.copy ?? new Uint8Array()))).toContain('refused late');
 });
 
-test('comments wait for content that is saved nowhere, which its own reset sets aside', async () => {
-  const server = new Y.Doc();
-  thread(server, 'old');
-  const local = fetched(server);
-  thread(local, 'new');
-  const session = await open('comments');
-  await save(local, session, 'comments');
-  const options = { kind: 'comments', otherUnsaved: () => true } as const;
-  expect(await reset(session, server, options)).toBe('failed');
-  expect(await db.refusedEdits.count()).toBe(0);
+test("stops when an edit made during the fetch can't be saved", async () => {
+  const { server, session } = await refusedWords();
+  let room = true;
+  await expectUnchanged(async () => {
+    const outcome = await reset(session, server.content, {
+      saveUnsaved: () => Promise.resolve(room),
+      fetchServer: () => {
+        room = false;
+        return Promise.resolve(fetched(server.content));
+      },
+    });
+    expect(outcome).toBe('failed');
+  });
 });
 
 /** Exclusive Web Locks: one request after another, whatever their names. */

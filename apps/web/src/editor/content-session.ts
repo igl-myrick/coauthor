@@ -13,12 +13,17 @@ export type ContentSession = {
   /** Resolves once stored content is in `doc`; rejects if it can't load. */
   readonly loaded: Promise<void>;
   /**
-   * Whether saving an edit on this device has failed since it loaded (content persistence's
-   * `saveFailed`). The edit stays in `doc` and still syncs while connected.
+   * Whether an edit failed to save and this device still lacks something of `doc` (content
+   * persistence's `saveFailed`). It stays in `doc`, still syncs while connected, and is saved again.
    */
   readonly saveFailed: boolean;
-  /** Calls `listener` on each failed save; returns an unsubscribe. For useSyncExternalStore. */
-  onSaveFailed(listener: () => void): () => void;
+  /**
+   * Calls `listener` on each failed save, also while `saveFailed` is true already, and when it ends;
+   * returns an unsubscribe. For useSyncExternalStore.
+   */
+  onSaveChange(listener: () => void): () => void;
+  /** Saves now what a failed save left out; resolves whether the device has everything. */
+  saveMissing(): Promise<boolean>;
   /** Which replacement of the stored content `doc` holds (`contentStamp`); 0 before it loads. */
   readonly replacement: number;
   /**
@@ -50,11 +55,18 @@ export function openContentSession(
     get saveFailed() {
       return persistence.saveFailed;
     },
-    onSaveFailed(listener) {
-      return persistence.onSaveError(() => {
-        listener();
-      });
+    onSaveChange(listener) {
+      const stops = [
+        persistence.onSaveFailedChange(listener),
+        persistence.onSaveError(() => {
+          listener();
+        }),
+      ];
+      return () => {
+        for (const stop of stops) stop();
+      };
     },
+    saveMissing: () => persistence.saveMissing(),
     get replacement() {
       return persistence.replacement;
     },

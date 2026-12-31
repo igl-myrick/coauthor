@@ -3,6 +3,7 @@ import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/pro
 import { CONTENT_FIELD, decodeCopy, editorExtensions } from '@coauthor/editor';
 import { createThread, placeThread, readThreads, type Anchor } from '@coauthor/editor/comments';
 import {
+  clearPersistence,
   contentStamp,
   replaceContent,
   saveContent,
@@ -1448,8 +1449,11 @@ test('changes that lost their mark stop waiting while someone else keeps typing'
   await untilReceived(editor, 5);
 });
 
-/** From now on, nothing more can be saved in `db`'s documents: the device is full. */
-function fillDevice(db: LocalDatabase): void {
+/**
+ * From now on, nothing more can be saved in `db`'s documents: the device is full. Returns what makes
+ * room again.
+ */
+function fillDevice(db: LocalDatabase): () => void {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   const add = vi
     .spyOn(db.table('$contents.doc_updates'), 'add')
@@ -1458,6 +1462,9 @@ function fillDevice(db: LocalDatabase): void {
     add.mockRestore();
     warn.mockRestore();
   });
+  return () => {
+    add.mockRestore();
+  };
 }
 
 test('an edit that failed to save is listed until the server has it', async () => {
@@ -1513,7 +1520,7 @@ test('an edit that failed to save is gone from the list once its document closes
   const listed: string[][] = [];
   manager.onUnsavedChange(() => listed.push(manager.unsavedDocuments()));
 
-  lease.release();
+  manager.closeAll();
 
   expect(listed).toEqual([[]]);
 });
@@ -1563,10 +1570,130 @@ test('that lock goes when the document closes', async () => {
     expect(held).toContain(unsavedLock(db, documentId));
   });
 
-  lease.release();
+  manager.closeAll();
 
   await vi.waitFor(() => {
     expect(held).toEqual([]);
+  });
+});
+
+/** A document that was never on the server, left with an edit that the full device couldn't save. */
+async function leftUnsaved() {
+  const documentId = uuidv7();
+  const db = newDatabase();
+  const { locks, held } = watchLocks();
+  const manager = managerFor(1, tokenOf(owner), { locks }, db);
+  const lease = manager.acquire(documentId, owner.id);
+  await lease.session.loaded;
+  const makeRoom = fillDevice(db);
+  lease.session.doc.getText('t').insert(0, 'only in the open document');
+  await vi.waitFor(() => {
+    expect(manager.unsavedDocuments()).toEqual([documentId]);
+  });
+  lease.release();
+  return { documentId, db, manager, lease, held, makeRoom };
+}
+
+test('left with an unsaved edit, a document stays open until the device has it', async () => {
+  const { documentId, db, manager, lease, held, makeRoom } = await leftUnsaved();
+  expect(manager.unsavedDocuments()).toEqual([documentId]);
+  expect(held).toContain(unsavedLock(db, documentId));
+  expect(lease.session.doc.isDestroyed).toBe(false);
+
+  makeRoom();
+  await vi.waitFor(
+    () => {
+      expect(held).toEqual([]);
+    },
+    { timeout: 5000 },
+  );
+  expect(manager.unsavedDocuments()).toEqual([]);
+  expect(lease.session.doc.isDestroyed).toBe(true);
+  const again = manager.acquire(documentId, owner.id);
+  await again.session.loaded;
+  expect(text(again)).toBe('only in the open document');
+});
+
+test('left with an unsaved edit, a document stays open until the server has it', async () => {
+  const server = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const db = newDatabase();
+  const { locks, held } = watchLocks();
+  const manager = managerFor(server.port, tokenOf(owner), { locks }, db);
+  const lease = await openLive(manager, documentId, owner);
+  await until(lease, isSettled);
+  await server.stop();
+  await until(lease, (state) => state.kind === 'offline');
+  fillDevice(db);
+  lease.session.doc.getText('t').insert(0, 'only in the open document');
+  await vi.waitFor(() => {
+    expect(manager.unsavedDocuments()).toEqual([documentId]);
+  });
+
+  lease.release();
+  expect(manager.unsavedDocuments()).toEqual([documentId]);
+  await startServer(server.port);
+  await vi.waitFor(
+    () => {
+      expect(held).toEqual([]);
+    },
+    { timeout: 10_000 },
+  );
+  expect(await serverText(server.port, documentId)).toBe('only in the open document');
+});
+
+test('opened again meanwhile, a document left with an unsaved edit shows it', async () => {
+  const { documentId, manager, lease, makeRoom } = await leftUnsaved();
+  const again = manager.acquire(documentId, owner.id);
+  expect(again.session.doc).toBe(lease.session.doc);
+  expect(text(again)).toBe('only in the open document');
+  makeRoom();
+  await vi.waitFor(
+    () => {
+      expect(manager.unsavedDocuments()).toEqual([]);
+    },
+    { timeout: 5000 },
+  );
+  // A screen has it now.
+  expect(again.session.doc.isDestroyed).toBe(false);
+});
+
+test('left with an unsaved edit, a document closes once it is removed from the device', async () => {
+  const { documentId, db, manager, held, makeRoom } = await leftUnsaved();
+  await clearPersistence(db, documentId);
+  await vi.waitFor(() => {
+    expect(held).toEqual([]);
+  });
+  expect(manager.unsavedDocuments()).toEqual([]);
+  makeRoom();
+  expect(await db.contents.count()).toBe(0);
+  expect(await db.table('$contents.doc_updates').count()).toBe(0);
+});
+
+test('an edit the server lacks counts, though an earlier one it has failed to save too', async () => {
+  const server = await startServer();
+  const documentId = await seedDocument(owner.id);
+  const db = newDatabase();
+  const manager = managerFor(server.port, tokenOf(owner), {}, db);
+  const lease = await openLive(manager, documentId, owner);
+  await until(lease, isSettled);
+  fillDevice(db);
+  lease.session.doc.getText('t').insert(0, 'on the server');
+  await vi.waitFor(() => {
+    expect(lease.session.saveFailed).toBe(true);
+  });
+  await until(lease, isSettled);
+  await vi.waitFor(() => {
+    expect(manager.unsavedDocuments()).toEqual([]);
+  });
+  await server.stop();
+  await until(lease, (state) => state.kind === 'offline');
+  const listed: string[][] = [];
+  manager.onUnsavedChange(() => listed.push(manager.unsavedDocuments()));
+
+  lease.session.doc.getText('t').insert(0, 'only here, ');
+  await vi.waitFor(() => {
+    expect(listed.at(-1)).toEqual([documentId]);
   });
 });
 
@@ -1632,6 +1759,9 @@ test("someone else's change that failed to save isn't listed", async () => {
   expect(text(viewer)).toBe('theirs');
   expect(seen.flat()).toEqual([]);
   expect(manager.unsavedDocuments()).toEqual([]);
+  // So it doesn't keep the document open either.
+  viewer.release();
+  expect(viewer.session.doc.isDestroyed).toBe(true);
 });
 
 test('an edit saved on the device is never listed as unsaved', async () => {
@@ -3146,26 +3276,32 @@ test('another tab reopens too', async () => {
   expect(await db.refusedEdits.count()).toBe(1);
 });
 
-/** Makes the next save in `db`'s documents fail, and does `edit`, which saves once. */
+/** Does `edit`, which the full device can't save. Returns what makes room. */
 async function failToSave(db: LocalDatabase, manager: ContentManager, edit: () => void) {
-  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-  const add = vi
-    .spyOn(db.table('$contents.doc_updates'), 'add')
-    .mockRejectedValueOnce(new DOMException('The quota has been exceeded.', 'QuotaExceededError'));
-  cleanups.push(() => {
-    add.mockRestore();
-    warn.mockRestore();
-  });
+  const makeRoom = fillDevice(db);
   edit();
   await vi.waitFor(() => {
     expect(manager.unsavedDocuments()).toHaveLength(1);
   });
+  return makeRoom;
 }
+
+/** Resolves once `manager` has tried again, so that one try has ended without a reset. */
+const untilTriedTwice = (request: { mock: { calls: unknown[][] } }) =>
+  vi.waitFor(
+    () => {
+      const tries = request.mock.calls.filter(([name]) =>
+        String(name).startsWith('coauthor-reset:'),
+      );
+      expect(tries.length).toBeGreaterThan(1);
+    },
+    { timeout: 10_000 },
+  );
 
 /**
  * `other`'s device with a document open in two tabs, both paused and showing "refused", which is
- * saved. The first tab, and perhaps the second, has an edit that it couldn't save too. The role has
- * been lowered to viewer.
+ * saved. The first tab, and perhaps the second, has an edit too that the full device can't save. The
+ * role has been lowered to viewer.
  */
 async function twoTabs({ bothUnsaved = false } = {}) {
   const { port } = await startServer();
@@ -3188,22 +3324,26 @@ async function twoTabs({ bothUnsaved = false } = {}) {
     db.close();
   });
   otherLease.setOnServer();
-  const first = { manager, heard: hearReplaced(lease) };
-  const second = { manager: otherManager, heard: hearReplaced(otherLease), query };
+  const heard = { first: hearReplaced(lease), second: hearReplaced(otherLease) };
   write(lease, 'refused');
   await vi.waitFor(() => {
     expect(paragraphs(otherLease)).toEqual(['kept', 'refused']);
   });
-  await failToSave(db, manager, () => {
+  const makeRoom = await failToSave(db, manager, () => {
     write(lease, 'unsaved');
   });
-  if (bothUnsaved) {
-    await failToSave(otherDb, otherManager, () => {
-      write(otherLease, 'unsaved too');
-    });
-  }
+  const makeOtherRoom = bothUnsaved
+    ? await failToSave(otherDb, otherManager, () => {
+        write(otherLease, 'other edit');
+      })
+    : () => undefined;
   await lower(db, documentId, 'viewer');
-  return { db, documentId, first, second };
+  return {
+    db,
+    documentId,
+    first: { manager, heard: heard.first, makeRoom },
+    second: { manager: otherManager, heard: heard.second, makeRoom: makeOtherRoom, query },
+  };
 }
 
 test("the copy has an edit that another tab couldn't save", async () => {
@@ -3217,6 +3357,7 @@ test("the copy has an edit that another tab couldn't save", async () => {
     },
     { timeout: 10_000 },
   );
+  first.makeRoom();
   first.manager.resume(other.id);
   await untilHeard(first.heard);
   await untilHeard(second.heard);
@@ -3246,16 +3387,23 @@ test('once the tab with the edit has closed, the other resets', async () => {
   expect(await db.refusedEdits.count()).toBe(1);
 });
 
-test("two tabs that both have such edits don't wait for each other", async () => {
+test('two tabs that both have such edits both end up in the copy', async () => {
   const { db, first, second } = await twoTabs({ bothUnsaved: true });
   first.manager.resume(other.id);
   second.manager.resume(other.id);
+  first.makeRoom();
+  second.makeRoom();
   await untilHeard(first.heard);
   await untilHeard(second.heard);
-  expect(await db.refusedEdits.count()).toBe(1);
+  const records = await db.refusedEdits.toArray();
+  expect(records).toHaveLength(1);
+  const copy = decodeCopy(records[0]?.copy ?? new Uint8Array());
+  const shown = copy.getXmlFragment(CONTENT_FIELD).toJSON();
+  expect(shown).toContain('unsaved');
+  expect(shown).toContain('other edit');
 });
 
-test("a content reset that failed doesn't let the comments' reset lose an unsaved edit", async () => {
+test('while the device stays full, neither doc is reset', async () => {
   const { port } = await startServer();
   const { documentId, db, manager, lease } = await sharedDocument(port, 'editor', {
     resetRetryMs: 50,
@@ -3263,25 +3411,56 @@ test("a content reset that failed doesn't let the comments' reset lose an unsave
   const heard = hearReplaced(lease);
   write(lease, 'refused');
   remark(lease, other, 'refused too');
-  await failToSave(db, manager, () => {
+  const makeRoom = await failToSave(db, manager, () => {
     write(lease, 'unsaved');
   });
   await lower(db, documentId, 'viewer');
-  const failOnce = vi.fn((_key: unknown, { kind }: { kind: string }) => {
-    if (kind !== 'content') return;
-    db.refusedEdits.hook('creating').unsubscribe(failOnce);
-    throw new Error('full');
+  const request = vi.spyOn(navigator.locks, 'request');
+  cleanups.push(() => {
+    request.mockRestore();
   });
-  db.refusedEdits.hook('creating', failOnce);
 
   manager.resume(other.id);
-  await untilHeard(heard);
+  await untilTriedTwice(request);
+  expect(heard).not.toHaveBeenCalled();
+  expect(paragraphs(lease)).toEqual(['kept', 'refused', 'unsaved']);
+  expect(await db.refusedEdits.count()).toBe(0);
 
-  expect(failOnce).toHaveBeenCalled();
+  makeRoom();
+  await untilHeard(heard);
   const [record] = await db.refusedEdits.toArray();
   expect(record).toMatchObject({ kind: 'content' });
   const copy = decodeCopy(record?.copy ?? new Uint8Array());
   expect(copy.getXmlFragment(CONTENT_FIELD).toJSON()).toContain('unsaved');
+});
+
+test("a viewer's comment that couldn't be saved is in the notice", async () => {
+  const { port } = await startServer();
+  const { documentId, db, manager, lease } = await sharedDocument(port, 'editor', {
+    resetRetryMs: 50,
+  });
+  const heard = hearReplaced(lease);
+  write(lease, 'refused');
+  const makeRoom = await failToSave(db, manager, () => {
+    remark(lease, other, 'mine');
+  });
+  await lower(db, documentId, 'viewer');
+
+  manager.resume(other.id);
+  makeRoom();
+  await untilHeard(heard);
+  // The comments are reset in the document opened next.
+  const again = await reopen(manager, documentId, other);
+  again.setOnServer();
+  await vi.waitFor(
+    async () => {
+      const records = await db.refusedEdits.toArray();
+      expect(records.map(({ kind, comments }) => [kind, comments])).toEqual(
+        expect.arrayContaining([['comments', 1]]),
+      );
+    },
+    { timeout: 10_000 },
+  );
 });
 
 test("a commenter's comment that couldn't be saved outlasts the reset", async () => {
@@ -3291,7 +3470,7 @@ test("a commenter's comment that couldn't be saved outlasts the reset", async ()
   });
   const heard = hearReplaced(lease);
   write(lease, 'refused');
-  await failToSave(db, manager, () => {
+  const makeRoom = await failToSave(db, manager, () => {
     remark(lease, other, 'mine');
   });
   await lower(db, documentId, 'commenter');
@@ -3302,18 +3481,13 @@ test("a commenter's comment that couldn't be saved outlasts the reset", async ()
   });
 
   manager.resume(other.id);
-  // By the second try, the first has ended without a reset.
-  await vi.waitFor(
-    () => {
-      const tries = request.mock.calls.filter(([name]) => name.startsWith('coauthor-reset:'));
-      expect(tries.length).toBeGreaterThan(1);
-    },
-    { timeout: 10_000 },
-  );
+  await untilTriedTwice(request);
   expect(heard).not.toHaveBeenCalled();
-  letGo();
 
+  // Saved on the device, it needn't wait for the server.
+  makeRoom();
   await untilHeard(heard);
+  letGo();
   const again = await reopen(manager, documentId, other);
   again.setOnServer();
   await vi.waitFor(() => {
