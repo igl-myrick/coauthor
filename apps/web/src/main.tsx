@@ -10,6 +10,7 @@ import { App } from './App';
 import { startAuthSession } from './auth/session';
 import { createSessionStatusStore } from './auth/session-status';
 import { createSignInProblemStore } from './auth/sign-in-problem';
+import { askBeforeLeaving } from './content/ask-before-leaving';
 import { startBackgroundUpload } from './content/background-upload';
 import { readCollabUrl } from './content/collab-url';
 import { wireContentAuth } from './content/content-auth';
@@ -42,6 +43,7 @@ const contentAuth = wireContentAuth(supabase, (getToken) =>
   createContentManager({ db, url: readCollabUrl(import.meta.env), outdated, getToken }),
 );
 const { content } = contentAuth;
+askBeforeLeaving(content);
 // Pushes the outbox and pulls changes while a user is signed in; null where Web Locks are
 // missing (plain-HTTP LAN testing), so the app runs there without syncing.
 const syncWorker = startSync(db, supabase);

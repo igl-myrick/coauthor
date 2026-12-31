@@ -54,6 +54,17 @@ test("two tabs that both hold it don't wait for each other", async () => {
   expect(await there.heldElsewhere()).toBe(false);
 });
 
+test("one just let go here isn't taken for another tab's", async () => {
+  const { locks, held } = fakeLocks();
+  const lock = createUnsavedLock(locks, 'x');
+  lock.update(true);
+  await settled();
+  lock.update(false);
+  // The browser hasn't let go of it yet.
+  expect(held).toEqual(['x']);
+  expect(await lock.heldElsewhere()).toBe(false);
+});
+
 test('is asked for once, and again after it was let go', async () => {
   const { locks, request, held } = fakeLocks();
   const lock = createUnsavedLock(locks, 'x');

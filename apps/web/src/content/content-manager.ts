@@ -56,7 +56,8 @@ export type ContentManager = {
   uploadInBackground(documentId: Uuid, userId: Uuid): Promise<UploadOutcome>;
   /**
    * The open documents with edits that failed to save on this device and that the server isn't
-   * known to have: closing them loses those edits (open documents at risk design).
+   * known to have: closing them loses those edits (open documents at risk design). Such a document
+   * stays open without a screen (save again design, §2).
    */
   unsavedDocuments(): Uuid[];
   /** Called when `unsavedDocuments` may have changed; returns the unsubscribe function. */
@@ -285,14 +286,29 @@ export function createContentManager(options: {
     return session.saveFailed && !connection.serverHasAll();
   }
 
+  /** Saves on the device what `isUnsaved` finds; resolves whether nothing is left. */
+  async function saveUnsaved(entry: Entry): Promise<boolean> {
+    const saved = await Promise.all(
+      [entry.content, entry.comments].map(
+        async (channel) => !isUnsaved(channel) || (await channel.session.saveMissing()),
+      ),
+    );
+    return saved.every(Boolean);
+  }
+
   function hasUnsaved(entry: Entry): boolean {
     return isUnsaved(entry.content) || isUnsaved(entry.comments);
   }
 
-  /** A save failed, or how the server stands to an entry with a failed save may have changed. */
+  /**
+   * A save failed, or worked again, or how the server stands to an entry with a failed save may have
+   * changed.
+   */
   function unsavedChanged(entry: Entry): void {
+    if (entry.closed) return;
     entry.unsavedLock.update(hasUnsaved(entry));
     notifyUnsaved();
+    closeIfUnused(entry);
   }
 
   function notifyOpen(): void {
@@ -418,11 +434,13 @@ export function createContentManager(options: {
   /**
    * Closes an entry with neither a lease nor a hold, once no reset is swapping its content. A
    * released one lingers for its edits in flight, until they are in, it can no longer send them, or
-   * its grace period ends.
+   * its grace period ends. For edits that are saved nowhere it lingers without a limit, as closing
+   * loses them (save again design, §2).
    */
   function closeIfUnused(entry: Entry): void {
     if (entry.closed || entry.leases > 0 || entry.hold !== null || entry.swapping) return;
     if (entry.closeTimer !== null && hasEditsInFlight(entry)) return;
+    if (hasUnsaved(entry)) return;
     closeEntry(entry);
     void tellReleased(entry);
   }
@@ -648,7 +666,6 @@ export function createContentManager(options: {
   /** Never rejects. Once it has reset the doc, `onReplaced` closes the entry. */
   async function resetDoc(entry: Entry, kind: DocumentKind): Promise<ResetOutcome> {
     const { documentId } = entry;
-    const other = kind === 'content' ? entry.comments : entry.content;
     const outcome = await resetRefused({
       db,
       userId: entry.userId,
@@ -657,8 +674,9 @@ export function createContentManager(options: {
       session: entry[kind].session,
       comments: entry.comments.load === 'loaded' ? entry.comments.session.doc : null,
       isOutdated: () => outdated.isOutdated(),
-      unsavedElsewhere: () => entry.unsavedLock.heldElsewhere(),
-      otherUnsaved: () => isUnsaved(other) && !isRefused(other),
+      // The lock says no while this tab holds it. It does if an edit has failed since `saveUnsaved`.
+      unsavedElsewhere: async () => (await entry.unsavedLock.heldElsewhere()) || hasUnsaved(entry),
+      saveUnsaved: () => saveUnsaved(entry),
       fetchServer: async () => {
         const server = await fetchServerVersion({
           documentId,
@@ -772,7 +790,9 @@ export function createContentManager(options: {
         // Closed meanwhile, it must not take the lock again.
         if (channel.session.saveFailed && !entry.closed) unsavedChanged(entry);
       });
-      channel.session.onSaveFailed(() => {
+      channel.session.onSaveChange(() => {
+        // What was saved again counts as waiting, though the server may have it already.
+        if (!channel.session.saveFailed) channel.connection.recheckWaiting();
         unsavedChanged(entry);
       });
       channel.session.onReplaced(() => {

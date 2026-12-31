@@ -17,11 +17,11 @@ export type BannerKind =
 
 const BANNERS = {
   'not-saved-offline': {
-    text: "Couldn't save changes on this device. Keep this document open and go online to sync them.",
+    text: "Couldn't save changes on this device. Keep the app open and go online to sync them.",
     Icon: TriangleAlert,
   },
   'not-saved-online': {
-    text: "Couldn't save changes on this device. Keep this document open until it says Saved.",
+    text: "Couldn't save changes on this device. Keep the app open until this document says Saved.",
     Icon: TriangleAlert,
   },
   outdated: { text: 'Update coauthor to keep editing', Icon: TriangleAlert },
@@ -42,7 +42,7 @@ const BANNERS = {
  * outdated banner carries the Update action when `onUpdate` is given, and the Trash banner
  * Restore when `onRestore` is. The two for rejected changes carry Details when `onDetails` is.
  * A failed save on this device is an alert: it is unexpected, and
- * changes can be lost if the document is closed. A failed copy is one too, carrying its
+ * changes can be lost if the app is closed. A failed copy is one too, carrying its
  * own words in `message` and a Dismiss button (`onDismiss`).
  */
 export function DocumentBanner({

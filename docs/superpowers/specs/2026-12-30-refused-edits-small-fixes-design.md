@@ -27,10 +27,10 @@ Not goals: what a full device does to the local database (5.13), and any change 
 - A tab holds a shared Web Lock for a document while it has edits that are neither saved on the device nor on the server. That is the same test as `unsavedDocuments`. It lets go when that ends or the document closes, and the browser lets go if the tab crashes.
 - The lock covers the content and the comments together **(call)**, because replacing either one closes both in every tab.
 - Before a reset, a tab without such edits looks for the lock: once at the start, and again just before the swap, since fetching the server's version can take up to a minute. If another tab holds it, nothing changes, and the tab tries again as after any failed reset: 30 seconds later.
-- A tab with such edits of its own never waits. Otherwise two such tabs would wait for each other forever.
+- A tab with such edits of its own never waits. Otherwise two such tabs would wait for each other forever. _(Replaced by 5.16: it saves its own first, then waits for others; [design](2026-12-30-save-again-design.md), §4.)_
 - Without Web Locks, everything stays as it is today.
 
-**A commenter's unsaved comment** (maintainer, 2026-12-30). Resetting the content closes the comments too, so a comment that is neither saved nor on the server would go with it. While the user may still comment, a content reset waits, in the same way, until the server has such a comment. It doesn't wait if the server refuses the comments' connection. A viewer's reset doesn't wait, since the server would never take the comment.
+**A commenter's unsaved comment** (maintainer, 2026-12-30). Resetting the content closes the comments too, so a comment that is neither saved nor on the server would go with it. While the user may still comment, a content reset waits, in the same way, until the server has such a comment. It doesn't wait if the server refuses the comments' connection. A viewer's reset doesn't wait, since the server would never take the comment. _(Replaced by 5.16: for either role, such a comment is saved on the device first, and the reset waits only while that fails.)_
 
 The other way round, a comments reset waits while this tab's content has such edits, until the content's own reset has set them aside **(call, from the review)**. The content resets first anyway, but that can fail. In an outdated app, whose content can't be reset, the refused comments stay until the app is updated.
 
@@ -41,7 +41,7 @@ The other way round, a comments reset waits while this tab's content has such ed
 - If the tab with the edit can't reset, for example because the device is still full, the others wait until it can or is closed.
 - When someone becomes a viewer, a comment that couldn't be saved on the device isn't in the "Not saved" notice.
 
-These come from one cause: a save that fails on the device is never tried again. That is [5.16](2026-12-04-v1-slice-plan-design.md), after 5.13.
+These come from one cause: a save that fails on the device is never tried again. [5.16](2026-12-30-save-again-design.md) changed that: the first and the last of these limits are gone, and an edit that fails during the swap itself can still be lost.
 
 ## 2. Saving, for a screen reader
 

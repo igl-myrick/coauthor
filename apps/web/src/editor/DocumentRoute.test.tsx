@@ -614,11 +614,11 @@ describe('recording opens for Recent', () => {
 });
 
 describe('a failed save on this device', () => {
-  // Leaving the document while it can't upload drops the unsaved changes, so both say stay.
+  // Closing the app drops the unsaved changes; leaving the document doesn't (save again design).
   const NOT_SAVED_OFFLINE =
-    "Couldn't save changes on this device. Keep this document open and go online to sync them.";
+    "Couldn't save changes on this device. Keep the app open and go online to sync them.";
   const NOT_SAVED_ONLINE =
-    "Couldn't save changes on this device. Keep this document open until it says Saved.";
+    "Couldn't save changes on this device. Keep the app open until this document says Saved.";
 
   afterEach(() => {
     vi.restoreAllMocks();
@@ -633,8 +633,11 @@ describe('a failed save on this device', () => {
       expect(area.getAttribute('contenteditable')).toBe('true');
     });
     const full = new DOMException('The quota has been exceeded.', 'QuotaExceededError');
-    vi.spyOn(db.table('$contents.doc_updates'), 'add').mockRejectedValue(full);
-    return { id, app, area };
+    const add = vi.spyOn(db.table('$contents.doc_updates'), 'add').mockRejectedValue(full);
+    const makeRoom = () => {
+      add.mockRestore();
+    };
+    return { id, app, area, makeRoom };
   }
 
   test('shows a banner offline, keeps editing, and keeps what was typed', async () => {
@@ -655,7 +658,26 @@ describe('a failed save on this device', () => {
     expect(screen.queryByText(/changes saved on this device/)).toBeNull();
   });
 
-  test('online, the banner says to keep the document open', async () => {
+  test('the banner goes once the changes are saved on the device', async () => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    const { area, makeRoom } = await failingDocument();
+    act(() => {
+      editorOf(area).commands.insertContent('Kept');
+    });
+    await screen.findByRole('alert');
+
+    makeRoom();
+    await waitFor(
+      () => {
+        expect(screen.queryByRole('alert')).toBeNull();
+      },
+      { timeout: 5000 },
+    );
+    expect(await screen.findByText('Offline · changes saved on this device')).toBeDefined();
+    expect(area.textContent).toBe('Kept');
+  });
+
+  test('online, the banner says to keep the app open', async () => {
     const { id, app, area } = await failingDocument();
     act(() => {
       app.content.setState(id, {

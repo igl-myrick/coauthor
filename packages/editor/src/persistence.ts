@@ -59,13 +59,24 @@ export type PersistenceHandle = {
   /** Stops saving the doc. Stored content stays. Idempotent. */
   detach(): Promise<void>;
   /**
-   * Whether saving an edit on this device has failed since the content loaded (storage full,
-   * database closed). Sticky while attached: the failed edit stays in the doc, never
-   * discarded, but isn't stored on the device. A failed load rejects `whenSynced` instead.
+   * Whether an edit failed to save on this device (storage full, database closed) and the device
+   * still lacks something of the doc. The edit stays in the doc, never discarded, and is saved
+   * again until that works. Also over once the content is removed from the device. A failed load
+   * rejects `whenSynced` instead.
    */
   readonly saveFailed: boolean;
-  /** Calls `listener` with each failed save after the content loaded. Returns an unsubscribe. */
+  /**
+   * Calls `listener` with each failed save of an edit after the content loaded; trying again tells
+   * nothing. Returns an unsubscribe.
+   */
   onSaveError(listener: (error: unknown) => void): () => void;
+  /** Calls `listener` when `saveFailed` changes, either way. Returns an unsubscribe. */
+  onSaveFailedChange(listener: () => void): () => void;
+  /**
+   * Saves now what a failed save left out, or joins the try in progress. Resolves whether the
+   * device has everything (`!saveFailed`). Never rejects.
+   */
+  saveMissing(): Promise<boolean>;
   /** Which replacement of the content it loaded (`contentStamp`); 0 before it loads. */
   readonly replacement: number;
   /**
@@ -189,6 +200,13 @@ function rejectFailedAdd(core: DBCore): Partial<DBCore> {
 /** How long after a failed check on what another tab saved the next one comes. */
 const FORWARD_RETRY_MS = 1000;
 
+/**
+ * How long after a failed save, and after each try that fails, the next try comes; the last one
+ * repeats. The error doesn't matter: browsers differ in it, and in Firefox a try can fail although
+ * there is room again (full device findings).
+ */
+const SAVE_RETRY_MS = [1000, 2000, 4000, 8000, 16_000, 30_000];
+
 /** `y-dexie`'s docs that were destroyed because their content was replaced, not deleted. */
 const replacedDocs = new WeakSet<Y.Doc>();
 /**
@@ -229,13 +247,16 @@ function hookRows(db: Dexie): void {
  * committed transaction) and when the caller's doc is destroyed.
  *
  * `isFromServer` says whether an update with this origin came from the server, which therefore has
- * it. Such changes never count as waiting (`waitingContent`).
+ * it. Such changes never count as waiting (`waitingContent`). `saveRetryMs` is for tests.
  */
 export function attachPersistence(
   db: ContentDatabase,
   doc: Y.Doc,
   key: string,
-  { isFromServer = () => false }: { isFromServer?: (origin: unknown) => boolean } = {},
+  {
+    isFromServer = () => false,
+    saveRetryMs = SAVE_RETRY_MS,
+  }: { isFromServer?: (origin: unknown) => boolean; saveRetryMs?: readonly number[] } = {},
 ): PersistenceHandle {
   if (!KEY.test(key)) throw new Error(`Not a content key: ${JSON.stringify(key)}`);
 
@@ -243,6 +264,7 @@ export function attachPersistence(
   let loaded = false;
   let saveFailed = false;
   const saveErrorListeners = new Set<(error: unknown) => void>();
+  const saveFailedListeners = new Set<() => void>();
   let replacement = 0;
   const replacedListeners = new Set<() => void>();
   let stored: Y.Doc | undefined;
@@ -296,12 +318,79 @@ export function attachPersistence(
     if (loaded) forwardOrRetry();
   };
 
+  /** How many saves have failed, to tell whether one did during a try. */
+  let failures = 0;
+  /** How many tries have failed since the device last had everything. */
+  let triesFailed = 0;
+  let saveRetry: ReturnType<typeof setTimeout> | undefined;
+  let saving: Promise<boolean> | undefined;
+  const scheduleSave = () => {
+    if (detached || !saveFailed || saveRetry !== undefined) return;
+    const delay = saveRetryMs[Math.min(triesFailed, saveRetryMs.length - 1)];
+    saveRetry = setTimeout(() => {
+      saveRetry = undefined;
+      void saveMissing();
+    }, delay);
+  };
+  // An update that was saved, whoever's, is a sign of room: Dexie tells of each commit. It may be
+  // room for a letter only, so after a try that fails, the next ones that are saved start none for a
+  // while: each try reads the whole document.
+  let ignoreSavesUntil = 0;
+  const updatesPart = `idb://${db.name}/${UPDATES_TABLE}/`;
+  const onStorageMutated = (parts: object) => {
+    if (performance.now() < ignoreSavesUntil) return;
+    if (!Object.keys(parts).some((part) => part.startsWith(updatesPart))) return;
+    void saveMissing().then((saved) => {
+      if (!saved) ignoreSavesUntil = performance.now() + (saveRetryMs[0] ?? 0);
+    });
+  };
+  const setSaveFailed = (failed: boolean) => {
+    if (saveFailed === failed) return;
+    saveFailed = failed;
+    if (failed) Dexie.on('storagemutated', onStorageMutated);
+    else stopSaving();
+    for (const listener of [...saveFailedListeners]) listener();
+  };
+  const stopSaving = () => {
+    clearTimeout(saveRetry);
+    saveRetry = undefined;
+    triesFailed = 0;
+    ignoreSavesUntil = 0;
+    Dexie.on.storagemutated.unsubscribe(onStorageMutated);
+  };
+  const saveMissing = (): Promise<boolean> => {
+    if (detached || !saveFailed || stored === undefined) return Promise.resolve(!saveFailed);
+    if (saving !== undefined) return saving;
+    const failuresBefore = failures;
+    saving = saveWhatIsMissing(db, key, stored, replacement)
+      .then(
+        // One that failed meanwhile may not be in what was saved.
+        () => failures === failuresBefore,
+        () => false,
+      )
+      .then((everything) => {
+        saving = undefined;
+        if (detached) return !saveFailed;
+        if (everything) {
+          setSaveFailed(false);
+        } else if (saveRetry === undefined) {
+          // Otherwise this try came in between, and the next one stays when it was due.
+          triesFailed += 1;
+          scheduleSave();
+        }
+        return !saveFailed;
+      });
+    return saving;
+  };
+
   const detach = (reason: unknown = new Error('Persistence was detached before it loaded')) => {
     if (detached) return Promise.resolve();
     detached = true;
     clearTimeout(forwardRetry);
+    stopSaving();
     settle?.reject(reason);
     saveErrorListeners.clear();
+    saveFailedListeners.clear();
     replacedListeners.clear();
     stopWatching?.();
     stopSaveErrors?.();
@@ -322,6 +411,8 @@ export function attachPersistence(
   const onStoredDestroy = () => {
     const replaced = stored !== undefined && replacedDocs.has(stored);
     const listeners = replaced ? [...replacedListeners] : [];
+    // Removed from the device, the content has nothing left to save.
+    if (!replaced) setSaveFailed(false);
     void detach(replaced ? new Error('Content was replaced') : undefined);
     void removeOrphanedUpdates(db, key).catch(() => undefined);
     for (const listener of listeners) listener();
@@ -355,7 +446,9 @@ export function attachPersistence(
     const onProviderError = (error: unknown) => {
       // A save refused because the content was replaced isn't a device that can't save.
       if (!loaded || detached || error instanceof ReplacedError) return;
-      saveFailed = true;
+      failures += 1;
+      setSaveFailed(true);
+      scheduleSave();
       for (const listener of [...saveErrorListeners]) listener(error);
     };
     provider.on('error', onProviderError);
@@ -410,6 +503,14 @@ export function attachPersistence(
         saveErrorListeners.delete(listener);
       };
     },
+    onSaveFailedChange(listener) {
+      if (detached) return () => undefined;
+      saveFailedListeners.add(listener);
+      return () => {
+        saveFailedListeners.delete(listener);
+      };
+    },
+    saveMissing,
     get replacement() {
       return replacement;
     },
@@ -421,6 +522,37 @@ export function attachPersistence(
       };
     },
   };
+}
+
+/**
+ * Saves what the device lacks of `stored`, `y-dexie`'s doc for `key`, as one update. Later edits
+ * build on one that failed to save, so without it they can't be read back either. Writes nothing
+ * if nothing is missing, or if the content was removed or replaced since `replacement`.
+ */
+function saveWhatIsMissing(
+  db: ContentDatabase,
+  key: string,
+  stored: Y.Doc,
+  replacement: number,
+): Promise<void> {
+  return db.transaction('rw', contentTables(db), async () => {
+    const row = await db.contents.get(key);
+    if (!row || (row.replacement ?? 0) !== replacement) return;
+    const updates = db.table<UpdateRow, number>(UPDATES_TABLE);
+    const onDevice = new Y.Doc();
+    for (const { u } of await updates.where('k').equals(key).toArray()) {
+      Y.applyUpdateV2(onDevice, u);
+    }
+    const has = Y.snapshot(onDevice);
+    const from = Y.encodeStateVector(onDevice);
+    onDevice.destroy();
+    // Every such update names all deletions, so only the snapshot tells whether it adds anything.
+    if (Y.snapshotContainsUpdate(has, Y.encodeStateAsUpdate(stored, from))) return;
+    const u = Y.encodeStateAsUpdateV2(stored, from);
+    madeIn.set(u, stored);
+    // As `y-dexie` writes its rows; the database numbers them. `f` marks a local update.
+    await updates.add({ k: key, u, f: 1 } as unknown as UpdateRow);
+  });
 }
 
 /**
