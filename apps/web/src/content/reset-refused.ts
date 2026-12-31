@@ -33,6 +33,16 @@ type ResetOptions = {
   isOutdated: () => boolean;
   /** `fetchServerVersion`. The doc it gives is destroyed here. */
   fetchServer: () => Promise<Y.Doc | null>;
+  /**
+   * Whether another tab has edits to the document that are neither saved nor on the server
+   * (`UnsavedLock`). It resets the document then, as only its copy would have them.
+   */
+  unsavedElsewhere: () => Promise<boolean>;
+  /**
+   * Whether this tab's other doc, the comments for a content reset, has edits that are neither
+   * saved nor on the server. Resetting this one closes that one too.
+   */
+  otherUnsaved: () => boolean;
   /** Without Web Locks, tabs may fetch side by side, but still only one of them resets. */
   locks?: Pick<LockManager, 'request'> | undefined;
 };
@@ -61,6 +71,20 @@ async function resetOnce(options: ResetOptions): Promise<ResetOutcome> {
   const { update: stored, ...since } = await storedContent(db, key);
   // Another tab has reset it, and this session is about to close.
   if (since.replacement !== session.replacement) return 'not-now';
+
+  // The role isn't asked of the comments' connection, which may not be back yet.
+  const mayWriteComments = async () =>
+    (await loweredRole(db, userId, documentId, 'comments')) === null;
+  /**
+   * Whether edits that are saved nowhere would be lost. The caller must try again later, so this
+   * makes the outcome `failed`, not `not-now`. Unsaved content holds up the comments until its own
+   * reset has set it aside. Unsaved comments hold up the content until the server has them, so a
+   * viewer's don't count: it never takes those.
+   */
+  const wouldLose = async () =>
+    (options.otherUnsaved() && (kind === 'comments' || (await mayWriteComments()))) ||
+    (await options.unsavedElsewhere());
+  if (await wouldLose()) return 'failed';
 
   // What is stored may have edits from another tab that haven't reached this doc, and the doc may
   // have edits that aren't saved yet. One saved from now on changes the stamp, which stops the reset.
@@ -97,8 +121,9 @@ async function resetOnce(options: ResetOptions): Promise<ResetOutcome> {
       kind === 'content' ? refusedContent(merged, server) : refusedComments(merged, server, userId);
     if (refused === 'unreadable') return 'not-now';
 
-    // Theirs isn't asked of the comments' connection, which may not be back yet.
-    const mayComment = (await loweredRole(db, userId, documentId, 'comments')) === null;
+    const mayComment = await mayWriteComments();
+    // Again, as the fetch can take a while.
+    if (await wouldLose()) return 'failed';
     // `resetToServer` checks these again. Here they keep the threads from being settled for nothing.
     const role = await loweredRole(db, userId, documentId, kind);
     const now = await contentStamp(db, key);

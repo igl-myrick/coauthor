@@ -4,6 +4,7 @@
 import type { Uuid } from '@coauthor/shared';
 import {
   isRejectedCreate,
+  signedInUserId,
   type DocumentRecord,
   type LocalDatabase,
   type ProfileRecord,
@@ -11,6 +12,7 @@ import {
   type RejectedChange,
 } from '@coauthor/sync';
 import { useKeyedLiveQuery } from '../data/use-keyed-live-query';
+import { readOwnRole } from '../editor/use-own-role';
 import { personFor } from '../sharing/collaborators';
 import { wordsFor, type RejectedWords } from './rejected-words';
 
@@ -70,11 +72,14 @@ async function readRejectedChanges(db: LocalDatabase, documentId: Uuid): Promise
     (await db.profiles.bulkGet(people)).map((profile, i) => [people[i], profile]),
   );
 
+  const userId = await signedInUserId(db);
+  const role = userId === undefined ? null : await readOwnRole(db, documentId, userId);
+
   const words = new Map<string, RejectedWords>();
   for (const change of changes) {
     const person = personIn(change);
     const name = person === null ? '' : nameFor(change, profiles.get(person));
-    for (const line of wordsFor(change, name)) words.set(`${line.what}\n${line.why}`, line);
+    for (const line of wordsFor(change, name, role)) words.set(`${line.what}\n${line.why}`, line);
   }
   return { mutationIds: changes.map((change) => change.mutationId), words: [...words.values()] };
 }

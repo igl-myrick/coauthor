@@ -154,6 +154,9 @@ function refuseReplaced(core: DBCore): Partial<DBCore> {
   };
 }
 
+/** How long after a failed check on what another tab saved the next one comes. */
+const FORWARD_RETRY_MS = 1000;
+
 /** `y-dexie`'s docs that were destroyed because their content was replaced, not deleted. */
 const replacedDocs = new WeakSet<Y.Doc>();
 /**
@@ -244,16 +247,27 @@ export function attachPersistence(
       forwarding = false;
     }
   };
+  let forwardRetry: ReturnType<typeof setTimeout> | undefined;
+  /** Forwards what is in line. If the database can't be read, it stays there for the next try. */
+  const forwardOrRetry = () => {
+    forward().catch(() => {
+      if (detached || forwardRetry !== undefined) return;
+      forwardRetry = setTimeout(() => {
+        forwardRetry = undefined;
+        forwardOrRetry();
+      }, FORWARD_RETRY_MS);
+    });
+  };
   const toCaller = (update: Uint8Array, origin: unknown) => {
     if (origin === BRIDGE || origin === RECEIVED) return;
     toForward.push(update);
-    // If the database can't be read, they stay in line for the next time.
-    if (loaded) void forward().catch(() => undefined);
+    if (loaded) forwardOrRetry();
   };
 
   const detach = (reason: unknown = new Error('Persistence was detached before it loaded')) => {
     if (detached) return Promise.resolve();
     detached = true;
+    clearTimeout(forwardRetry);
     settle?.reject(reason);
     saveErrorListeners.clear();
     replacedListeners.clear();
@@ -346,7 +360,7 @@ export function attachPersistence(
     doc.on('update', toStored);
     replacement = loading;
     loaded = true;
-    void forward().catch(() => undefined);
+    forwardOrRetry();
     settle?.resolve();
   };
   load().catch((error: unknown) => void detach(error));

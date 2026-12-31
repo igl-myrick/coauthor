@@ -1020,6 +1020,74 @@ describe('replacing', () => {
     }
   };
 
+  describe("another tab's edits, when the check on them can't read", () => {
+    /** Fails the next `times` reads of the content's row. The watch on it has read already. */
+    const failReads = (times: number) => {
+      const get = db.contents.get.bind(db.contents) as (key: string) => Promise<unknown>;
+      let left = times;
+      return vi
+        .spyOn(db.contents, 'get')
+        .mockImplementation(((key: string) =>
+          left-- > 0 ? Promise.reject(new Error('disk')) : get(key)) as never);
+    };
+
+    it('arrive by themselves, once a read works', async () => {
+      const { doc } = await open();
+      await inAnotherTab(async (otherTab) => {
+        const other = await open(otherTab);
+        const reads = failReads(2);
+        other.doc.getText('t').insert(0, 'new ');
+        await vi.waitFor(() => expect(text(doc)).toBe('new refused'), { timeout: 5000 });
+        expect(reads.mock.calls.length).toBeGreaterThanOrEqual(3);
+      });
+    });
+
+    it('stay in order, and arrive once', async () => {
+      const { doc } = await open();
+      await inAnotherTab(async (otherTab) => {
+        const other = await open(otherTab);
+        const reads = failReads(2);
+        const received = vi.fn();
+        doc.on('update', received);
+        other.doc.getText('t').insert(0, 'a');
+        await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(1));
+        other.doc.getText('t').insert(1, 'b');
+        await vi.waitFor(() => expect(text(doc)).toBe('abrefused'), { timeout: 5000 });
+        expect(received).toHaveBeenCalledTimes(2);
+      });
+    });
+
+    it("don't wait for the next try when a new edit comes", async () => {
+      const { doc } = await open();
+      await inAnotherTab(async (otherTab) => {
+        const other = await open(otherTab);
+        // The next try never comes.
+        const timeout = globalThis.setTimeout;
+        vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, ms?: number) =>
+          ms === 1000 ? undefined : timeout(run, ms)) as never);
+        const reads = failReads(1);
+        other.doc.getText('t').insert(0, 'a');
+        await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(1));
+        other.doc.getText('t').insert(1, 'b');
+        await vi.waitFor(() => expect(text(doc)).toBe('abrefused'), { timeout: 5000 });
+      });
+    });
+
+    it('are not read for once the doc has detached', async () => {
+      const { handle } = await open();
+      await inAnotherTab(async (otherTab) => {
+        const other = await open(otherTab);
+        const reads = failReads(Infinity);
+        other.doc.getText('t').insert(0, 'new ');
+        await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(1));
+        await handle.detach();
+        // Nothing to wait for: the point is that no read follows, and the next was due after 1 s.
+        await wait(1200);
+        expect(reads).toHaveBeenCalledTimes(1);
+      });
+    });
+  });
+
   it('replaces the content and leaves the comments', async () => {
     await write(`${id}:comments`, 'comments');
 

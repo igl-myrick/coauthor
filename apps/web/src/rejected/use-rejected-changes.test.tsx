@@ -1,10 +1,16 @@
 import 'fake-indexeddb/auto';
 import { uuidv7, type Uuid } from '@coauthor/shared';
-import type { DocumentRecord, LocalDatabase } from '@coauthor/sync';
+import { bindUser, type DocumentRecord, type LocalDatabase } from '@coauthor/sync';
 import { renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { testDatabase } from '../test/render-app';
-import { putDocument, putRefusedEdits, putRejectedChange, putRejectedRename } from '../test/seed';
+import {
+  putDocument,
+  putGrant,
+  putRefusedEdits,
+  putRejectedChange,
+  putRejectedRename,
+} from '../test/seed';
 import { useNotSaved, useRefusedEdits, useRejectedChanges } from './use-rejected-changes';
 
 let db: LocalDatabase;
@@ -39,6 +45,27 @@ test('lists them oldest first, whatever their IDs', async () => {
 
   expect(mutationIds).toEqual([first, second, third]);
   expect(words.map((line) => /"(.*)"/.exec(line.what)?.[1])).toEqual(['A', 'B', 'C']);
+});
+
+test("a rename's reason follows the role", async () => {
+  await putRejectedRename(db, document.id, 'A');
+  const { result } = renderHook(() => useRejectedChanges(db, document.id));
+  const why = () => result.current?.words.map((line) => line.why);
+  // Nobody is recorded as signed in, so no role is known.
+  await waitFor(() => {
+    expect(why()).toEqual(["Your role didn't allow it at the time."]);
+  });
+
+  const userId = uuidv7();
+  await bindUser(db, userId);
+  await putGrant(db, document.id, userId, 'viewer');
+  await waitFor(() => {
+    expect(why()).toEqual(['Your role was changed to viewer.']);
+  });
+  await putGrant(db, document.id, userId, 'editor');
+  await waitFor(() => {
+    expect(why()).toEqual(["Your role didn't allow it at the time."]);
+  });
 });
 
 test('shows equal words once, and covers every change', async () => {
