@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Branch `fix/refused-edits-small-fixes`, from `main`. Don't push it before pull request 114 has merged; then rebase onto `main` and rerun the checks.
+- Branch `fix/refused-edits-small-fixes`, from `main` (rebased after pull request 114 merged). Ask before pushing.
 - No new dependency, migration, Dexie version or document schema change.
 - Exact words: `Saving as a new document` · `Your role was changed to {role}.` · `Your role didn't allow it at the time.`
 - Use the terms in `GLOSSARY.md` ("set-aside edits", "role"); none of its _Avoid_ words.
@@ -173,7 +173,7 @@ export function createUnsavedLock(
 **Interfaces:**
 
 - Consumes: `createUnsavedLock` (Task 2).
-- Produces: `ResetOptions` gains `unsavedElsewhere: () => Promise<boolean>`. `createContentManager`'s `locks` becomes `Pick<LockManager, 'request' | 'query'>`; so do `managerFor`'s option and `watchLocks`' fake in the live test, whose `query` gives the names in `held`.
+- Produces: `ResetOptions` gains `unsavedElsewhere: () => Promise<boolean>` and `commentsUnsaved: () => boolean` (this tab's comments are neither saved nor on the server, and the server may still take them). `createContentManager`'s `locks` becomes `Pick<LockManager, 'request' | 'query'>`; so do `managerFor`'s option and `watchLocks`' fake in the live test, whose `query` gives the names in `held`.
 
 - [ ] **Step 1: Write the failing unit tests** in `reset-refused.test.ts`. The `reset` helper's default is `unsavedElsewhere: () => Promise.resolve(false)`.
 
@@ -206,9 +206,20 @@ test("stops when another tab can't save an edit during the fetch", async () => {
 });
 ```
 
-- [ ] **Step 2: Run them.** Expected: both FAIL with `'reset'` instead of `'failed'`.
+```ts
+test.each([
+  ['commenter', 'failed'],
+  ['viewer', 'reset'],
+] as const)('comments saved nowhere, as a %s: %s', async (role, outcome) => {
+  await setRole(role);
+  const { server, session } = await refusedWords();
+  expect(await reset(session, server.content, { commentsUnsaved: () => true })).toBe(outcome);
+});
+```
 
-- [ ] **Step 3: Implement in `resetOnce`.** Return `'failed'`, without a warning, when `await unsavedElsewhere()` is true: once after the check that another tab has reset it already, before `fetchServer`; and once more just before the threads are settled. Say in a comment why it is `'failed'` and not `'not-now'`: only `'failed'` is tried again.
+- [ ] **Step 2: Run them.** Expected: the two tests and the commenter's case FAIL with `'reset'` instead of `'failed'`.
+
+- [ ] **Step 3: Implement in `resetOnce`.** Return `'failed'`, without a warning, when `await unsavedElsewhere()` is true: once after the check that another tab has reset it already, before `fetchServer`; and once more just before the threads are settled. The same two checks cover `commentsUnsaved()`, for a content reset while the user may still comment. Say in a comment why it is `'failed'` and not `'not-now'`: only `'failed'` is tried again.
 
 - [ ] **Step 4: Run the file.** Expected: PASS.
 
@@ -265,6 +276,8 @@ test('two tabs that both have such edits do not wait for each other', async () =
 });
 ```
 
+And one for the comments: `a commenter's comment that couldn't be saved outlasts the reset`. On `sharedDocument` with `resetRetryMs: 50`: write "refused", make the next save fail once, `remark(lease, other, 'mine')`, lower to commenter, hold back `doc:${documentId}:comments` on the server, and resume. Once the role is known and the content has synced, the document hasn't reset. After letting go, `untilHeard`; reopened, its comments still have "mine".
+
 - [ ] **Step 6: Run them** (`pnpm supabase start` first). Expected: the lock tests FAIL because `held` lacks the name; the first two-tab test FAILS because the copy lacks "unsaved"; the second FAILS because `query` is never called. The third passes already and guards against a deadlock.
 
 - [ ] **Step 7: Implement in `content-manager.ts`**
@@ -272,7 +285,7 @@ test('two tabs that both have such edits do not wait for each other', async () =
   - `Entry` gains `readonly unsavedLock: UnsavedLock`, made in `openEntry` with the name above.
   - Call `entry.unsavedLock.update(hasUnsaved(entry))` wherever `notifyUnsaved` is called for an open entry: on a failed save, and in the connection's subscriber when `saveFailed`. Put the two calls in one function that takes the entry, so they can't drift apart.
   - `closeEntry` calls `update(false)`, whatever `hasUnsaved` says by then.
-  - `resetDoc` passes `unsavedElsewhere: () => entry.unsavedLock.heldElsewhere()`.
+  - `resetDoc` passes `unsavedElsewhere: () => entry.unsavedLock.heldElsewhere()`, and `commentsUnsaved`: the comments' save failed, the server lacks some of them, and it hasn't refused their connection.
   - Note in the comment on the lock that it covers both docs because replacing one closes both in every tab.
 
 - [ ] **Step 8: Run** both files in full, one after the other. Expected: PASS. Check the third two-tab test: make `heldElsewhere` ignore this tab's own hold, and it must FAIL by timeout. Put it back.
@@ -377,7 +390,7 @@ test.each([
 
 - Modify: `docs/superpowers/specs/2026-12-24-refused-edits-design.md` (§2 "Two tabs", §5), `docs/superpowers/specs/2026-12-16-rejected-changes-design.md` (the dialog sketch and the `forbidden` row), `docs/superpowers/specs/2026-12-04-v1-slice-plan-design.md` (5.3b)
 
-- [ ] **Step 1: Update the documents.** The two designs get the new behaviour and words, with a link to this task's design. The slice plan's 5.3b row gets **Done** with the date, what changed in one or two sentences, the design's link, and as **Left**: two tabs that both have unsaved edits, and an edit that fails to save during the swap itself.
+- [ ] **Step 1: Update the documents.** The two designs get the new behaviour and words, with a link to this task's design. The slice plan's 5.3b row gets **Done** with the date, what changed in one or two sentences, the design's link, and as **Left**: two tabs that both have unsaved edits, and an edit that fails to save during the swap itself; both point to 5.16.
 
 - [ ] **Step 2: Run the checks.** `pnpm typecheck`, `pnpm lint` and `pnpm format:check` side by side, then `pnpm test`. Expected: all pass, with no new warnings.
 

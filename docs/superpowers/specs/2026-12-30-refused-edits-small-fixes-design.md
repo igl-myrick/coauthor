@@ -30,11 +30,16 @@ Not goals: what a full device does to the local database (5.13), and any change 
 - A tab with such edits of its own never waits. Otherwise two such tabs would wait for each other forever.
 - Without Web Locks, everything stays as it is today.
 
+**A commenter's unsaved comment** (maintainer, 2026-12-30). Resetting the content closes the comments too, so a comment that is neither saved nor on the server would go with it. While the user may still comment, a content reset waits, in the same way, until the server has such a comment. It doesn't wait if the server refuses the comments' connection. A viewer's reset doesn't wait, since the server would never take the comment.
+
 **Limits**
 
 - If two tabs each have edits they couldn't save, the first to reset keeps its own, and the other's are lost, as today.
 - An edit that fails to save during the swap itself can still be lost.
 - If the tab with the edit can't reset, for example because the device is still full, the others wait until it can or is closed.
+- When someone becomes a viewer, a comment that couldn't be saved on the device isn't in the "Not saved" notice.
+
+These come from one cause: a save that fails on the device is never tried again. That is [5.16](2026-12-04-v1-slice-plan-design.md), after 5.13.
 
 ## 2. Saving, for a screen reader
 
@@ -61,7 +66,7 @@ When the read that lets another tab's edits into the open document fails, it is 
 
 ## Tests (each written first, and seen to fail)
 
-- **Reset** (`reset-refused.test.ts`): another tab holds the lock at the start, or takes it during the fetch: nothing changes and the outcome is `failed`. A tab with unsaved edits of its own resets anyway. Without Web Locks it resets.
+- **Reset** (`reset-refused.test.ts`): another tab holds the lock at the start, or takes it during the fetch: nothing changes and the outcome is `failed`. A tab with unsaved edits of its own resets anyway. Without Web Locks it resets. An unsaved comment holds up a commenter's content reset until the server has it, and not a viewer's.
 - **Two tabs, in-process server** (`content-manager.live.test.ts`): one tab's edit fails to save, then the role is lowered. There is one copy, it has that edit, and both tabs show the server's version. The lock goes when the server has the edits, and when the document closes.
 - **Persistence** (`persistence.test.ts`): a read fails once, and another tab's edit arrives without a further edit. After the document closes, nothing is tried again.
 - **Dialog and words** (React Testing Library and unit): the announcement, and its absence offline; both rename reasons, and a role that changes while the dialog is open; the date line with a Canadian and a US time.
