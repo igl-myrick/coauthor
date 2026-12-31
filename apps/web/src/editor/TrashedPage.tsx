@@ -1,10 +1,10 @@
 import type { DocumentRecord, LocalDatabase } from '@coauthor/sync';
-import { Link } from '@tanstack/react-router';
 import { Trash2 } from 'lucide-react';
 import { useKeyedLiveQuery } from '../data/use-keyed-live-query';
 import { displayTitle } from '../documents/display-title';
 import { useRefusedEdits } from '../rejected/use-rejected-changes';
 import { personFor } from '../sharing/collaborators';
+import { BackToDocuments } from './BackToDocuments';
 import { DocumentFrame } from './DocumentFrame';
 import { FullPageState } from './FullPageState';
 
@@ -37,11 +37,7 @@ export function TrashedPage({ db, document }: { db: LocalDatabase; document: Doc
           ? "You have unsaved changes to it on this device. If it's restored, you can save them as a new document."
           : undefined
       }
-      action={
-        <Link to="/" className="btn">
-          Back to documents
-        </Link>
-      }
+      action={<BackToDocuments />}
     />
   );
 }

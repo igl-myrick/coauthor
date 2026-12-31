@@ -44,6 +44,11 @@
   overflow-wrap: anywhere;
 }
 
+/* As wide as its button, not as the page. */
+.document-frame-action {
+  align-self: flex-start;
+}
+
 @media (max-width: 1099px) {
   .document-body {
     max-width: none;
@@ -63,6 +68,10 @@
 
   .document-failure {
     margin: 0.75rem 20px;
+  }
+
+  .document-frame-action {
+    margin: 0 20px;
   }
 
   .document-page {
