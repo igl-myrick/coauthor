@@ -3428,9 +3428,19 @@ test('while the device stays full, neither doc is reset', async () => {
 
   makeRoom();
   await untilHeard(heard);
-  const [record] = await db.refusedEdits.toArray();
-  expect(record).toMatchObject({ kind: 'content' });
-  const copy = decodeCopy(record?.copy ?? new Uint8Array());
+  // Either doc may be first. The other is reset in the document opened next.
+  const again = await reopen(manager, documentId, other);
+  again.setOnServer();
+  await vi.waitFor(
+    async () => {
+      expect(await db.refusedEdits.count()).toBe(2);
+    },
+    { timeout: 10_000 },
+  );
+  const records = await db.refusedEdits.toArray();
+  expect(records.find(({ kind }) => kind === 'comments')?.comments).toBe(1);
+  const content = records.find(({ kind }) => kind === 'content');
+  const copy = decodeCopy(content?.copy ?? new Uint8Array());
   expect(copy.getXmlFragment(CONTENT_FIELD).toJSON()).toContain('unsaved');
 });
 
