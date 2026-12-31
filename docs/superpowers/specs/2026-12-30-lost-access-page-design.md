@@ -1,6 +1,6 @@
 # Lost-access page (task 5.3a)
 
-Status: waiting for the maintainer's approval · 2026-12-30
+Status: approved by the maintainer · 2026-12-30
 
 **(call)** marks a decision the author made, not the maintainer. "The spec" means the [architecture spec](2026-12-01-domain-model-and-database-design.md). Builds on the [Trash design](2026-12-16-trash-design.md) ("The page for everyone else") and the [access changes design](2026-12-14-access-changes-design.md).
 
