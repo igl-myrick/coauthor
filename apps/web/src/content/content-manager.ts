@@ -674,7 +674,8 @@ export function createContentManager(options: {
       session: entry[kind].session,
       comments: entry.comments.load === 'loaded' ? entry.comments.session.doc : null,
       isOutdated: () => outdated.isOutdated(),
-      unsavedElsewhere: () => entry.unsavedLock.heldElsewhere(),
+      // The lock says no while this tab holds it. It does if an edit has failed since `saveUnsaved`.
+      unsavedElsewhere: async () => (await entry.unsavedLock.heldElsewhere()) || hasUnsaved(entry),
       saveUnsaved: () => saveUnsaved(entry),
       fetchServer: async () => {
         const server = await fetchServerVersion({
@@ -790,6 +791,8 @@ export function createContentManager(options: {
         if (channel.session.saveFailed && !entry.closed) unsavedChanged(entry);
       });
       channel.session.onSaveChange(() => {
+        // What was saved again counts as waiting, though the server may have it already.
+        if (!channel.session.saveFailed) channel.connection.recheckWaiting();
         unsavedChanged(entry);
       });
       channel.session.onReplaced(() => {

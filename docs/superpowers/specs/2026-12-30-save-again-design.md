@@ -30,7 +30,7 @@ In `packages/editor`'s persistence, for the content and the comments alike:
 - It does so 1 second after a failure, then after 2, 4, 8 and 16 seconds, then every 30 **(call)**. An edit that saves normally meanwhile is a sign of room, so it tries at once. The error's name isn't looked at: browsers differ, and in Firefox a try can fail even when there is room.
 - The document counts as saved again only when a try succeeds and no edit failed while it ran. `saveFailed` then goes back to false, and whoever watches it hears of that too.
 - If the content was replaced since the document was opened, the update is refused, as any other edit is (`refuseReplaced`).
-- What it saves counts as waiting for the server, even if some of it came from there. Asking the server settles that, as it does for merged rows.
+- What it saves counts as waiting for the server, even if some of it came from there. Asking the server settles that, as it does for merged rows. A successful save changes nothing in the open document, so it starts that check itself.
 - It stops when the document closes, is replaced or is removed from the device.
 
 ## 2. Leaving the document (maintainer, 2026-12-30)

@@ -6,7 +6,7 @@ export type UnsavedLock = {
   update(unsaved: boolean): void;
   /**
    * Whether another tab holds it. False while this one does: it must save its own edits before it
-   * waits for others, or two such tabs would wait for each other.
+   * waits for others, or two such tabs would wait for each other. The caller looks at its own.
    */
   heldElsewhere(): Promise<boolean>;
 };

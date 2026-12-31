@@ -40,7 +40,7 @@ type ResetOptions = {
   saveUnsaved: () => Promise<boolean>;
   /**
    * Whether another tab has edits to the document that are neither saved nor on the server
-   * (`UnsavedLock`). It goes on trying to save them, and the reset waits until it has.
+   * (`UnsavedLock`), or this one has again. The reset waits until they are saved.
    */
   unsavedElsewhere: () => Promise<boolean>;
   /** Without Web Locks, tabs may fetch side by side, but still only one of them resets. */

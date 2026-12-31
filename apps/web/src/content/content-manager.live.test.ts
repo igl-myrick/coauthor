@@ -1697,6 +1697,42 @@ test('an edit the server lacks counts, though an earlier one it has failed to sa
   });
 });
 
+// What is saved again counts as waiting, though the server may have had it for long.
+test.each(['editor', 'viewer'] as const)(
+  'saved again on the device of an %s, what the server has stops waiting',
+  async (role) => {
+    const { port } = await startServer();
+    const documentId = await seedDocument(owner.id);
+    await seedGrant(documentId, other.id, role);
+    const writer = await openLive(managerFor(port, tokenOf(owner)), documentId, owner);
+    await until(writer, isSettled);
+    const db = newDatabase();
+    const lease = await openLive(managerFor(port, tokenOf(other), {}, db), documentId, other);
+    await until(lease, isSettled);
+    const makeRoom = fillDevice(db);
+    const typing = role === 'editor' ? lease : writer;
+    typing.session.doc.getText('t').insert(0, 'on the server');
+    await vi.waitFor(() => {
+      expect(lease.session.saveFailed).toBe(true);
+    });
+    await vi.waitFor(async () => {
+      expect(await serverText(port, documentId)).toBe('on the server');
+    });
+    await until(lease, isSettled);
+
+    makeRoom();
+    await vi.waitFor(
+      () => {
+        expect(lease.session.saveFailed).toBe(false);
+      },
+      { timeout: 5000 },
+    );
+    await vi.waitFor(async () => {
+      expect(await waitingContent(db)).toEqual([]);
+    });
+  },
+);
+
 test('an edit that failed to save stays listed where the server refuses it', async () => {
   const { port } = await startServer();
   const documentId = await seedDocument(owner.id);
@@ -3442,6 +3478,58 @@ test('while the device stays full, neither doc is reset', async () => {
   const content = records.find(({ kind }) => kind === 'content');
   const copy = decodeCopy(content?.copy ?? new Uint8Array());
   expect(copy.getXmlFragment(CONTENT_FIELD).toJSON()).toContain('unsaved');
+});
+
+test("a comment that fails to save just before the swap isn't lost", async () => {
+  const { port } = await startServer();
+  let queries = 0;
+  let beforeSwap = () => Promise.resolve();
+  const locks = {
+    request: navigator.locks.request.bind(navigator.locks),
+    query: async () => {
+      const answer = await navigator.locks.query();
+      queries += 1;
+      // The second look for other tabs is the last thing before the swap.
+      if (queries === 2) await beforeSwap();
+      return answer;
+    },
+  };
+  const { documentId, db, manager, lease } = await sharedDocument(port, 'editor', {
+    resetRetryMs: 50,
+    locks,
+  });
+  const heard = hearReplaced(lease);
+  write(lease, 'refused');
+  const rows = db.table('$contents.doc_updates');
+  const add = rows.add.bind(rows);
+  let makeRoom = () => {};
+  beforeSwap = async () => {
+    makeRoom = await failToSave(db, manager, () => {
+      remark(lease, other, 'mine');
+    });
+    // Room for the swap, though still not for the comment.
+    vi.spyOn(rows, 'add').mockImplementation(((row: { k: string }) =>
+      row.k === `${documentId}:comments`
+        ? Promise.reject(new DOMException('Full', 'QuotaExceededError'))
+        : add(row)) as never);
+  };
+  await lower(db, documentId, 'viewer');
+  const request = vi.spyOn(locks, 'request');
+
+  manager.resume(other.id);
+  await untilTriedTwice(request);
+  expect(heard).not.toHaveBeenCalled();
+  makeRoom();
+  await untilHeard(heard);
+  const again = await reopen(manager, documentId, other);
+  again.setOnServer();
+  await vi.waitFor(
+    async () => {
+      const records = await db.refusedEdits.toArray();
+      expect(records.find(({ kind }) => kind === 'comments')?.comments).toBe(1);
+    },
+    { timeout: 10_000 },
+  );
 });
 
 test("a viewer's comment that couldn't be saved is in the notice", async () => {

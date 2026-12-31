@@ -25,6 +25,11 @@ export type ContentConnection = {
    * this becomes true.
    */
   serverHasAll(): boolean;
+  /**
+   * What this device has saved changed without a change to the doc: looks for changes still waiting,
+   * as after a received change, and asks the server if there are any.
+   */
+  recheckWaiting(): void;
   /** Connects, unless already connecting or refused; ends a wait for a retry. */
   start(): void;
   /** Stops the connection and any retry; the state is `paused` until `start`. */
@@ -409,6 +414,9 @@ export function createContentConnection(options: {
   return {
     getState: () => state,
     serverHasAll: () => serverHasAll,
+    recheckWaiting() {
+      if (!closed) checkAfterReceived();
+    },
     subscribe(listener) {
       listeners.add(listener);
       return () => {
