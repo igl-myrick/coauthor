@@ -147,7 +147,7 @@ Both open the same dialog. The wording throughout is **(call)**.
 Changes not saved to "Q4 plan"                     ✕
 
 • Couldn't rename this document to "Q4 plan, final".
-  You can no longer edit this document.
+  Your role was changed to viewer.
 
 • Couldn't give Ben Ito the commenter role.
   Only the owner can do that.
@@ -208,14 +208,14 @@ An update that set both fields is two lines. An empty title reads `Untitled docu
 
 **The reason:**
 
-| Reason       | Words                                                                                                                                                                     |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `forbidden`  | Rename: `You can no longer edit this document.` Star and archive: `You no longer have access to it.` Anything else: `Only the owner can do that.`                         |
-| `trashed`    | `It was in Trash.`                                                                                                                                                        |
-| `owner_rule` | Leave: `You own it. Make someone else the owner first.` Role or revoke: `They own this document.` Anything else: `Its owner had already changed.`                         |
-| `invalid`    | Purge: `It was no longer in Trash.` Transfer: `They no longer had access.` Role: `Their account no longer exists.` Anything else: `The server didn't accept this change.` |
-| `not_found`  | `The server doesn't have this document.`                                                                                                                                  |
-| `purged`     | `It was deleted forever.`                                                                                                                                                 |
+| Reason       | Words                                                                                                                                                                                                                                                                               |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `forbidden`  | Rename ([5.3b](2026-12-30-refused-edits-small-fixes-design.md)): `Your role was changed to {role}.` for a viewer or commenter, otherwise `Your role didn't allow it at the time.` Star and archive: `You no longer have access to it.` Anything else: `Only the owner can do that.` |
+| `trashed`    | `It was in Trash.`                                                                                                                                                                                                                                                                  |
+| `owner_rule` | Leave: `You own it. Make someone else the owner first.` Role or revoke: `They own this document.` Anything else: `Its owner had already changed.`                                                                                                                                   |
+| `invalid`    | Purge: `It was no longer in Trash.` Transfer: `They no longer had access.` Role: `Their account no longer exists.` Anything else: `The server didn't accept this change.`                                                                                                           |
+| `not_found`  | `The server doesn't have this document.`                                                                                                                                                                                                                                            |
+| `purged`     | `It was deleted forever.`                                                                                                                                                                                                                                                           |
 
 ## Documents changed with this one
 

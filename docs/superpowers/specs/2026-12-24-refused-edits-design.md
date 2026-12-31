@@ -82,7 +82,7 @@ If any step fails, for example because storage is full, the document stays as it
 - nothing such a doc still tries to save may reach the new content: a tab that hasn't heard of the replacement yet has its save refused in the save's own transaction, by a marker row in the updates table;
 - the content manager then opens a new doc for the same screen, and the editor shows it. The old connection is closed first, and never sends.
 
-**Two tabs** can find the same refusal. Only one resets, under a Web Lock for that document and doc **(call)**. The mark also tells the other that it is done, so there is one record, never two.
+**Two tabs** can find the same refusal. Only one resets, under a Web Lock for that document and doc **(call)**. The mark also tells the other that it is done, so there is one record, never two. A tab with edits it couldn't save on the device goes first, and a commenter's unsaved comment is waited for ([5.3b](2026-12-30-refused-edits-small-fixes-design.md)).
 
 **Closed documents:** the background upload already opens them and learns that a doc was refused. It then does the same reset while it has the document open. The uploader skips a refusal it has already seen, so a reset that failed must not be remembered as one: the next round tries again.
 
@@ -140,7 +140,8 @@ Changes not saved to "Q4 plan"                        ✕
   - If the owner has turned copying off since, it says `The owner has turned off copying`. The copy stays until discarded.
 - **Discard** asks first, in the danger tone: `Discard your changes to "{title}"?` `This can't be undone.`
 - **Copying off:** `Couldn't save your offline changes to this document.` `Your role was changed to {role}. The owner has turned off copying, so your changes can't be saved as a new document.` Dismiss only.
-- **The reason names the new role** (maintainer, 2026-12-24): `Your role was changed to {role}.`, for content and comments alike.
+- **The reason names the new role** (maintainer, 2026-12-24): `Your role was changed to {role}.`, for content and comments alike, and for a refused rename ([5.3b](2026-12-30-refused-edits-small-fixes-design.md)).
+- **A screen reader hears** `Saving as a new document` when that starts ([5.3b](2026-12-30-refused-edits-small-fixes-design.md)).
 - **Comments:** `Couldn't save 1 comment.` / `{n} comments.` / `Couldn't save your changes to comments.`
 - **The open document** changes to the server's version, and a screen reader hears the banner. Keyboard focus that was in the page stays in the page.
 
