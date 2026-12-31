@@ -46,3 +46,10 @@ test('on a phone the failure message keeps off the edges and banner buttons are 
   const bannerPhone = /@media \(max-width: 767px\)\s*\{([\s\S]*?)\n\}/.exec(bannerCss)?.[1] ?? '';
   expect(bannerPhone).toMatch(/\.document-banner \.btn\s*\{[^}]*min-height:\s*44px/);
 });
+
+test("the button under a message keeps its own width, and off a phone's edges", () => {
+  const action = /\n\.document-frame-action\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+  expect(action).toMatch(/align-self:\s*flex-start/);
+  const phoneAction = /\.document-frame-action\s*\{([^}]*)\}/.exec(phone)?.[1] ?? '';
+  expect(phoneAction).toMatch(/margin:\s*[^;]*20px/);
+});

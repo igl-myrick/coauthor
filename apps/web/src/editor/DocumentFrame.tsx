@@ -8,7 +8,14 @@ import './DocumentScreen.css';
  * When the message replaces an open document, focus went with the document, so the message
  * takes it, as `FullPageState`'s heading does; focus anywhere else is left alone.
  */
-export function DocumentFrame({ children }: { children?: ReactNode }) {
+export function DocumentFrame({
+  children,
+  action,
+}: {
+  children?: ReactNode;
+  /** Under the message: a way out. */
+  action?: ReactNode;
+}) {
   const messageRef = useRef<HTMLParagraphElement>(null);
   const hasMessage = children !== undefined;
   // As the message shows, not in an effect after it: focus is never on nothing in between.
@@ -22,10 +29,11 @@ export function DocumentFrame({ children }: { children?: ReactNode }) {
       <DocumentHeader>{null}</DocumentHeader>
       <div className="document-body">
         {hasMessage && (
-          <p ref={messageRef} tabIndex={-1}>
+          <p ref={messageRef} tabIndex={-1} className="document-failure">
             {children}
           </p>
         )}
+        {action !== undefined && <div className="document-frame-action">{action}</div>}
       </div>
     </div>
   );

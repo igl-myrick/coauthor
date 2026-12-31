@@ -87,7 +87,9 @@ test('a trashed document goes for everyone and comes back', async ({ browser }) 
     await openList(pageA, 'All documents');
     await expect(pageA.locator('.document-list')).toHaveAttribute('aria-busy', 'false');
     await expect(rowLink(pageA, title)).toHaveCount(0);
-    await expect(pageB.getByText("This document isn't on this device.")).toBeVisible({
+    await expect(
+      pageB.getByRole('heading', { name: 'You no longer have access to this document' }),
+    ).toBeVisible({
       timeout: ONE_SYNC,
     });
   } finally {

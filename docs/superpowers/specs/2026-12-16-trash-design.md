@@ -149,7 +149,7 @@ So an owner never sees the viewer banner. While the connection is read-only the 
 - "Back to documents" links to All documents.
 - The page is its own component that takes an icon, a heading, a line and an action, so 5.3a can reuse it. On phones the document header keeps its menu button.
 - When the page appears, focus moves to its heading, unless it is already somewhere else, such as the rail. So a screen reader hears what happened. **(call)**
-- The collaborator's local content stays on the device (spec §2). Edits that hadn't reached the server upload when they next open the restored document.
+- The collaborator's local content stays on the device (spec §2). Edits that hadn't reached the server upload when they next open the restored document. If the owner deletes it forever while this page shows, the [lost-access page](2026-12-30-lost-access-page-design.md) replaces it (5.3a).
 
 **Timing.** When the content connection is refused, or closed, with `trashed`, the document screen calls `syncNow` once. The pull brings the trashed row and the route shows the page. If that sync fails, the read-only banner stays until a later one succeeds.
 

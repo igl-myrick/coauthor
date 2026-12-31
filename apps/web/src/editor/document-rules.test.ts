@@ -284,6 +284,15 @@ describe('the role on this device is behind the server', () => {
   });
 });
 
+test.each<[string, Patch, boolean]>([
+  ['connected', {}, false],
+  ['forbidden', { content: { connection: refused('forbidden') } }, true],
+  ['not found', { content: { connection: refused('not_found') } }, true],
+  ['in Trash, which has its own', { content: { connection: refused('trashed') } }, false],
+])('access on this device is behind the server: %s', (_name, patch, behind) => {
+  expect(rules(patch).behindOnAccess).toBe(behind);
+});
+
 describe('banners, in order', () => {
   const readOnly = { connection: connected(true) };
   test.each<[string, Patch, string[]]>([

@@ -144,7 +144,9 @@ test('edits made offline are discarded once the document is deleted forever', as
     await waitUntilSent(pageA);
 
     await networkB.goOnline();
-    await expect(pageB.getByText("This document isn't on this device.")).toBeVisible({
+    await expect(
+      pageB.getByRole('heading', { name: 'You no longer have access to this document' }),
+    ).toBeVisible({
       timeout: ONE_SYNC,
     });
     await expectNotListed(await contextB.newPage(), [open.title, closed.title]);
@@ -188,7 +190,9 @@ test("a revoked person's offline edits never land, even when shared with again",
       await expect.poll(() => networkB.isForbidden(id), { timeout: ONE_SYNC }).toBe(true);
     }
     await contextB.unroute(pulls);
-    await expect(pageB.getByText("This document isn't on this device.")).toBeVisible({
+    await expect(
+      pageB.getByRole('heading', { name: 'You no longer have access to this document' }),
+    ).toBeVisible({
       timeout: ONE_SYNC,
     });
     await expectNotListed(await contextB.newPage(), [open.title, closed.title]);

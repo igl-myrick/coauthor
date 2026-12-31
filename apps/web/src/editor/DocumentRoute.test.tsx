@@ -42,6 +42,7 @@ const path = (id: Uuid) => `/documents/${id}`;
 const VIEWER = 'You can view this document';
 const COMMENTER = 'You can view and comment on this document';
 const OUTDATED = 'Update coauthor to keep editing';
+const NO_LONGER = 'You no longer have access to this document';
 /** The owner's Trash banner, with its button. */
 const IN_TRASH = 'This document is in TrashRestore';
 
@@ -717,7 +718,7 @@ describe('changes the server rejected', () => {
     await openDetails();
     await act(() => db.documents.delete(shared.id));
 
-    const message = await screen.findByText("This document isn't on this device.");
+    const message = await screen.findByRole('heading', { name: NO_LONGER });
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.activeElement).toBe(message);
   });
@@ -727,7 +728,7 @@ describe('changes the server rejected', () => {
     await putRejectedRename(db, shared.id, 'Plan');
     renderApp(db, path(shared.id));
     await openDetails();
-    const text = "This document isn't on this device.";
+    const text = NO_LONGER;
     const focusedWhenShown = new Promise<string | null | undefined>((resolve) => {
       const observer = new MutationObserver(() => {
         if (screen.queryByText(text) === null) return;

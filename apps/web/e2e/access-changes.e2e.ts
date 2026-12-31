@@ -17,6 +17,8 @@ import { readUsers } from './users';
 const ONE_SYNC = 45_000;
 // Well under a pull, so only the server's answer can explain the change.
 const AT_ONCE = 5000;
+// The server's answer and the sync it asks for: well under the 30 seconds between syncs.
+const BEFORE_INTERVAL = 15_000;
 
 test("Ben's access changes while he has the document open", async ({ browser }) => {
   const { ana, ben } = readUsers();
@@ -76,9 +78,11 @@ test("Ben's access changes while he has the document open", async ({ browser }) 
 
     // Ana removes Ben.
     await setLocalGrant(ADMIN_DATABASE_URL, { documentTitle: TITLE, email: ben.email, role: null });
-    await expect(pageB.getByText("You don't have access to this document")).toBeVisible({
-      timeout: AT_ONCE,
-    });
+    await expect(
+      pageB.getByRole('heading', { name: 'You no longer have access to this document' }),
+    ).toBeVisible({ timeout: BEFORE_INTERVAL });
+    await pageB.getByRole('link', { name: 'Back to documents' }).click();
+    await expect(pageB.getByRole('heading', { level: 1, name: 'All documents' })).toBeVisible();
   } finally {
     await contextA.close();
     await contextB.close();
