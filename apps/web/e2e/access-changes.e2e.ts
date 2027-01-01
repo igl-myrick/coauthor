@@ -20,6 +20,9 @@ const AT_ONCE = 5000;
 // The server's answer and the sync it asks for: well under the 30 seconds between syncs.
 const BEFORE_INTERVAL = 15_000;
 
+// One wait for a sync can take longer than the usual 30 seconds for a whole test.
+test.setTimeout(150_000);
+
 test("Ben's access changes while he has the document open", async ({ browser }) => {
   const { ana, ben } = readUsers();
   const TITLE = `Access changes ${randomBytes(3).toString('hex')}`;

@@ -53,7 +53,7 @@ The times are calculated from four real runs, not measured on CI.
 
 **5. A warning when a job gets long.** When a job's tests take over 5 minutes **(call)**, it shows a warning on the run that names the job and says to add a machine, or for `test`, to split it. It never fails the run. A machine can be slow by chance, so act on it when it returns.
 
-**6. Enough time for tests that wait for a sync.** Some tests allow 45 seconds for one sync but only 30 for the whole test, Playwright's default: in `access-changes`, `manage-collaborators` and `skeleton`. They pass only while the wait is short. Each gets a limit that fits its waits, as the other files have. No check in them changes.
+**6. Enough time for tests that wait for a sync.** Some tests allow 45 seconds for one sync but only 30 for the whole test, Playwright's default: in `access-changes`, `manage-collaborators`, `skeleton` and `undo`. They pass only while the wait is short. Each gets a limit that fits its waits, as the other files have. No check in them changes.
 
 ## Quality
 

@@ -9,6 +9,9 @@ import { readUsers } from './users';
 // One metadata sync: the worker pulls on start, on focus and every 30 seconds.
 const ONE_SYNC = 45_000;
 
+// One wait for a sync can take longer than the usual 30 seconds for a whole test.
+test.setTimeout(150_000);
+
 test('focus returns to what opened a confirmation, and to Share when the dialog closes', async ({
   page,
 }) => {
