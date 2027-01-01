@@ -3,8 +3,12 @@
 # `supabase start`. CI only: between attempts it deletes the local stack's data.
 #
 # The workflow reserves the ports, and one was still taken (run 49956776219), by what is not
-# known. So each attempt also logs what is on them. Any other failure, such as a broken
-# migration, ends the job at once.
+# known. So each attempt also logs what is on them.
+#
+# The workflow also names one image registry, and then the tool asks no other. When an image
+# can't be had there, this tries again with the tool's own list of registries.
+#
+# Any other failure, such as a broken migration, ends the job at once.
 set -uo pipefail
 
 ATTEMPTS=3
@@ -20,9 +24,14 @@ show_ports() {
 for ((attempt = 1; attempt <= ATTEMPTS; attempt++)); do
   show_ports "before attempt $attempt"
   pnpm supabase start "$@" 2>&1 | tee "$log" && exit 0
-  grep -q 'address already in use' "$log" || exit 1
-
-  echo "::warning::A Supabase port was already in use (attempt $attempt of $ATTEMPTS)."
+  if grep -q 'address already in use' "$log"; then
+    echo "::warning::A Supabase port was already in use (attempt $attempt of $ATTEMPTS)."
+  elif [[ -n ${SUPABASE_INTERNAL_IMAGE_REGISTRY-} ]] && grep -q 'failed to pull docker image' "$log"; then
+    echo "::warning::$SUPABASE_INTERNAL_IMAGE_REGISTRY didn't give a Supabase image. Trying the tool's other registries (attempt $attempt of $ATTEMPTS)."
+    unset SUPABASE_INTERNAL_IMAGE_REGISTRY
+  else
+    exit 1
+  fi
   show_ports "after attempt $attempt"
   docker ps -a || true
   if ((attempt < ATTEMPTS)); then

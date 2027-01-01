@@ -18,6 +18,7 @@ concurrency:
 
 # The Supabase images come from GitHub's registry. The tool's first choice, public.ecr.aws, often
 # refuses ("Data limit exceeded"), and the tool then waits before it falls back to this one.
+# With this set it asks no other registry, so scripts/ci-supabase-start.sh does that if this one fails.
 env:
   SUPABASE_INTERNAL_IMAGE_REGISTRY: ghcr.io
 
@@ -113,7 +114,7 @@ jobs:
           - name: 'chromium: sharing and Trash'
             id: chromium-sharing
             browser: chromium
-            args: --project=chromium share-links share-space-key invites trash skeleton manage-collaborators access-changes copies
+            args: --project=chromium share-links invites trash skeleton manage-collaborators access-changes copies
           - name: 'chromium: editor, comments and lists'
             id: chromium-editor
             browser: chromium
@@ -130,7 +131,7 @@ jobs:
             id: firefox-rest
             browser: firefox
             args: --project=firefox sync-status sync-tabs background-upload sign-out old-tabs account-menu share-space-key manage-collaborators
-          - name: 'webkit, with phone: offline'
+          - name: 'webkit: offline'
             id: webkit-offline
             browser: webkit
             args: --project=webkit --project=webkit-phone offline
@@ -138,7 +139,7 @@ jobs:
             id: webkit-comments
             browser: webkit
             args: --project=webkit --project=webkit-phone comments read-only-focus
-          - name: 'webkit, with phone: sync and the rest'
+          - name: 'webkit: sync and the rest'
             id: webkit-rest
             browser: webkit
             args: --project=webkit --project=webkit-phone sync-status sync-tabs background-upload sign-out old-tabs

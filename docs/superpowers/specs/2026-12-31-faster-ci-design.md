@@ -46,7 +46,7 @@ The times are calculated from four real runs, not measured on CI.
 **1. Split by topic.** Each browser's test files are grouped by topic, and each topic has its own machine and is named in the job's label (maintainer, 2026-12-31):
 
 - **Chromium:** offline; sync and sign-in; sharing and Trash; editor, comments and lists.
-- **Firefox, and WebKit with the phone:** offline; comments and reading; sync and the rest.
+- **Firefox and WebKit:** offline; comments and reading (with the phone, in WebKit); sync and the rest.
 
 Each machine still runs two tests at a time. Playwright's `fullyParallel` is on, so those two may come from one file: without it, the four offline tests would run one after another. This applies on a developer's computer too **(call)**, so what fails on CI can be seen there.
 
@@ -54,7 +54,7 @@ The first version numbered the jobs (`chromium 2 of 4`) and let Playwright split
 
 **2. Adding a machine, or a test file.** Both are in the job list in `ci.yml`. A topic that gets long is split into two entries. A new test file is added to a topic in each browser that runs it. `ci-e2e-coverage.sh` fails if the jobs together miss a test or run one twice, and names it, so a mistake here can't drop tests.
 
-**3. Images from GitHub's registry first.** `SUPABASE_INTERNAL_IMAGE_REGISTRY=ghcr.io` in the workflow. It is the registry the tool falls back to today, so the images are the same. The setting is in the installed version, but undocumented as far as I found. If an upgrade drops it, starting only gets slower again.
+**3. Images from GitHub's registry first.** `SUPABASE_INTERNAL_IMAGE_REGISTRY=ghcr.io` in the workflow. It is the registry the tool falls back to today, so the images are the same. The setting is in the installed version, but undocumented as far as I found. If an upgrade drops it, starting only gets slower again. With it set, the tool asks no other registry (seen in its code), so when an image can't be had there, `ci-supabase-start.sh` warns and tries again without it.
 
 **4. `check` becomes two jobs.** `static`: format, types and lint, which need no database. `test`: Supabase, `pnpm test` and the coverage script, which needs Supabase to list the browser tests.
 
@@ -72,7 +72,7 @@ The first version numbered the jobs (`chromium 2 of 4`) and let Playwright split
 ## Limits
 
 - **The floor:** setup, about 1.5 minutes, plus the slowest single test, 2 minutes today. Machines don't help below that.
-- A new test file has to be put in a topic by hand.
+- A new test file has to be put in a topic by hand, unless its name already contains one of a topic's words.
 - 12 jobs start at once instead of 5. The repository is public, so they cost nothing, but two runs at the same time may have to wait for each other.
 - `main` has no branch protection: GitHub allows merging before the checks end, as today. The job names change, which matters if protection is added later.
 
