@@ -1,11 +1,12 @@
 // The app-wide content manager against an in-process collab server and local Supabase.
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider';
-import { CONTENT_FIELD, decodeCopy, editorExtensions } from '@coauthor/editor';
+import { CONTENT_FIELD, decodeCopy, editorExtensions, readSessionUsers } from '@coauthor/editor';
 import { createThread, placeThread, readThreads, type Anchor } from '@coauthor/editor/comments';
 import {
   clearPersistence,
   contentStamp,
   replaceContent,
+  saveBase,
   saveContent,
   waitingContent,
 } from '@coauthor/editor/persistence';
@@ -13,6 +14,7 @@ import { createCollabServer, type CollabServer } from '@coauthor/server';
 import {
   createSignedInUser,
   seedDocument,
+  restoreDocument,
   revokeGrant,
   seedGrant,
   serverDatabaseUrl,
@@ -3930,4 +3932,253 @@ test('comments whose connection drops before the reset are left for the next rou
   });
   expect(await waitingContent(db)).toEqual([]);
   expect(await db.refusedEdits.count()).toBe(2);
+});
+
+// The base: content from before this device was out of step (overlapping edits design, §2).
+
+/** The text of `documentId`'s base on this device, or null without one. */
+async function baseText(db: LocalDatabase, documentId: string): Promise<string | null> {
+  const base = await db.contentBases.get(documentId);
+  if (base === undefined) return null;
+  const doc = new Y.Doc();
+  Y.applyUpdate(doc, base.state);
+  return doc.getText('t').toJSON();
+}
+
+const untilBase = (db: LocalDatabase, documentId: string, expected: string | null) =>
+  vi.waitFor(async () => {
+    expect(await baseText(db, documentId)).toBe(expected);
+  });
+
+/** Adds `value` to the end of the document. */
+const append = (lease: ContentLease, value: string) => {
+  const content = lease.session.doc.getText('t');
+  content.insert(content.length, value);
+};
+
+/** A document with 'hello' in it, open and in step on `db`. */
+async function openHello(port: number, db: LocalDatabase) {
+  const documentId = await seedDocument(owner.id);
+  const manager = managerFor(port, tokenOf(owner), {}, db);
+  const lease = await openLive(manager, documentId, owner);
+  append(lease, 'hello');
+  await until(lease, isSettled);
+  return { documentId, manager, lease };
+}
+
+test('a document edited offline keeps its content from before', async () => {
+  const server = await startServer();
+  const db = newDatabase();
+  const { documentId, lease } = await openHello(server.port, db);
+  expect(await baseText(db, documentId)).toBeNull();
+
+  await server.stop();
+  await until(lease, (state) => state.kind === 'offline');
+  append(lease, ' world');
+  await untilBase(db, documentId, 'hello');
+});
+
+test('typing before the first connection keeps the content from before the first letter', async () => {
+  const server = await startServer();
+  const db = newDatabase();
+  const { documentId, manager, lease } = await openHello(server.port, db);
+  lease.release();
+  await vi.waitFor(() => {
+    expect(lease.session.doc.isDestroyed).toBe(true);
+  });
+
+  const letIn = server.holdAdmission(`doc:${documentId}`);
+  const again = manager.acquire(documentId, owner.id);
+  again.setOnServer();
+  await again.session.loaded;
+  expect(text(again)).toBe('hello');
+  append(again, ' world');
+  await untilBase(db, documentId, 'hello');
+
+  letIn();
+  await until(again, isSynced);
+  await untilBase(db, documentId, null);
+});
+
+test('a base left from before is gone once in step', async () => {
+  const { port } = await startServer();
+  const db = newDatabase();
+  const documentId = await seedDocument(owner.id);
+  const stored = new Y.Doc();
+  stored.getText('t').insert(0, 'old');
+  await saveContent(db, documentId, stored);
+  await saveBase(db, documentId, Y.encodeStateAsUpdate(stored), 0);
+  expect(await baseText(db, documentId)).toBe('old');
+
+  await openLive(managerFor(port, tokenOf(owner), {}, db), documentId, owner);
+  await untilBase(db, documentId, null);
+});
+
+test('a background upload removes it', async () => {
+  const server = await startServer();
+  const db = newDatabase();
+  const { documentId, manager, lease } = await openHello(server.port, db);
+  await putOnDevice(db, documentId, owner);
+  manager.pause();
+  append(lease, ' world');
+  await untilBase(db, documentId, 'hello');
+  lease.release();
+  expect(lease.session.doc.isDestroyed).toBe(true);
+
+  manager.resume(owner.id);
+  expect(await manager.uploadInBackground(documentId, owner.id)).toEqual(FINISHED);
+  await untilBase(db, documentId, null);
+  expect(await serverText(server.port, documentId)).toBe('hello world');
+});
+
+test('a second tab keeps the first one’s', async () => {
+  const server = await startServer();
+  const db = newDatabase();
+  const { documentId, manager, lease } = await openHello(server.port, db);
+  const otherDb = createLocalDatabase(db.name);
+  const otherManager = managerFor(server.port, tokenOf(owner), {}, otherDb);
+  const otherLease = await openLive(otherManager, documentId, owner);
+  // Before the other tab deletes the database they share.
+  cleanups.push(() => {
+    manager.closeAll();
+    db.close();
+  });
+  manager.pause();
+  otherManager.pause();
+
+  append(lease, ' one');
+  await vi.waitFor(() => {
+    expect(text(otherLease)).toBe('hello one');
+  });
+  await untilBase(db, documentId, 'hello');
+  append(otherLease, ' two');
+  await vi.waitFor(() => {
+    expect(text(lease)).toBe('hello one two');
+  });
+  expect(await baseText(db, documentId)).toBe('hello');
+
+  otherManager.resume(owner.id);
+  await until(otherLease, isSynced);
+  await untilBase(db, documentId, null);
+});
+
+test('a tab in step removes the base another tab saved before it connected', async () => {
+  const server = await startServer();
+  const db = newDatabase();
+  const { documentId, manager, lease } = await openHello(server.port, db);
+  const letIn = server.holdAdmission(`doc:${documentId}`);
+  const takeIn = server.holdBack(`doc:${documentId}`);
+  const otherDb = createLocalDatabase(db.name);
+  const otherManager = managerFor(server.port, tokenOf(owner), {}, otherDb);
+  cleanups.push(() => {
+    manager.closeAll();
+    db.close();
+  });
+  otherManager.resume(owner.id);
+  const otherLease = otherManager.acquire(documentId, owner.id);
+  otherLease.setOnServer();
+  await otherLease.session.loaded;
+  append(otherLease, ' world');
+  await untilBase(db, documentId, 'hello');
+  await vi.waitFor(() => {
+    expect(text(lease)).toBe('hello world');
+  });
+
+  takeIn();
+  await untilBase(db, documentId, null);
+  expect(otherLease.getState().kind).not.toBe('connected');
+  letIn();
+});
+
+const isReadOnly = (state: ConnectionState) =>
+  state.kind === 'connected' && state.synced && state.readOnly;
+
+test('a document in Trash keeps its base until its edits are uploaded', async () => {
+  const server = await startServer();
+  const db = newDatabase();
+  const { documentId, manager, lease } = await openHello(server.port, db);
+  manager.pause();
+  append(lease, ' world');
+  await untilBase(db, documentId, 'hello');
+  await trashDocument(documentId);
+
+  manager.resume(owner.id);
+  await until(lease, isReadOnly);
+  expect(await baseText(db, documentId)).toBe('hello');
+  manager.pause();
+  await restoreDocument(documentId);
+  expect(await baseText(db, documentId)).toBe('hello');
+
+  manager.resume(owner.id);
+  await until(lease, (state) => isSynced(state) && !isReadOnly(state));
+  await untilBase(db, documentId, null);
+  expect(await serverText(server.port, documentId)).toBe('hello world');
+});
+
+test('an outdated app keeps the base until it is updated', async () => {
+  const server = await startServer();
+  const db = newDatabase();
+  const { documentId, manager, lease } = await openHello(server.port, db);
+  manager.pause();
+  append(lease, ' world');
+  await untilBase(db, documentId, 'hello');
+  manager.closeAll();
+
+  const old = managerFor(
+    server.port,
+    tokenOf(owner),
+    {
+      schemaVersion: 0,
+      outdated: createOutdatedStore({
+        storage: memoryStorage(),
+        window: undefined,
+        schemaVersion: 0,
+      }),
+    },
+    db,
+  );
+  const oldLease = old.acquire(documentId, owner.id);
+  oldLease.setOnServer();
+  old.resume(owner.id);
+  await until(oldLease, isReadOnly);
+  expect(text(oldLease)).toBe('hello world');
+  expect(await baseText(db, documentId)).toBe('hello');
+  old.closeAll();
+
+  await openLive(managerFor(server.port, tokenOf(owner), {}, db), documentId, owner);
+  await untilBase(db, documentId, null);
+  expect(await serverText(server.port, documentId)).toBe('hello world');
+});
+
+test('a document the server does not have yet keeps none', async () => {
+  const { port } = await startServer();
+  const db = newDatabase();
+  const documentId = uuidv7();
+  const lease = managerFor(port, tokenOf(owner), {}, db).acquire(documentId, owner.id);
+  await lease.session.loaded;
+  append(lease, 'new');
+  await vi.waitFor(async () => {
+    expect(await waitingKinds(db)).toEqual(['content']);
+  });
+  expect(await baseText(db, documentId)).toBeNull();
+});
+
+test('an edit through the manager records whose session it is', async () => {
+  const { port } = await startServer();
+  const documentId = await seedDocument(owner.id);
+  await seedGrant(documentId, other.id, 'editor');
+  const a = await openLive(managerFor(port, tokenOf(owner)), documentId, owner);
+  const b = await openLive(managerFor(port, tokenOf(other)), documentId, other);
+  append(a, 'from a');
+  append(b, 'from b');
+  await vi.waitFor(() => {
+    for (const { session } of [a, b]) {
+      expect(readSessionUsers(session.doc)).toEqual(
+        new Map([
+          [a.session.doc.clientID, owner.id],
+          [b.session.doc.clientID, other.id],
+        ]),
+      );
+    }
+  });
 });

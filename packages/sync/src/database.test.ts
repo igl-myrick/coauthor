@@ -100,6 +100,7 @@ describe('local database', () => {
         '$contents.doc_updates',
         'accessGrants',
         'contents',
+        'contentBases',
         'contentUploads',
         'documentUserState',
         'documents',
@@ -137,6 +138,7 @@ describe('local database', () => {
     expect(schemaOf('contents')).toEqual(['key']);
     expect(schemaOf('$contents.doc_updates')).toEqual(['i', 'k']);
     expect(schemaOf('contentUploads')).toEqual(['key']);
+    expect(schemaOf('contentBases')).toEqual(['key']);
     expect(schemaOf('refusedEdits')).toEqual(['id', 'documentId']);
   });
 
@@ -443,6 +445,37 @@ describe('upgrades', () => {
       await handle.whenSynced;
       expect(doc.getText('t').toJSON()).toBe('kept');
       await handle.detach();
+      expect(await waitingContent(upgraded)).toEqual([]);
+    } finally {
+      await upgraded.delete();
+    }
+  });
+
+  it('a version 4 database keeps its content, upload records and refused edits', async () => {
+    const name = `test-${uuidv7()}`;
+    const id = uuidv7();
+    const written = await newYDoc();
+    written.getText('t').insert(0, 'kept');
+    const old = firstVersion(name);
+    old.version(2).stores({ rejectedChanges: 'mutationId, documentId' });
+    old.version(3).stores({ ...CONTENT_UPLOAD_STORES });
+    old.version(4).stores({ refusedEdits: 'id, documentId' });
+    await old.table('contents').add({ key: id, doc: written });
+    const before = await old.table('$contents.doc_updates').where('k').equals(id).toArray();
+    expect(before).toHaveLength(1);
+    const upload = { key: id, through: (before[0] as { i: number }).i };
+    await old.table('contentUploads').add(upload);
+    const refused = { id: uuidv7(), documentId: id, kind: 'content', copy: new Uint8Array([1, 2]) };
+    await old.table('refusedEdits').add(refused);
+    old.close();
+
+    const upgraded = createLocalDatabase(name);
+    try {
+      expect(await upgraded.contentBases.count()).toBe(0);
+      const after = await upgraded.table('$contents.doc_updates').where('k').equals(id).toArray();
+      expect(after).toEqual(before);
+      expect(await upgraded.contentUploads.toArray()).toEqual([upload]);
+      expect(await upgraded.refusedEdits.toArray()).toEqual([refused]);
       expect(await waitingContent(upgraded)).toEqual([]);
     } finally {
       await upgraded.delete();

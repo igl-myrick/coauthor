@@ -14,6 +14,9 @@ export const CONTENT_STORES = { contents: 'key, doc: Y.Doc' };
 /** The upload records table, for a database version after the one with CONTENT_STORES. */
 export const CONTENT_UPLOAD_STORES = { contentUploads: 'key' };
 
+/** The bases table, for a database version after the one with CONTENT_UPLOAD_STORES. */
+export const CONTENT_BASE_STORES = { contentBases: 'key' };
+
 /** `y-dexie`'s addon, with what we add to the saving of its rows, for the database's `addons`. */
 export const contentAddon = (db: Dexie): void => {
   yDexie(db);
@@ -43,14 +46,21 @@ export type ContentRow = { key: string; doc?: Y.Doc; replacement?: number };
  */
 export type ContentUploadRow = { key: string; through: number };
 
+/**
+ * A document's content from when this device was last in step with the server, as an update for
+ * `Y.applyUpdate`: what edits made since are compared with (overlapping edits design, §2).
+ */
+export type ContentBaseRow = { key: string; state: Uint8Array };
+
 export type ContentDatabase = Dexie & {
   contents: Table<ContentRow, string>;
   contentUploads: Table<ContentUploadRow, string>;
+  contentBases: Table<ContentBaseRow, string>;
 };
 
 /** The tables a transaction must include for `clearPersistence` to join it. */
 export function contentTables(db: ContentDatabase): Table[] {
-  return [db.contents, db.table(UPDATES_TABLE), db.contentUploads];
+  return [db.contents, db.table(UPDATES_TABLE), db.contentUploads, db.contentBases];
 }
 
 export type PersistenceHandle = {
@@ -579,6 +589,7 @@ export async function replaceContent(db: ContentDatabase, key: string, doc: Y.Do
     // `y-dexie`'s update rows go with the row.
     await db.contents.delete(key);
     await db.contentUploads.delete(key);
+    await db.contentBases.delete(key);
     await db.contents.add({ key, replacement, doc });
     await db
       .table<ReplacementMarker, string>(UPDATES_TABLE)
@@ -587,6 +598,29 @@ export async function replaceContent(db: ContentDatabase, key: string, doc: Y.Do
     // An empty doc has no update to record.
     if (through !== undefined) await db.contentUploads.add({ key, through });
   });
+}
+
+/**
+ * Saves `state` as `key`'s base (`ContentBaseRow`), unless it has one: the first is from before
+ * every edit that waits. Saves nothing if the content was removed from the device, or replaced
+ * since `replacement` (`PersistenceHandle.replacement`). Joins a surrounding transaction.
+ */
+export async function saveBase(
+  db: ContentDatabase,
+  key: string,
+  state: Uint8Array,
+  replacement: number,
+): Promise<void> {
+  await inContentTransaction(db, async () => {
+    const row = await db.contents.get(key);
+    if (row === undefined || (row.replacement ?? 0) !== replacement) return;
+    if ((await db.contentBases.get(key)) === undefined) await db.contentBases.add({ key, state });
+  });
+}
+
+/** Deletes `key`'s base, if it has one. Joins a surrounding transaction. */
+export async function removeBase(db: ContentDatabase, key: string): Promise<void> {
+  await inContentTransaction(db, () => db.contentBases.delete(key));
 }
 
 /**
@@ -659,7 +693,7 @@ async function inContentTransaction<T>(
 }
 
 /**
- * Deletes a document's content and comments, with their stored updates and upload records.
+ * Deletes a document's content and comments, with their stored updates, upload records and base.
  * Inside a transaction that includes `contentTables(db)` it joins that transaction and rolls
  * back with it.
  */
@@ -672,6 +706,7 @@ export async function clearPersistence(db: ContentDatabase, documentId: string):
     await db.contents.bulkDelete(keys);
     await db.table<ReplacementMarker, string>(UPDATES_TABLE).bulkDelete(keys.map(markerNumber));
     await db.contentUploads.bulkDelete(keys);
+    await db.contentBases.bulkDelete(keys);
   });
 }
 
@@ -681,6 +716,7 @@ export async function clearAllPersistence(db: ContentDatabase): Promise<void> {
     // This empties `y-dexie`'s updates table too, with our markers.
     await db.contents.clear();
     await db.contentUploads.clear();
+    await db.contentBases.clear();
   });
 }
 

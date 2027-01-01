@@ -3,9 +3,11 @@
 
 import { Dexie, type Table, type Transaction } from 'dexie';
 import {
+  CONTENT_BASE_STORES,
   CONTENT_STORES,
   CONTENT_UPLOAD_STORES,
   contentAddon,
+  type ContentBaseRow,
   type ContentRow,
   type ContentUploadRow,
 } from '@coauthor/editor/persistence';
@@ -39,6 +41,8 @@ export class LocalDatabase extends Dexie {
   declare readonly contents: Table<ContentRow, string>;
   /** What the server has of each content doc, managed through `@coauthor/editor/persistence`. */
   declare readonly contentUploads: Table<ContentUploadRow, string>;
+  /** Content from before edits that wait, managed through `@coauthor/editor/persistence`. */
+  declare readonly contentBases: Table<ContentBaseRow, string>;
 
   #upgradedElsewhere = false;
   readonly #upgradeListeners = new Set<() => void>();
@@ -69,6 +73,8 @@ export class LocalDatabase extends Dexie {
     // No upgrade: without a record, content already on the device counts as not uploaded.
     this.version(3).stores({ ...CONTENT_UPLOAD_STORES });
     this.version(4).stores({ refusedEdits: 'id, documentId' });
+    // No upgrade: edits of a document without a base merge as they did before.
+    this.version(5).stores({ ...CONTENT_BASE_STORES });
 
     // Once a newer app has upgraded the database, this one must not use it (old tabs design).
     // Dexie would: it reopens a closed database on the next query, and opens a newer one.

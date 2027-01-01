@@ -1,5 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { saveBase } from '@coauthor/editor/persistence';
 import { uuidv7, type Uuid } from '@coauthor/shared';
 import type { Agreed } from './at-risk';
 import { createLocalDatabase, type LocalDatabase } from './database';
@@ -57,6 +58,7 @@ const seedUserData = async (userId: string) => {
   await writeContent(db, `${doc.id}:comments`);
   await markAllUploaded(db, doc.id);
   await markAllUploaded(db, `${doc.id}:comments`);
+  await saveBase(db, doc.id, new Uint8Array([0, 0]), 0);
   return doc;
 };
 
@@ -71,6 +73,7 @@ const expectEmpty = async () => {
   expect(await db.contents.count()).toBe(0);
   expect(await updateRows()).toBe(0);
   expect(await db.contentUploads.count()).toBe(0);
+  expect(await db.contentBases.count()).toBe(0);
   expect(await db.syncMeta.get('cursor')).toBeUndefined();
 };
 
