@@ -3,13 +3,20 @@
 // live connection, shared by every lease on it, and one socket to the collab server for all of
 // them. Plain TypeScript; `main.tsx` creates one and wires the session to `pause` and `resume`.
 
-import { CONTENT_SCHEMA_VERSION } from '@coauthor/editor';
-import { contentKey, markUploaded, settleReceived } from '@coauthor/editor/persistence';
+import { CONTENT_SCHEMA_VERSION, recordSessionUser } from '@coauthor/editor';
+import {
+  contentKey,
+  markUploaded,
+  removeBase,
+  saveBase,
+  settleReceived,
+} from '@coauthor/editor/persistence';
 import type { DocumentKind, Uuid } from '@coauthor/shared';
 import { LocalDatabase, loweredRole } from '@coauthor/sync';
 import { HocuspocusProviderWebsocket, WebSocketStatus } from '@hocuspocus/provider';
 import type * as Y from 'yjs';
 import { openContentSession, type ContentSession } from '../editor/content-session';
+import { createBaseKeeper, type BaseKeeper } from './base-keeper';
 import type { ConnectionState } from './connection-state';
 import {
   createContentConnection,
@@ -164,6 +171,10 @@ type Entry = {
   readonly content: Channel;
   readonly comments: Channel;
   readonly presence: PresenceHandle;
+  /** Stops recording whose session the content's edits are. */
+  readonly stopRecordingUser: () => void;
+  /** Keeps the content from before this device went offline; `null` until the content has loaded. */
+  base: BaseKeeper | null;
   readonly listeners: Set<() => void>;
   /** The leases' own, for when a doc is replaced. */
   readonly replacedListeners: Set<() => void>;
@@ -391,6 +402,9 @@ export function createContentManager(options: {
     entry.replacedListeners.clear();
     entry.refusals.stop();
     endHold(entry, { kind: 'interrupted' });
+    // Before the connection: its closing is no drop.
+    entry.base?.stop();
+    entry.stopRecordingUser();
     // The providers first (they detach from the socket), then persistence and the docs.
     entry.comments.connection.close();
     entry.content.connection.close();
@@ -748,6 +762,33 @@ export function createContentManager(options: {
     return { session, connection, load: 'loading' };
   }
 
+  /** Keeps the base of an entry's content, which has loaded (overlapping edits design, §2). */
+  function keepBase(entry: Entry): BaseKeeper {
+    const { session, connection } = entry.content;
+    const key = contentKey(entry.documentId, 'content');
+    const unlessGone = async (write: Promise<void>) => {
+      try {
+        await write;
+      } catch (error) {
+        // Expected when the database went away with the entry.
+        if (!entry.closed || db.isOpen()) throw error;
+      }
+    };
+    const keeper = createBaseKeeper({
+      doc: session.doc,
+      standing: () => {
+        if (!entry.onServer) return 'unknown';
+        const state = connection.getState();
+        return state.kind === 'connected' && state.synced ? 'in-step' : 'apart';
+      },
+      serverHasAll: () => connection.serverHasAll(),
+      save: (state) => unlessGone(saveBase(db, key, state, session.replacement)),
+      remove: () => unlessGone(removeBase(db, key)),
+    });
+    keeper.check();
+    return keeper;
+  }
+
   function openEntry(documentId: Uuid, owner: Uuid): Entry {
     const session = openContentSession(db, documentId);
     const presence = createPresenceHandle({ doc: session.doc, graceMs: presenceGraceMs });
@@ -762,6 +803,8 @@ export function createContentManager(options: {
       content: openChannel(documentId, 'content', session, onServerHas('content'), presence),
       comments: openChannel(documentId, 'comments', commentsSession, onServerHas('comments')),
       presence,
+      stopRecordingUser: recordSessionUser(session.doc, owner),
+      base: null,
       listeners: new Set(),
       replacedListeners: new Set(),
       refusals: watchRefusals(documentId, owner, () => entry),
@@ -778,6 +821,8 @@ export function createContentManager(options: {
     };
     for (const channel of [entry.content, entry.comments]) {
       channel.connection.subscribe(() => {
+        // First: what follows may close the entry, and with it the base's keeper.
+        if (channel === entry.content) entry.base?.check();
         // A refusal of the comments' own stays as it is, and is shown.
         if (channel === entry.content && isRefused(channel) && !isRefused(entry.comments)) {
           entry.comments.connection.pause();
@@ -803,6 +848,7 @@ export function createContentManager(options: {
       channel.session.loaded.then(
         () => {
           channel.load = 'loaded';
+          if (channel === entry.content && !entry.closed) entry.base = keepBase(entry);
           startIfEligible(entry);
           // A content reset may have waited for the comments.
           entry.refusals.check();
