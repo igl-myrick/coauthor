@@ -779,7 +779,10 @@ export function createContentManager(options: {
       standing: () => {
         if (!entry.onServer) return 'unknown';
         const state = connection.getState();
-        return state.kind === 'connected' && state.synced ? 'in-step' : 'apart';
+        if (state.kind !== 'connected' || !state.synced) return 'apart';
+        // Read-only, it also counts as synced while the server lacks edits. In Trash, or in an
+        // outdated app, those still wait to be uploaded.
+        return !state.readOnly || connection.serverHasAll() ? 'in-step' : 'apart';
       },
       serverHasAll: () => connection.serverHasAll(),
       save: (state) => unlessGone(saveBase(db, key, state, session.replacement)),

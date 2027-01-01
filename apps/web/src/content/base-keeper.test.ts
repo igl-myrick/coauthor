@@ -204,6 +204,35 @@ test('a failed save is logged once, and the next remove still runs', async () =>
   expect(remove).toHaveBeenCalledTimes(1);
 });
 
+test('a failed remove is logged once, and the next save still runs', async () => {
+  const error = new Error('full');
+  remove.mockRejectedValue(error);
+  standing = 'in-step';
+  start();
+  become('apart');
+  add(' world');
+  expect(await saved()).toBe('hello');
+  expect(warnUnlessClosing).toHaveBeenCalledTimes(1);
+  expect(warnUnlessClosing).toHaveBeenCalledWith(expect.any(String), error);
+});
+
+test('in step, it is removed again once the server has an edit it lacked', async () => {
+  standing = 'in-step';
+  start();
+  await settle();
+  expect(remove).toHaveBeenCalledTimes(1);
+  // Another tab's edit, with the base that tab saved.
+  serverHasAll = false;
+  keeper.check();
+  await settle();
+  expect(remove).toHaveBeenCalledTimes(1);
+  serverHasAll = true;
+  keeper.check();
+  keeper.check();
+  await settle();
+  expect(remove).toHaveBeenCalledTimes(2);
+});
+
 test('nothing is saved after stop', async () => {
   start();
   keeper.stop();

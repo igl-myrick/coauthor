@@ -14,6 +14,7 @@ import { createCollabServer, type CollabServer } from '@coauthor/server';
 import {
   createSignedInUser,
   seedDocument,
+  restoreDocument,
   revokeGrant,
   seedGrant,
   serverDatabaseUrl,
@@ -4055,6 +4056,98 @@ test('a second tab keeps the first one’s', async () => {
     expect(text(lease)).toBe('hello one two');
   });
   expect(await baseText(db, documentId)).toBe('hello');
+
+  otherManager.resume(owner.id);
+  await until(otherLease, isSynced);
+  await untilBase(db, documentId, null);
+});
+
+test('a tab in step removes the base another tab saved before it connected', async () => {
+  const server = await startServer();
+  const db = newDatabase();
+  const { documentId, manager, lease } = await openHello(server.port, db);
+  const letIn = server.holdAdmission(`doc:${documentId}`);
+  const takeIn = server.holdBack(`doc:${documentId}`);
+  const otherDb = createLocalDatabase(db.name);
+  const otherManager = managerFor(server.port, tokenOf(owner), {}, otherDb);
+  cleanups.push(() => {
+    manager.closeAll();
+    db.close();
+  });
+  otherManager.resume(owner.id);
+  const otherLease = otherManager.acquire(documentId, owner.id);
+  otherLease.setOnServer();
+  await otherLease.session.loaded;
+  append(otherLease, ' world');
+  await untilBase(db, documentId, 'hello');
+  await vi.waitFor(() => {
+    expect(text(lease)).toBe('hello world');
+  });
+
+  takeIn();
+  await untilBase(db, documentId, null);
+  expect(otherLease.getState().kind).not.toBe('connected');
+  letIn();
+});
+
+const isReadOnly = (state: ConnectionState) =>
+  state.kind === 'connected' && state.synced && state.readOnly;
+
+test('a document in Trash keeps its base until its edits are uploaded', async () => {
+  const server = await startServer();
+  const db = newDatabase();
+  const { documentId, manager, lease } = await openHello(server.port, db);
+  manager.pause();
+  append(lease, ' world');
+  await untilBase(db, documentId, 'hello');
+  await trashDocument(documentId);
+
+  manager.resume(owner.id);
+  await until(lease, isReadOnly);
+  expect(await baseText(db, documentId)).toBe('hello');
+  manager.pause();
+  await restoreDocument(documentId);
+  expect(await baseText(db, documentId)).toBe('hello');
+
+  manager.resume(owner.id);
+  await until(lease, (state) => isSynced(state) && !isReadOnly(state));
+  await untilBase(db, documentId, null);
+  expect(await serverText(server.port, documentId)).toBe('hello world');
+});
+
+test('an outdated app keeps the base until it is updated', async () => {
+  const server = await startServer();
+  const db = newDatabase();
+  const { documentId, manager, lease } = await openHello(server.port, db);
+  manager.pause();
+  append(lease, ' world');
+  await untilBase(db, documentId, 'hello');
+  manager.closeAll();
+
+  const old = managerFor(
+    server.port,
+    tokenOf(owner),
+    {
+      schemaVersion: 0,
+      outdated: createOutdatedStore({
+        storage: memoryStorage(),
+        window: undefined,
+        schemaVersion: 0,
+      }),
+    },
+    db,
+  );
+  const oldLease = old.acquire(documentId, owner.id);
+  oldLease.setOnServer();
+  old.resume(owner.id);
+  await until(oldLease, isReadOnly);
+  expect(text(oldLease)).toBe('hello world');
+  expect(await baseText(db, documentId)).toBe('hello');
+  old.closeAll();
+
+  await openLive(managerFor(server.port, tokenOf(owner), {}, db), documentId, owner);
+  await untilBase(db, documentId, null);
+  expect(await serverText(server.port, documentId)).toBe('hello world');
 });
 
 test('a document the server does not have yet keeps none', async () => {

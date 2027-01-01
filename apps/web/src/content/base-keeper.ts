@@ -29,6 +29,7 @@ export function createBaseKeeper(options: {
   const { doc, standing, serverHasAll, save, remove } = options;
   /** What `check` last saw. */
   let last: Standing = 'unknown';
+  let hadAll = false;
   /** Whether this stretch apart has its base already. */
   let kept = false;
   /** The content before the edit being made, until it is known to change something. */
@@ -80,14 +81,17 @@ export function createBaseKeeper(options: {
     check() {
       if (stopped) return;
       const now = standing();
-      if (now === last) return;
+      const hasAll = serverHasAll();
       const was = last;
+      const caughtUp = hasAll && !hadAll;
       last = now;
+      hadAll = hasAll;
       if (now === 'in-step') {
         kept = false;
-        // Also when this tab saved none: one may be left from before the app last closed.
-        enqueue(remove);
-      } else if (was === 'in-step' && !kept && !serverHasAll()) {
+        // Also when this tab saved none: one may be left from before the app last closed, or come
+        // from another tab that never got in step, whose edits this one uploaded.
+        if (was !== 'in-step' || caughtUp) enqueue(remove);
+      } else if (was === 'in-step' && !kept && !hasAll) {
         // Edits on their way may not have arrived, and wait with those made from now on.
         keep(Y.encodeStateAsUpdate(doc));
       }
