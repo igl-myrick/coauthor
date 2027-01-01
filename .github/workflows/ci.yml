@@ -16,8 +16,34 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# The Supabase images come from GitHub's registry. The tool's first choice, public.ecr.aws, often
+# refuses ("Data limit exceeded"), and the tool then waits before it falls back to this one.
+env:
+  SUPABASE_INTERNAL_IMAGE_REGISTRY: ghcr.io
+
 jobs:
-  check:
+  # What needs no database.
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Reads the pnpm version from package.json `packageManager`.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm format:check
+      - run: pnpm typecheck
+      - run: pnpm lint
+
+  test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -49,18 +75,23 @@ jobs:
           bash scripts/ci-supabase-start.sh
           -x realtime,storage-api,imgproxy,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
 
-      - run: pnpm format:check
-      - run: pnpm typecheck
-      - run: pnpm lint
-      - run: pnpm test
+      # Over 5 minutes, it is time to split this job.
+      - name: pnpm test
+        run: >-
+          bash scripts/ci-timed.sh 300
+          "Consider splitting this job (docs/superpowers/specs/2026-12-31-faster-ci-design.md)."
+          pnpm test
 
       - name: Check that the e2e jobs cover every browser test
         run: bash scripts/ci-e2e-coverage.sh
 
   # The end-to-end tests (task 2.5): Playwright drives `vite dev` against local Supabase and an
-  # in-process collab server. Runs in parallel with `check`, split by browser over four
-  # machines, each with its own database. Chromium runs the most, so it gets two; Playwright
-  # splits it by number of tests. scripts/ci-e2e-coverage.sh reads the `args` lines.
+  # in-process collab server. Runs beside the other jobs, each machine with its own database.
+  # Playwright splits each browser's tests over its machines, by number of tests.
+  #
+  # To add a machine when a browser's jobs get long: add an entry, and put the new total in that
+  # browser's others. scripts/ci-e2e-coverage.sh reads the `args` lines, and fails if the jobs
+  # together miss a test or run one twice.
   e2e:
     name: e2e (${{ matrix.name }})
     runs-on: ubuntu-latest
@@ -70,24 +101,48 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: chromium 1 of 2
+          - name: chromium 1 of 4
             id: chromium-1
             browser: chromium
-            args: --project=chromium --shard=1/2
-          - name: chromium 2 of 2
+            args: --project=chromium --shard=1/4
+          - name: chromium 2 of 4
             id: chromium-2
             browser: chromium
-            args: --project=chromium --shard=2/2
-          - name: firefox
-            id: firefox
+            args: --project=chromium --shard=2/4
+          - name: chromium 3 of 4
+            id: chromium-3
+            browser: chromium
+            args: --project=chromium --shard=3/4
+          - name: chromium 4 of 4
+            id: chromium-4
+            browser: chromium
+            args: --project=chromium --shard=4/4
+          - name: firefox 1 of 3
+            id: firefox-1
             browser: firefox
-            args: --project=firefox
-          - name: webkit, with phone
-            id: webkit
+            args: --project=firefox --shard=1/3
+          - name: firefox 2 of 3
+            id: firefox-2
+            browser: firefox
+            args: --project=firefox --shard=2/3
+          - name: firefox 3 of 3
+            id: firefox-3
+            browser: firefox
+            args: --project=firefox --shard=3/3
+          - name: webkit, with phone 1 of 3
+            id: webkit-1
             browser: webkit
-            args: --project=webkit --project=webkit-phone
+            args: --project=webkit --project=webkit-phone --shard=1/3
+          - name: webkit, with phone 2 of 3
+            id: webkit-2
+            browser: webkit
+            args: --project=webkit --project=webkit-phone --shard=2/3
+          - name: webkit, with phone 3 of 3
+            id: webkit-3
+            browser: webkit
+            args: --project=webkit --project=webkit-phone --shard=3/3
     steps:
-      # As in `check`.
+      # As in `test`.
       - name: Reserve the Supabase ports
         run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
 
@@ -102,7 +157,7 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      # Like `check`, but PostgREST stays: the app's metadata sync and profile search use it.
+      # Like `test`, but PostgREST stays: the app's metadata sync and profile search use it.
       - name: Start local Supabase
         run: >-
           bash scripts/ci-supabase-start.sh
@@ -123,7 +178,11 @@ jobs:
       - name: Install the browser
         run: bash scripts/ci-playwright-install.sh ${{ matrix.browser }}
 
-      - run: pnpm test:e2e -- ${{ matrix.args }}
+      - name: pnpm test:e2e
+        run: >-
+          bash scripts/ci-timed.sh 300
+          "Add a machine for this browser: one more entry in the e2e matrix of ci.yml, and the new total in its others."
+          pnpm test:e2e -- ${{ matrix.args }}
 
       - name: Upload the Playwright report
         if: failure()
