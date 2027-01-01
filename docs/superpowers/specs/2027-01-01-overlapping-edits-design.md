@@ -47,6 +47,8 @@ This **changes the slice plan's 5.9**, which said edits still merge as they do n
 
 **Tried in a throwaway test** (2026-12-31, not kept). Against the real collaboration server, Ana saw the broken sentence with a plain merge and never with this. In 400 random pairs of edits to words, 257 plain merges came out wrong and none of these did, with every fix reaching Ana as one update. No comment was lost because of it. The server asks for a client's edits before sending its own, so the fetch must be a separate step. Not covered at random: Enter, headings and lists.
 
+A second test (2027-01-01) had Ana edit again during the gap, in 400 random pairs: 139 came out garbled without the repair and none with it. It needed the rule for text that one side reworded and the other only moved (§1), as the fix itself moves text. It ran in memory, so the timing over a real connection is still to be tested.
+
 ## 1. What counts as an overlap
 
 Both sides are compared with the **base**: the content as of when the two were last the same (§2).
@@ -80,7 +82,7 @@ The base is the content **as it was when this device stopped being connected**. 
 - It is stored in a new local table, `contentBases`, one row per document, as bytes. It must be a real copy, since Yjs discards deleted text.
 - **It is taken** when the content's connection drops, or when a document is opened that isn't connected yet, if the document has none. It only has to be stored once there is an edit of yours to compare.
 - **The server's version corrects it.** Some of your edits in it may not have reached the server: those typed just before the drop, or left waiting when the app was last closed. So once the server's version is fetched (§3), letters in the base that the server never received count as yours, and letters you had deleted that the server still has count as part of the base. Nothing needs to know at the time which edits had arrived.
-- It is removed once the server has everything.
+- It is removed once the server has everything, and after a fix, once the two seconds of §3 are over.
 - **Typing must not get slower.** The existing typing guard still passes.
 - **Without a base,** as when writing it failed, edits merge as they do today.
 
@@ -95,6 +97,16 @@ For a document with a base and content edits waiting, unless it was a short drop
 3. **Save everything in one transaction:** the merge and the fix as one update to the stored content, the overlaps (§4), and the fetched server's version as the new base. If what is stored, or the open document, has changed since step 2, write nothing and go back to step 2.
 4. **The open document takes it from there,** in one step, as it takes an edit made in another tab.
 5. **Connect as usual.**
+6. **Repair what Ana changed meanwhile** (maintainer, 2027-01-01), below.
+
+**Changes made during the gap.** Ana can edit a sentence you changed after the fetch, before yours reaches her. So the device keeps the fetched version until two seconds **(call)** after the server has your changes. Changes of others that arrive until then count as made without having seen yours. If they touch a sentence you changed, the same fix runs again, with the fetched version as the base and that version plus their changes as the server's. Ana's wording stays and yours gets a card.
+
+- Ana may see the garbled sentence for a moment before it is put right.
+- A repair has a gap of its own, so it is watched in the same way, until a gap passes without such a change.
+- If Ana did see yours and changed that sentence within the two seconds, it counts as an overlap all the same. Nothing is lost (accepted, maintainer).
+- The fix and its overlaps are saved together here too, as in step 3.
+- If the app closes or the connection drops within the two seconds, the stored base is still the fetched version, so the next reconnect finds the overlap. It is therefore removed only once the two seconds are over.
+- A document uploaded in the background stays open for the two seconds.
 
 The rest of the rules:
 
@@ -167,7 +179,7 @@ Yours:  We expect to launch in early April.
 
 ## Known limits
 
-- If Ana edits the same sentence between the fetch and the send, in words your edits had deleted, it can still come out garbled, unmarked. That is normally well under a second.
+- If Ana edits the same sentence between the fetch and the moment yours reaches her, she may see it garbled briefly, until it is repaired (§3). If her change takes more than two seconds to arrive, it isn't repaired.
 - If Ana's cursor is inside a word you had deleted, it moves to the start of the restored text.
 - Short drops merge as today. So may edits made before the app updated, where both of you deleted the old wording: it is gone, so there is nothing to compare with.
 - A device with an older version of the app merges as today.
@@ -180,7 +192,7 @@ Yours:  We expect to launch in early April.
 - **At random:** at least 400 pairs of edits, with Enter, joins, headings and lists too. Each sentence both changed has the shared wording, each changed by one side has that side's, and all devices agree.
 - **The base:** an edit made offline; edits on their way at a drop, both those that arrived and those that didn't; changes received before it; edits left waiting when the app was last closed, then a day offline; and a failed write.
 - **`packages/sync`:** the new version keeps existing data; clearing on purge, revocation, leaving and sign-out; `documentsAtRisk`.
-- **`apps/web`, live server:** Ana receives one update and never the broken text; the same through the background upload; a dropped fetch sends nothing; three failures sync as today; a lowered role; two tabs fix it once; a crash before and after the transaction; a drop after it, before the upload finishes; a 2-second drop after minutes of typing; a document typed in before it first connects.
+- **`apps/web`, live server:** Ana receives one update and never the broken text; the same through the background upload; a dropped fetch sends nothing; three failures sync as today; a lowered role; two tabs fix it once; a crash before and after the transaction; a drop after it, before the upload finishes; a 2-second drop after minutes of typing; Ana editing the same sentence between the fetch and the send, and again during the repair; the app closed within the two seconds; a document typed in before it first connects.
 - **`apps/web`, components:** each card, its words and buttons; names, "Someone", you on another device; the banner, badge and rail; keyboard, focus and announcements; phone width; contrast in both themes.
 - **Playwright (`overlapping-edits.e2e.ts`, in a CI topic):** you and Ana reword one sentence while you are offline; Ana never sees anything else; you review it and use yours, and Ana sees that. Again with the document closed. At least 10 runs alongside others.
 
