@@ -87,11 +87,12 @@ jobs:
 
   # The end-to-end tests (task 2.5): Playwright drives `vite dev` against local Supabase and an
   # in-process collab server. Runs beside the other jobs, each machine with its own database.
-  # Playwright splits each browser's tests over its machines, by number of tests.
+  # Each job runs one browser's tests on one topic: the files whose names contain one of the words
+  # in its `args`. (`comments` takes in `comments-typing` too.)
   #
-  # To add a machine when a browser's jobs get long: add an entry, and put the new total in that
-  # browser's others. scripts/ci-e2e-coverage.sh reads the `args` lines, and fails if the jobs
-  # together miss a test or run one twice.
+  # A new test file: add its name to a topic in each browser that runs it. When a job gets long:
+  # split its topic into two entries. scripts/ci-e2e-coverage.sh reads the `args` lines, and fails
+  # if the jobs together miss a test or run one twice.
   e2e:
     name: e2e (${{ matrix.name }})
     runs-on: ubuntu-latest
@@ -101,46 +102,46 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: chromium 1 of 4
-            id: chromium-1
+          - name: 'chromium: offline'
+            id: chromium-offline
             browser: chromium
-            args: --project=chromium --shard=1/4
-          - name: chromium 2 of 4
-            id: chromium-2
+            args: --project=chromium offline
+          - name: 'chromium: sync and sign-in'
+            id: chromium-sync
             browser: chromium
-            args: --project=chromium --shard=2/4
-          - name: chromium 3 of 4
-            id: chromium-3
+            args: --project=chromium refused-edits rejected-changes sync-status sync-tabs save-again background-upload sign-out old-tabs account-menu
+          - name: 'chromium: sharing and Trash'
+            id: chromium-sharing
             browser: chromium
-            args: --project=chromium --shard=3/4
-          - name: chromium 4 of 4
-            id: chromium-4
+            args: --project=chromium share-links share-space-key invites trash skeleton manage-collaborators access-changes copies
+          - name: 'chromium: editor, comments and lists'
+            id: chromium-editor
             browser: chromium
-            args: --project=chromium --shard=4/4
-          - name: firefox 1 of 3
-            id: firefox-1
+            args: --project=chromium comments read-only-focus formatting paste-typing import-export lists undo
+          - name: 'firefox: offline'
+            id: firefox-offline
             browser: firefox
-            args: --project=firefox --shard=1/3
-          - name: firefox 2 of 3
-            id: firefox-2
+            args: --project=firefox offline
+          - name: 'firefox: comments and reading'
+            id: firefox-comments
             browser: firefox
-            args: --project=firefox --shard=2/3
-          - name: firefox 3 of 3
-            id: firefox-3
+            args: --project=firefox comments read-only-focus
+          - name: 'firefox: sync and the rest'
+            id: firefox-rest
             browser: firefox
-            args: --project=firefox --shard=3/3
-          - name: webkit, with phone 1 of 3
-            id: webkit-1
+            args: --project=firefox sync-status sync-tabs background-upload sign-out old-tabs account-menu share-space-key manage-collaborators
+          - name: 'webkit, with phone: offline'
+            id: webkit-offline
             browser: webkit
-            args: --project=webkit --project=webkit-phone --shard=1/3
-          - name: webkit, with phone 2 of 3
-            id: webkit-2
+            args: --project=webkit --project=webkit-phone offline
+          - name: 'webkit, with phone: comments and reading'
+            id: webkit-comments
             browser: webkit
-            args: --project=webkit --project=webkit-phone --shard=2/3
-          - name: webkit, with phone 3 of 3
-            id: webkit-3
+            args: --project=webkit --project=webkit-phone comments read-only-focus
+          - name: 'webkit, with phone: sync and the rest'
+            id: webkit-rest
             browser: webkit
-            args: --project=webkit --project=webkit-phone --shard=3/3
+            args: --project=webkit --project=webkit-phone sync-status sync-tabs background-upload sign-out old-tabs
     steps:
       # As in `test`.
       - name: Reserve the Supabase ports
@@ -181,7 +182,7 @@ jobs:
       - name: pnpm test:e2e
         run: >-
           bash scripts/ci-timed.sh 300
-          "Add a machine for this browser: one more entry in the e2e matrix of ci.yml, and the new total in its others."
+          "Split its topic into two jobs, in the e2e matrix of ci.yml."
           pnpm test:e2e -- ${{ matrix.args }}
 
       - name: Upload the Playwright report

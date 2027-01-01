@@ -38,7 +38,7 @@ covered=$(for args in "${jobs[@]}"; do
 done | sort)
 
 if ! difference=$(diff <(echo "$all") <(echo "$covered")); then
-  echo "::error::The e2e jobs don't run every browser test exactly once (< never runs, > runs twice). A new Playwright project needs its own entry in the e2e job's matrix, in $WORKFLOW."
+  echo "::error::The e2e jobs don't run every browser test exactly once (< never runs, > runs twice). Add a new test file to a topic in each browser that runs it, and give a new Playwright project its own entry: both in the e2e job's matrix, in $WORKFLOW."
   echo "$difference"
   exit 1
 fi
