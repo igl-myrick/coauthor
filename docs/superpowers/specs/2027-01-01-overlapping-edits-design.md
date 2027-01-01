@@ -1,6 +1,6 @@
 # Overlapping offline edits (task 5.9): design
 
-Status: draft, waiting for the maintainer's approval · 2027-01-01
+Status: approved by the maintainer · 2027-01-01
 
 **(call)** marks a decision the author made, not the maintainer. "The spec" means `2026-12-01-domain-model-and-database-design.md`. Terms follow `GLOSSARY.md`. In the examples, "you" were offline and Ana was not.
 
