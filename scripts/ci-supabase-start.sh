@@ -2,8 +2,9 @@
 # Starts local Supabase in CI, trying again when one of its ports is taken. Arguments go to
 # `supabase start`. CI only: between attempts it deletes the local stack's data.
 #
-# The workflow reserves the ports, and one was still taken (run 49956776219), by what is not
-# known. So each attempt also logs what is on them.
+# The workflow reserves the ports, but a connection the machine opened before that can still have
+# one, and Linux keeps it for 60 seconds after the connection closes (run 53199595870). So each
+# attempt first waits for the ports to be free, and logs what is on them.
 #
 # The workflow also names one image registry, and then the tool asks no other. When an image
 # can't be had there, this tries again with the tool's own list of registries.
@@ -12,6 +13,8 @@
 set -uo pipefail
 
 ATTEMPTS=3
+# Longer than those 60 seconds, for a connection that is still open when the wait starts.
+PORT_WAIT=90
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 
@@ -21,8 +24,22 @@ show_ports() {
   sudo ss -tanp '( sport >= :54320 and sport <= :54329 )' || true
 }
 
+# Goes on after PORT_WAIT seconds either way: the start then says what is wrong.
+wait_for_ports() {
+  local waited
+  for ((waited = 0; waited < PORT_WAIT; waited++)); do
+    if [[ -z $(ss -Htan '( sport >= :54320 and sport <= :54329 )') ]]; then
+      if ((waited > 0)); then echo "The Supabase ports were free after $waited seconds."; fi
+      return
+    fi
+    sleep 1
+  done
+  echo "::warning::A Supabase port was still in use after $PORT_WAIT seconds."
+}
+
 for ((attempt = 1; attempt <= ATTEMPTS; attempt++)); do
   show_ports "before attempt $attempt"
+  wait_for_ports
   pnpm supabase start "$@" 2>&1 | tee "$log" && exit 0
   if grep -q 'address already in use' "$log"; then
     echo "::warning::A Supabase port was already in use (attempt $attempt of $ATTEMPTS)."

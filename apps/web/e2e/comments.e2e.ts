@@ -421,13 +421,16 @@ test.describe('one thread at a time (4.10f)', () => {
         if (line < 40) await page.keyboard.press('Enter');
       }
       await page.keyboard.press('Shift+Home');
+      const button = page
+        .getByRole('toolbar', { name: 'Formatting' })
+        .getByRole('button', { name: 'Comment', exact: true });
+      // The editor reads the selection a moment later. Playwright scrolls the page itself when it
+      // tries again to click a button that was disabled, and that would count as the app's doing.
+      await expect(button).toHaveAttribute('aria-disabled', 'false');
       const before = await pageScroll(page);
       expect(before).toBeGreaterThan(500);
       const highest = await highestScrollDuring(page, async () => {
-        await page
-          .getByRole('toolbar', { name: 'Formatting' })
-          .getByRole('button', { name: 'Comment', exact: true })
-          .click();
+        await button.click();
         await expect(page.getByRole('textbox', { name: 'Comment', exact: true })).toBeFocused();
       });
       expect(highest).toBeGreaterThan(before - 50);
