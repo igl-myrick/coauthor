@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { attachPersistence } from '@coauthor/editor/persistence';
+import { attachPersistence, saveBase } from '@coauthor/editor/persistence';
 import { uuidv7 } from '@coauthor/shared';
 import { createLocalDatabase, type LocalDatabase } from './database';
 import { purgeDocument, removalTables, removeDocumentLocally } from './documents';
@@ -177,6 +177,18 @@ describe('purge and leave', () => {
     await db.transaction('rw', removalTables(db), () => removeDocumentLocally(db, doc.id, userId));
 
     expect(await db.refusedEdits.toCollection().primaryKeys()).toEqual([kept]);
+  });
+
+  it('removing a document deletes its base', async () => {
+    const doc = await seedFull();
+    const other = await seedFull();
+    await saveBase(db, doc.id, new Uint8Array([0, 0]), 0);
+    await saveBase(db, other.id, new Uint8Array([0, 0]), 0);
+    expect(await db.contentBases.count()).toBe(2);
+
+    await db.transaction('rw', removalTables(db), () => removeDocumentLocally(db, doc.id, userId));
+
+    expect(await db.contentBases.toCollection().primaryKeys()).toEqual([other.id]);
   });
 
   it('rolls back purge entirely', async () => {

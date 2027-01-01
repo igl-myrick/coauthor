@@ -7,17 +7,21 @@ import {
   attachPersistence,
   clearAllPersistence,
   clearPersistence,
+  CONTENT_BASE_STORES,
   CONTENT_STORES,
   CONTENT_UPLOAD_STORES,
   contentAddon,
   contentStamp,
   contentTables,
   markUploaded,
+  removeBase,
   replaceContent,
+  saveBase,
   saveContent,
   settleReceived,
   storedContent,
   waitingContent,
+  type ContentBaseRow,
   type ContentRow,
   type ContentUploadRow,
 } from './persistence';
@@ -26,11 +30,17 @@ import { countRequests } from './test/count-requests';
 class TestDatabase extends Dexie {
   declare readonly contents: Table<ContentRow, string>;
   declare readonly contentUploads: Table<ContentUploadRow, string>;
+  declare readonly contentBases: Table<ContentBaseRow, string>;
   declare readonly meta: Table<{ id: string }, string>;
 
   constructor(name: string) {
     super(name, { addons: [contentAddon] });
-    this.version(1).stores({ ...CONTENT_STORES, ...CONTENT_UPLOAD_STORES, meta: 'id' });
+    this.version(1).stores({
+      ...CONTENT_STORES,
+      ...CONTENT_UPLOAD_STORES,
+      ...CONTENT_BASE_STORES,
+      meta: 'id',
+    });
   }
 }
 
@@ -1261,6 +1271,92 @@ describe('upload records', () => {
     await markUploaded(db, id, onServer);
 
     expect(await db.contentUploads.count()).toBe(0);
+  });
+});
+
+describe('the base', () => {
+  const stateOf = (value: string) => {
+    const doc = new Y.Doc();
+    doc.getText('t').insert(0, value);
+    return Y.encodeStateAsUpdate(doc);
+  };
+  const first = stateOf('first');
+  const second = stateOf('second');
+
+  /** A document with content, and `first` as its base. */
+  const withBase = async () => {
+    const id = crypto.randomUUID();
+    await write(id, 'hello');
+    await saveBase(db, id, first, 0);
+    expect((await db.contentBases.get(id))?.state).toEqual(first);
+    return id;
+  };
+
+  it('is kept as it was given', async () => {
+    const id = await withBase();
+    expect(await db.contentBases.toArray()).toEqual([{ key: id, state: first }]);
+  });
+
+  it('keeps the first one', async () => {
+    const id = await withBase();
+    await saveBase(db, id, second, 0);
+    expect((await db.contentBases.get(id))?.state).toEqual(first);
+  });
+
+  it('can be saved again once removed', async () => {
+    const id = await withBase();
+    await removeBase(db, id);
+    expect(await db.contentBases.count()).toBe(0);
+    await saveBase(db, id, second, 0);
+    expect((await db.contentBases.get(id))?.state).toEqual(second);
+  });
+
+  it('is not saved for content that is gone', async () => {
+    const id = crypto.randomUUID();
+    await write(id, 'hello');
+    await clearPersistence(db, id);
+    await saveBase(db, id, first, 0);
+    expect(await db.contentBases.count()).toBe(0);
+  });
+
+  it('is not saved for content that was replaced since', async () => {
+    const id = crypto.randomUUID();
+    await write(id, 'hello');
+    await replaceContent(db, id, new Y.Doc());
+    await saveBase(db, id, first, 0);
+    expect(await db.contentBases.count()).toBe(0);
+    await saveBase(db, id, second, 1);
+    expect((await db.contentBases.get(id))?.state).toEqual(second);
+  });
+
+  it('goes when the content is replaced', async () => {
+    const id = await withBase();
+    await replaceContent(db, id, new Y.Doc());
+    expect(await db.contentBases.count()).toBe(0);
+  });
+
+  it('goes with its document, and no other', async () => {
+    const id = await withBase();
+    const other = await withBase();
+    await clearPersistence(db, id);
+    expect(await db.contentBases.toCollection().primaryKeys()).toEqual([other]);
+  });
+
+  it('comes back when the transaction that cleared it fails', async () => {
+    const id = await withBase();
+    await expect(
+      db.transaction('rw', contentTables(db), async () => {
+        await clearPersistence(db, id);
+        throw new Error('abort');
+      }),
+    ).rejects.toThrow('abort');
+    expect(await db.contentBases.count()).toBe(1);
+  });
+
+  it('goes with everything on sign-out', async () => {
+    await withBase();
+    await clearAllPersistence(db);
+    expect(await db.contentBases.count()).toBe(0);
   });
 });
 
