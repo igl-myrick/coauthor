@@ -107,15 +107,15 @@ jobs:
             id: chromium-offline
             browser: chromium
             args: --project=chromium offline
-          - name: 'chromium: sync and sign-in'
+          - name: 'chromium: sync'
             id: chromium-sync
             browser: chromium
             args: --project=chromium refused-edits rejected-changes sync-status sync-tabs save-again background-upload sign-out old-tabs account-menu
-          - name: 'chromium: sharing and Trash'
+          - name: 'chromium: sharing'
             id: chromium-sharing
             browser: chromium
             args: --project=chromium share-links invites trash skeleton manage-collaborators access-changes copies
-          - name: 'chromium: editor, comments and lists'
+          - name: 'chromium: editor'
             id: chromium-editor
             browser: chromium
             args: --project=chromium comments read-only-focus formatting paste-typing import-export lists undo
@@ -123,24 +123,24 @@ jobs:
             id: firefox-offline
             browser: firefox
             args: --project=firefox offline
-          - name: 'firefox: comments and reading'
+          - name: 'firefox: comments'
             id: firefox-comments
             browser: firefox
             args: --project=firefox comments read-only-focus
-          - name: 'firefox: sync and the rest'
-            id: firefox-rest
+          - name: 'firefox: sync, misc'
+            id: firefox-sync
             browser: firefox
             args: --project=firefox sync-status sync-tabs background-upload sign-out old-tabs account-menu share-space-key manage-collaborators
           - name: 'webkit: offline'
             id: webkit-offline
             browser: webkit
             args: --project=webkit --project=webkit-phone offline
-          - name: 'webkit, with phone: comments and reading'
+          - name: 'webkit + phone: comments'
             id: webkit-comments
             browser: webkit
             args: --project=webkit --project=webkit-phone comments read-only-focus
-          - name: 'webkit: sync and the rest'
-            id: webkit-rest
+          - name: 'webkit: sync'
+            id: webkit-sync
             browser: webkit
             args: --project=webkit --project=webkit-phone sync-status sync-tabs background-upload sign-out old-tabs
     steps:

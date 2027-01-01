@@ -45,8 +45,8 @@ The times are calculated from four real runs, not measured on CI.
 
 **1. Split by topic.** Each browser's test files are grouped by topic, and each topic has its own machine and is named in the job's label (maintainer, 2026-12-31):
 
-- **Chromium:** offline; sync and sign-in; sharing and Trash; editor, comments and lists.
-- **Firefox and WebKit:** offline; comments and reading (with the phone, in WebKit); sync and the rest.
+- **Chromium:** offline; sync (and signing in and out); sharing (and Trash); editor (and comments and lists).
+- **Firefox and WebKit:** offline; comments (and reading without editing; with the phone, in WebKit); sync (in Firefox with the few files that fit nowhere else).
 
 Each machine still runs two tests at a time. Playwright's `fullyParallel` is on, so those two may come from one file: without it, the four offline tests would run one after another. This applies on a developer's computer too **(call)**, so what fails on CI can be seen there.
 
@@ -68,6 +68,19 @@ The first version numbered the jobs (`chromium 2 of 4`) and let Playwright split
 - A first trial, all browsers on this computer, six at a time: 156 passed and 1 failed, a test of point 6 that ran out of time. None failed because of another.
 - Running beside others from the same file is new for these tests. So the whole set must pass 5 times in a row with it on this computer (done 2026-12-31: 157 passed and 5 skipped each time; the skipped ones are for computers, and the phone always skips them), and the pull request's own CI run must pass without a retry. A test that fails is a possible bug: its cause is found, not hidden by keeping its file whole.
 - The typing-speed tests compare against a baseline from the same run, and already run beside others.
+
+## Measured
+
+The pull request's first run (53098205462, 2026-12-31) took 5 min 31 s. All jobs passed, no browser test needed its retry, and no image was refused.
+
+| Part                        | Before                | Now                         |
+| --------------------------- | --------------------- | --------------------------- |
+| Slowest browser job's tests | 333 to 410 s          | 181 s (WebKit, offline)     |
+| Starting Supabase           | 40 to 153 s, once 239 | 40 to 67 s                  |
+| Slowest browser job in all  | 477 to 690 s          | 272 s                       |
+| `check`                     | 273 to 351 s          | `static` 83 s, `test` 326 s |
+
+`test` is now the longest job: `pnpm test` takes 228 s of it. It is the first to split when runs get longer.
 
 ## Limits
 
