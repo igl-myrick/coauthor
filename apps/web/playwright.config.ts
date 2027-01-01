@@ -26,7 +26,9 @@ export default defineConfig({
   testDir: './e2e',
   testMatch: '**/*.e2e.ts',
   globalSetup: './e2e/global-setup.ts',
-  fullyParallel: false,
+  // Tests of one file may run at the same time. Without it, a CI job for one slow file would run
+  // them one after another (faster CI design).
+  fullyParallel: true,
   forbidOnly: inCi,
   retries: inCi ? 1 : 0,
   reporter: inCi ? [['list'], ['html', { open: 'never' }]] : 'list',

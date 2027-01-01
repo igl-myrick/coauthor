@@ -258,6 +258,8 @@ When the task changes a flow covered by Playwright, run the browser tests that c
 - Don't check speed by the clock in the normal test run. The exception is a guard the maintainer approved, which compares against a baseline measured in the same run rather than a fixed time.
 - Run a new or changed browser test at least 10 times, alongside others, before calling it done.
 - A test that fails now and then is a possible bug. Find the cause, or report it as open. Never just rerun it until it passes.
+- Browser tests in the same file may run at the same time. None may rely on another, or on what another leaves behind.
+- A new browser test file needs a place in a topic, in the `e2e` jobs of `.github/workflows/ci.yml`. CI fails without one. A topic takes in every file whose name contains one of its words.
 - Put steps that several browser tests share in `apps/web/e2e/app.ts`.
 
 ### Reporting

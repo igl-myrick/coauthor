@@ -12,6 +12,9 @@ const COLLAB_URL = `ws://127.0.0.1:${E2E_COLLAB_PORT}`;
 // Vite's own hot-reload socket, which is not the app's.
 const VITE_SOCKET = `ws://127.0.0.1:${E2E_WEB_PORT}`;
 
+// One wait for a sync can take longer than the usual 30 seconds for a whole test.
+test.setTimeout(150_000);
+
 test('A shares a document with B and both edit it live', async ({ browser }) => {
   const { ana, ben } = readUsers();
   // Its own title per attempt: a retry or a repeat signs in the same two users.

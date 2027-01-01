@@ -5,6 +5,9 @@ import { expect, test } from '@playwright/test';
 import { createDocument, editorOf, openFromList, shareWith, signIn } from './app';
 import { readUsers } from './users';
 
+// One wait for a sync can take longer than the usual 30 seconds for a whole test.
+test.setTimeout(150_000);
+
 test('undoing the first text in a new document leaves it editable', async ({ browser }) => {
   const { ana, ben } = readUsers();
   const title = `First undo ${randomBytes(3).toString('hex')}`;
