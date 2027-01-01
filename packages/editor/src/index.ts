@@ -22,3 +22,4 @@ export { ReadOnlySelection } from './read-only-selection';
 export { withSelectedLines } from './selected-lines';
 export { rebuildContent } from './rebuild-content';
 export { decodeCopy, encodeCopy, looksTheSame } from './set-aside';
+export { readSessionUsers, recordSessionUser } from './session-users';
